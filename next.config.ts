@@ -116,7 +116,6 @@ const nextConfig: NextConfig = {
       },
     ]
   },
-  allowedDevOrigins: ['janome.club'],
   logging: {
     browserToTerminal: true,
   },

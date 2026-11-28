@@ -14,6 +14,7 @@ import { useSession } from '@/lib/session'
 import { reviewKeys, loadProductReviews } from '@/lib/queries'
 import { Product } from '@/lib/types'
 
+// Bar colours by rating: 1 star red to 5 stars green
 const colors = ['#f34770', '#fea569', '#ffda75', '#a7e453', '#42d697']
 
 type RatingChoice = {
@@ -72,8 +73,8 @@ export default function ProductReviews({ product }: { product: Product }) {
               <span className="ms-1 inline-block align-middle">{reviews.statistics.value.toFixed(1)} &ndash; {reviews.statistics.text}</span>
             </div>
             <div className="md:col-span-7 lg:col-span-8">
-              {ratingChoices.toReversed().map((choice, index) => (
-                <div className="mb-2 flex items-center" key={index}>
+              {ratingChoices.toReversed().map(choice => (
+                <div className="mb-2 flex items-center" key={choice.rating}>
                   <div className="me-4 whitespace-nowrap">
                     <span className="inline-block align-middle text-muted">{choice.rating}</span>
                     <IconStarFilled size={12} className="ms-1 align-middle" />
@@ -83,7 +84,7 @@ export default function ProductReviews({ product }: { product: Product }) {
                       <div
                         className="h-full"
                         role="progressbar"
-                        style={{ width: choice.percent + "%", backgroundColor: colors[index] }}
+                        style={{ width: choice.percent + "%", backgroundColor: colors[choice.rating - 1] }}
                         aria-valuenow={choice.percent}
                         aria-valuemin={0}
                         aria-valuemax={100}>

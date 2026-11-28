@@ -15,7 +15,6 @@ import UserTopbar from '@/components/user/topbar'
 import useBasket from '@/lib/basket'
 import useFavorites from '@/lib/favorites'
 import { productKeys, loadProducts } from '@/lib/queries'
-import { ProductInfo } from '@/lib/types'
 
 export default function UserFavorites() {
   const { addItem, addingProductId } = useBasket()
@@ -27,11 +26,6 @@ export default function UserFavorites() {
     enabled: favorites.length > 0
   })
 
-  const handleClick = (product: ProductInfo) => {
-    if (!product.variations)
-      addItem(product)
-  }
-
   return (
     <>
       <UserTopbar>
@@ -39,7 +33,7 @@ export default function UserFavorites() {
       </UserTopbar>
       {favorites.length > 0 ? (
         isSuccess && products.results.map((product, index) => (
-          <div className={`mb-6 pb-4 sm:flex sm:justify-between sm:pb-2 lg:mt-6 ${index < favorites.length - 1 ? "border-b" : ""}`} key={product.id}>
+          <div className={`mb-6 pb-4 sm:flex sm:justify-between sm:pb-2 lg:mt-6 ${index < products.results.length - 1 ? "border-b" : ""}`} key={product.id}>
             <div className="block text-center sm:flex sm:items-start sm:text-start">
               <Link className="mx-auto block w-40 shrink-0 sm:me-6" href={`/products/${product.code}`}>
                 {product.image ? (
@@ -67,10 +61,15 @@ export default function UserFavorites() {
               </div>
             </div>
             <div className="mx-auto pt-2 text-center whitespace-nowrap sm:mx-0 sm:ps-4">
-              {product.enabled && product.instock > 0 && (
-                <button className={`${buttonClass({ variant: 'success', size: 'sm' })} me-2`} type="button" onClick={() => handleClick(product)} disabled={addingProductId === product.id}>
+              {/* `variations` is the URL of the catalog page that lists the product's variants, as on the product cards */}
+              {product.variations ? (
+                <Link className={`${buttonClass({ variant: 'success', size: 'sm' })} me-2`} href={product.variations}>
+                  Выбрать
+                </Link>
+              ) : product.enabled && product.instock > 0 && (
+                <button className={`${buttonClass({ variant: 'success', size: 'sm' })} me-2`} type="button" onClick={() => addItem(product)} disabled={addingProductId === product.id}>
                   <IconShoppingCart size={14} stroke={1.5} className="me-1" />
-                  {product.variations ? "Выбрать" : "Купить"}
+                  Купить
                   {addingProductId === product.id && <ButtonLoading />}
                 </button>
               )}

@@ -3,6 +3,7 @@
 import { createContext, ReactNode, Suspense, useContext, useMemo, useState, useSyncExternalStore } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useQueryStates } from 'nuqs'
+import { ParsedUrlQuery } from 'querystring'
 
 import ProductCard from '@/components/product/card'
 import ProductFilter from '@/components/product/filter'
@@ -15,7 +16,7 @@ import { widgetTitleClass } from '@/components/ui/widget'
 
 import { productKeys, loadProducts } from '@/lib/queries'
 import { useToolbar } from '@/lib/toolbar'
-import { productSearchParams, ProductSearchParamsType } from '@/lib/search-params'
+import { productSearchParams, productSearchParamsSerializer, ProductSearchParamsType } from '@/lib/search-params'
 import { CategoryFilter, ProductFilterFacet, ProductList } from '@/lib/types'
 
 const pageStaleTime = 3600
@@ -57,6 +58,15 @@ function useCategoryProductsContext() {
   if (context === null)
     throw new Error('CategoryProductsProvider is missing')
   return context
+}
+
+// Query of the page links of a filtered list
+function filterQuery(filters: ProductSearchParamsType) {
+  const params = new URLSearchParams(productSearchParamsSerializer(filters))
+  const query: ParsedUrlQuery = {}
+  for (const key of params.keys())
+    query[key] = params.getAll(key)
+  return query
 }
 
 // Reads search params, so callers need a Suspense boundary to keep the rest of the page statically rendered
@@ -108,6 +118,7 @@ function useCategoryProducts() {
     productList: showResults ? products.data : undefined,
     recommendedList: showResults ? recommended.data : undefined,
     loading: hydrated && (products.isLoading || recommended.isLoading),
+    linkQuery: filterQuery(queryFilters),
   }
 }
 
@@ -175,10 +186,11 @@ interface ProductGridProps {
   children?: ReactNode  // shown before the products, each in a column with mb-6
 }
 
-function ProductGrid({ products, recommended, loading, categoryName, pathname, gridClassName, children }: ProductGridProps & {
+function ProductGrid({ products, recommended, loading, linkQuery, categoryName, pathname, gridClassName, children }: ProductGridProps & {
   products: ProductList | undefined
   recommended: boolean
   loading: boolean
+  linkQuery?: ParsedUrlQuery  // filters kept in the page links
 }) {
   return (
     <>
@@ -204,6 +216,7 @@ function ProductGrid({ products, recommended, loading, categoryName, pathname, g
           <hr className="my-4" />
           <PageSelector
             pathname={pathname}
+            query={linkQuery}
             pageInPath
             totalPages={products.totalPages}
             currentPage={products.currentPage} />
@@ -214,7 +227,7 @@ function ProductGrid({ products, recommended, loading, categoryName, pathname, g
 }
 
 function CurrentProductGrid(props: ProductGridProps) {
-  const { productList, recommendedList, loading } = useCategoryProducts()
+  const { productList, recommendedList, loading, linkQuery } = useCategoryProducts()
 
   const found = productList !== undefined && productList.count > 0
   return (
@@ -222,6 +235,7 @@ function CurrentProductGrid(props: ProductGridProps) {
       products={found ? productList : recommendedList}
       recommended={!found}
       loading={loading}
+      linkQuery={linkQuery}
       {...props} />
   )
 }
