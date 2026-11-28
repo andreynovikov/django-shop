@@ -542,6 +542,8 @@ class AdminTests(HealthTestCase):
         self.assertIn('class="sw-level" style="color: red">&#9670;</span> <a href="/admin/shop/healthcheck/?group=integrations">Интеграции</a>', content)
         self.assertIn('id="health_queues" data-group="queues" title="Очереди Celery в порядке"', content)
         self.assertIn('?group=queues', content)
+        # The 1C import's name links to its runs, without the date
+        self.assertIn('<a href="/admin/shop/importrun/"><span class="sw-wide">Актуализация склада</span><span class="sw-narrow">Склад</span></a>: <span id="import1c_date">', content)
 
     def test_status_view_needs_the_view_permission(self):
         model_admin = admin.site._registry[HealthCheck]
@@ -554,6 +556,7 @@ class AdminTests(HealthTestCase):
         staff.is_verified = lambda: True
         content = admin.site.index(self.request(staff)).render().content.decode()
         self.assertNotIn('class="sw-health"', content)
+        self.assertNotIn('/admin/shop/importrun/', content)
         with self.assertRaises(PermissionDenied):
             model_admin.status_view(self.request(staff))
 
@@ -561,6 +564,20 @@ class AdminTests(HealthTestCase):
         staff = ShopUser.objects.get(pk=staff.pk)
         staff.is_verified = lambda: True
         self.assertEqual(model_admin.status_view(self.request(staff)).status_code, 200)
+
+    def test_list_names_the_integration_the_sms_provider_or_1c(self):
+        model_admin = admin.site._registry[HealthCheck]
+        self.failure()
+        self.config.sw_sms_provider = 'smsru'
+        checks = {check.operation: check for check in (
+            self.check(), HealthCheck.objects.create(operation=health.SMS),
+            HealthCheck.objects.create(operation=health.IMPORT), HealthCheck.objects.get(operation=health.MONITOR))}
+        self.assertEqual({operation: model_admin.subject(check) for operation, check in checks.items()},
+                         {POLL: 'Ozon', health.SMS: 'sms.ru', health.IMPORT: '1С', health.MONITOR: None})
+        self.config.sw_sms_provider = 'sms_uslugi'
+        self.assertEqual(model_admin.subject(checks[health.SMS]), 'смс-услуги')
+        content = model_admin.changelist_view(self.request(self.superuser, '/admin/shop/healthcheck/')).render().content.decode()
+        self.assertRegex(content, r'<th class="field-subject"><a href="[^"]+">смс-услуги</a></th>')
 
     def test_reset_clears_a_check(self):
         for _ in range(3):

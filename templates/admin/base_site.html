@@ -53,7 +53,7 @@
     #branding, #order-quick-link, #quick-links, #user-tools, #sw-indicators { white-space: nowrap }
     #sw-indicators { display: flex; gap: 0 1.2em }
     #header { column-gap: 1.2em }
-    .sw-health a { color: inherit }
+    .sw-health a, #stocks_status a { color: inherit }
     @media (max-width: 1599.98px) {
       #sw-indicators { flex-direction: column; font-size: 0.85em; line-height: 1.35 }
     }
@@ -99,12 +99,12 @@
 </div>
 {# The 1C stock import (ImportRun): gold while it runs, orange while it replaces the stock table, red when the last #}
 {# one failed, green when all is well; the title says more. admin-indicators.js updates it, for those who may read #}
-{# its status. #}
+{# its status. Its name links to the runs. #}
 {% import_status as import %}
 <div id="sw-indicators">
 <div id="stocks_status" title="{{ import.title }}"{% if perms.shop.view_product %} data-url="{% url 'admin:shop_product_import_1c_status' %}"{% endif %}>
     <span id="import1c_status" style="color: {{ import.color }}">&#9670;</span>
-    <span class="sw-wide">Актуализация склада</span><span class="sw-narrow">Склад</span>: <span id="import1c_date">{{ import.last|default:"неизвестно" }}</span>
+    {% if perms.shop.view_importrun %}<a href="{% url 'admin:shop_importrun_changelist' %}">{% endif %}<span class="sw-wide">Актуализация склада</span><span class="sw-narrow">Склад</span>{% if perms.shop.view_importrun %}</a>{% endif %}: <span id="import1c_date">{{ import.last|default:"неизвестно" }}</span>
 </div>
 {# The health of the integrations and of Celery's queues (shop/health.py): red with a problem raised, gold after a #}
 {# failure, green when all is well. admin-indicators.js updates them. #}

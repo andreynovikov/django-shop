@@ -68,10 +68,10 @@ class HealthCheckAdmin(admin.ModelAdmin):
     The health of the integrations and of Celery, kept by shop/health.py: read only. "Reset" clears a check, such as
     one of an operation that no longer runs.
     """
-    list_display = ['integration', 'operation_label', 'level_display', 'failures', 'first_failed_at', 'last_success_at']
+    list_display = ['subject', 'operation_label', 'level_display', 'failures', 'first_failed_at', 'last_success_at']
     list_filter = [GroupFilter, LevelFilter, ('integration', RelatedDropdownFilter)]
     list_select_related = ['integration']
-    fields = ['integration', 'operation_label', 'level_display', 'failures', 'first_failed_at', 'last_failed_at',
+    fields = ['subject', 'operation_label', 'level_display', 'failures', 'first_failed_at', 'last_failed_at',
               'last_success_at', 'raised_at', 'created_at', 'full_error']
     readonly_fields = fields
     actions = ['reset']
@@ -93,6 +93,11 @@ class HealthCheckAdmin(admin.ModelAdmin):
         if not self.has_view_permission(request):
             raise PermissionDenied
         return JsonResponse({group: health.summary(group) for group in GROUPS})
+
+    @admin.display(description='интеграция', ordering='integration__name')
+    def subject(self, obj):
+        # None shows as the admin's '-'
+        return health.subject(obj)
 
     @admin.display(description='операция', ordering='operation')
     def operation_label(self, obj):

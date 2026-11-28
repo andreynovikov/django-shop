@@ -28,6 +28,7 @@ from datetime import UTC, datetime, time, timedelta
 from typing import NamedTuple
 from urllib.error import HTTPError, URLError
 
+from django.conf import settings
 from django.contrib.sites.models import Site
 from django.core.mail import send_mail
 from django.db import transaction
@@ -80,6 +81,7 @@ QUEUES = {
     'import': timedelta(hours=3),
 }
 QUEUES_OPERATIONS = {f'celery.{queue}' for queue in QUEUES}
+ONEC_OPERATIONS = {DOWNLOAD, IMPORT, IMPORT_FRESH}
 
 
 class Operation(NamedTuple):
@@ -121,6 +123,18 @@ def group(operation):
 
 def operations(group_name):
     return [operation for operation, known in OPERATIONS.items() if known.group == group_name]
+
+
+def subject(check):
+    """ Whose operation the check's is, for the admin's list: the integration, the SMS provider, 1C or None """
+    if check.integration_id:
+        return str(check.integration)
+    if check.operation == SMS:
+        choices = dict(settings.CONSTANCE_ADDITIONAL_FIELDS['sms_provider_select'][1]['choices'])
+        return choices.get(config.sw_sms_provider, config.sw_sms_provider)
+    if check.operation in ONEC_OPERATIONS:
+        return '1С'
+    return None
 
 
 def name(check):
