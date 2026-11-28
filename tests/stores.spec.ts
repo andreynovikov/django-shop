@@ -1,3 +1,5 @@
+import type { StoreInfo } from '@/lib/types'
+
 import { test, expect } from './fixtures'
 
 test('store list expands one city at a time', async ({ page }) => {
@@ -27,4 +29,16 @@ test('store list expands one city at a time', async ({ page }) => {
   await expect(spbStores).toBeVisible()
   await expect(moscowStores).toBeHidden()
   await expect(moscow).toHaveAttribute('aria-expanded', 'false')
+})
+
+test('store cards link partner stores to their pages too', async ({ page, request }) => {
+  const response = await request.get('/api/v0/stores/')
+  expect(response.ok()).toBeTruthy()
+  const partner = (await response.json() as StoreInfo[]).find(store => store.logo !== 'sewingworld')
+  test.skip(partner === undefined, 'No partner stores')
+
+  await page.goto('/stores/')
+  const link = page.locator(`section h6 a[href="/stores/${partner!.id}/"]`)
+  await expect(link).toHaveCount(1)
+  await expect(link).toHaveText(`"${partner!.name}" (${partner!.city.name})`)
 })

@@ -1,7 +1,7 @@
 import { Page } from '@playwright/test'
 
 import type { Order, StoreInfo } from '@/lib/types'
-import { DELIVERY_SELF, PAYMENT_CARD, STATUS_COLLECTED } from '@/components/order/status-badge'
+import { DELIVERY_SELF, PAYMENT_CARD, PAYMENT_TRANSFER, STATUS_COLLECTED } from '@/components/order/status-badge'
 
 import { findSewingMachines } from './api'
 import { test, expect } from './fixtures'
@@ -124,6 +124,14 @@ test('orders list opens order details', async ({ page, request, backend, isMobil
   await expect(page.getByRole('heading', { name: first.title, exact: true })).toBeVisible()
   await expect(page.getByRole('heading', { name: second.title, exact: true })).toBeVisible()
   await expect(page.getByRole('link', { name: `${store.city.name}, ${store.address}` })).toHaveAttribute('href', `/stores/${store.id}/`)
+})
+
+test('collected bank-transfer order links to its bill', async ({ page, backend }) => {
+  const transfer = backend.addOrder({ status: STATUS_COLLECTED, payment: PAYMENT_TRANSFER })
+  await page.goto(`/user/orders/${transfer.id}/`)
+  // the backend renders the bill, through the API proxy
+  await expect(page.getByRole('link', { name: 'Скачать счёт для оплаты в любом банке' }))
+    .toHaveAttribute('href', `/api/v0/orders/${transfer.id}/bill/`)
 })
 
 test('order page shows date, status and total once on any screen', async ({ page }) => {

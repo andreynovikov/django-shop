@@ -47,11 +47,16 @@ function generateAvatar(fullName: string, size: number) {
 }
 
 async function loadAvatar(gravatar: string, name: string, size: number) {
+  // without a URL, such as a review given an author's name of its own and no avatar, the initials are drawn
+  if (!gravatar)
+    return generateAvatar(name, size)
   // A user without a name is named by the phone, partly hidden, so initials would mean nothing: Gravatar's generic
   // figure instead. Otherwise Gravatar answers 404 for an email without an avatar and the initials are drawn.
   const d = name.startsWith('+7') ? 'mp' : '404'
   try {
-    const response = await fetch(gravatar + '&d=' + d)
+    const url = new URL(gravatar)
+    url.searchParams.set('d', d)
+    const response = await fetch(url)
     if (!response.ok)
       throw new Error('Failed fetch')
     // const buffer = URL.createObjectURL(response.data); - with responseType: 'blob'

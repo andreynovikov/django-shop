@@ -188,7 +188,8 @@ export default async function ProductPage({ params }: PageProps<'/products/[code
                     </div>
                   )}
                   <div className="relative -me-6">
-                    <link itemProp="availability" href={`https://schema.org/${product.enabled ? product.instock > 1 ? 'InStock' : 'OutOfStock' : 'Discontinued'}`} />
+                    {/* "Осталось мало" (one left) is LimitedAvailability */}
+                    <link itemProp="availability" href={`https://schema.org/${!product.enabled ? 'Discontinued' : product.instock > 1 ? 'InStock' : product.instock === 1 ? 'LimitedAvailability' : 'OutOfStock'}`} />
                     <AvailabilityBadge product={product} />
                   </div>
                   {product.enabled && (

@@ -44,7 +44,7 @@ test('new phone is saved with a code sent to it', async ({ page, backend }) => {
   expect(backend.smsLog.map(({ phone }) => phone)).toEqual(['+79167654321'])
   expect(backend.user).toMatchObject({ phone: '+79161234567', name: 'Анна' })
 
-  await code.fill(backend.lastSmsCode('+79167654321') === '000000' ? '111111' : '000000')
+  await code.fill('000000')  // never a code of the fake, whose codes start from 100000
   await page.getByRole('button', { name: 'Сохранить' }).click()
   await expect(page.getByText('Неверный или устаревший код')).toBeVisible()
   expect(backend.user?.phone).toBe('+79161234567')

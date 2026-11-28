@@ -4,7 +4,7 @@ import { test, expect } from './fixtures'
 import { findSewingMachines } from './api'
 import { extractMicrodata, isItem, typeName, validateMicrodata, MicrodataItem, MicrodataValue } from './microdata'
 
-import type { Category } from '@/lib/types'
+import type { Category, PaginatedResult, ProductInfo } from '@/lib/types'
 
 test.skip(({ browserName, isMobile }) => browserName !== 'chromium' || isMobile, 'Microdata does not depend on the browser')
 
@@ -40,6 +40,27 @@ test('product page has valid Product microdata', async ({ page, request }) => {
   expect(offers).toHaveLength(1)
   expect(text(offers[0], 'price')).toBe(String(product.cost))
   expect(text(offers[0], 'url')).toMatch(new RegExp(`/products/${product.code}/$`))
+})
+
+test('product page tells availability as the badge does', async ({ page, request }) => {
+  const products: ProductInfo[] = []
+  for (const instock of ['1', '0']) {
+    const params = new URLSearchParams({ enabled: 'true', instock, page_size: '500', fields: 'code,instock' })
+    const response = await request.get(`/api/v0/products/?${params}`)
+    expect(response.ok()).toBeTruthy()
+    products.push(...(await response.json() as PaginatedResult<ProductInfo>).results)
+  }
+  const cases = [
+    { product: products.find(product => product.instock > 1), availability: 'InStock' },
+    { product: products.find(product => product.instock === 1), availability: 'LimitedAvailability' },  // "Осталось мало"
+    { product: products.find(product => product.instock === 0), availability: 'OutOfStock' },
+  ].filter(({ product }) => product !== undefined)
+  expect(cases.length, 'products of some stock').toBeGreaterThan(0)
+  for (const { product, availability } of cases) {
+    const microdata = await loadMicrodata(page, `/products/${product!.code}/`)
+    const [offer] = ofType(ofType(microdata.items, 'Product')[0].properties.offers, 'Offer')
+    expect(text(offer, 'availability'), product!.code).toBe(`https://schema.org/${availability}`)
+  }
 })
 
 test('category page has valid OfferCatalog microdata', async ({ page, request }) => {

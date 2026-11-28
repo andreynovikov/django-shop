@@ -40,7 +40,7 @@ test('wrong code is refused and a new one can be requested', async ({ page, back
   await register(page)
 
   const code = page.getByPlaceholder('Код из смс')
-  const wrong = backend.lastSmsCode('+79161234567') === '000000' ? '111111' : '000000'
+  const wrong = '000000'  // never a code of the fake, whose codes start from 100000
   for (let attempt = 0; attempt < 5; attempt++) {
     await code.fill(wrong)
     await page.getByRole('button', { name: 'Подтвердить' }).click()

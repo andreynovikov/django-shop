@@ -187,13 +187,14 @@ export function StoreList({ stores }: { stores: StoreInfo[] }) {
                   <div className="relative flex min-w-0 flex-col rounded-lg bg-white shadow-sm">
                     <div className="p-5" itemScope itemType="http://schema.org/Organization">
                       <h6 className="mb-3 text-h6">
-                        {store.logo === 'sewingworld' ?
-                          <Link href={`/stores/${store.id}`} itemProp="url">
+                        {/* partner stores have pages too, as the map and the city lists link them */}
+                        <Link href={`/stores/${store.id}`} itemProp="url">
+                          {store.logo === 'sewingworld' ?
                             <span itemProp="name">&quot;{store.name}&quot; - {city.name}</span>
-                          </Link>
-                          :
-                          <span itemProp="name">&quot;{store.name}&quot; ({city.name})</span>
-                        }
+                            :
+                            <span itemProp="name">&quot;{store.name}&quot; ({city.name})</span>
+                          }
+                        </Link>
                       </h6>
                       <ul>
                         <li className="flex">

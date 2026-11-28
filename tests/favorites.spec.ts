@@ -1,3 +1,5 @@
+import type { PaginatedResult, ProductInfo } from '@/lib/types'
+
 import { findSewingMachines } from './api'
 import { test, expect } from './fixtures'
 
@@ -31,4 +33,24 @@ test('favorites page lists favorites on a direct visit', async ({ page, request,
   await page.goto('/user/favorites/')
   await expect(page.getByRole('heading', { name: first.title, exact: true })).toBeVisible()
   await expect(page.getByRole('heading', { name: second.title, exact: true })).toBeVisible()
+})
+
+test('favorites page links a product with variations to its variants', async ({ page, request, backend }) => {
+  const [first, second] = await findSewingMachines(request)
+  backend.signIn()
+  backend.addFavorites([first, second, { id: 999999999 }])  // the last one no longer comes back from the API
+  // `variations` is the URL of the catalog page with the product's variants
+  const variants = '/catalog/sewing_machines/'
+  await page.route(/\/api\/v0\/products\/\?/, async route => {
+    const response = await route.fetch()
+    const data = await response.json() as PaginatedResult<ProductInfo>
+    data.results = data.results.map(product => product.id === second.id ? { ...product, variations: variants } : product)
+    await route.fulfill({ response, json: data })
+  })
+
+  await page.goto('/user/favorites/')
+  await expect(page.getByRole('link', { name: 'Выбрать' })).toHaveAttribute('href', variants)
+  await expect(page.getByRole('heading', { name: first.title, exact: true })).toBeVisible()
+  // a border between the two products shown, none under the last
+  await expect(page.locator('div.border-b')).toHaveCount(1)
 })
