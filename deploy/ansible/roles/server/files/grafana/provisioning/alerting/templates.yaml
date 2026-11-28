@@ -1,39 +1,32 @@
-# The message of the Telegram contact points: Telegram's HTML, by Grafana's Telegram integration (parse_mode HTML) and
-# by the backend's webhook. Label values are escaped; annotations are HTML already. Unlike the other provisioning
-# files, Grafana does not replace "$" names in templates with its environment.
+# The message of the Telegram contact points, Telegram's HTML: by Grafana's Telegram integration (parse_mode HTML) and
+# by the backend's webhook. Each alert is a card: icon by severity (error, warning or none, info; resolved), the title,
+# a hashtag of its source label, the summary as a quote, then the Moscow time it began, the mount point or view if it
+# has one, and links to its rule and to a silence of it. A resolved alert is its crossed-out title, how long it lasted,
+# and its summary, which tells the recovered one of several. Label values are escaped; summaries are HTML already.
+# Unlike the other provisioning files, Grafana does not replace "$" names in templates with its environment.
 apiVersion: 1
 templates:
   - orgId: 1
     name: telegram.message
     template: |
-      {{ define "telegram.alert" }}
-      {{- if ne (index .Labels "severity") "" -}}
-      {{- if eq (index .Labels "severity") "error" -}}
-      ‼️
-      {{- else if  eq (index .Labels "severity") "warning" -}}
-      ❗️
+      {{ define "sw.icon" }}{{ if eq .Status "resolved" }}✅{{ else if eq .Labels.severity "error" }}🔴{{ else if eq .Labels.severity "info" }}🔵{{ else }}🟠{{ end }}{{ end }}
+      {{ define "sw.since" }}{{ .StartsAt | tz "Europe/Moscow" | date "15:04" }}{{ end }}
+      {{ define "sw.lasted" }}{{ reReplaceAll "^0s$" "&lt;1m" (reReplaceAll "h0m$" "h" (reReplaceAll "([hm])0s$" "$1" ((.EndsAt.Sub .StartsAt).Round 60000000000).String)) }}{{ end }}
+      {{ define "sw.where" }}{{ range .Labels.SortedPairs }}{{ if match "^(mountpoint|view)$" .Name }} · <code>{{ .Value | html }}</code>{{ end }}{{ end }}{{ end }}
+      {{ define "sw.links" }}<a href="{{ .GeneratorURL | html }}">rule</a> · <a href="{{ .SilenceURL | html }}">silence</a>{{ end }}
+      {{ define "sw.alert" -}}
+      {{ if eq .Status "resolved" -}}
+      ✅ <s>{{ .Labels.alertname | html }}</s>  <i>resolved, lasted {{ template "sw.lasted" . }}</i>
+      {{- with .Annotations.summary }}
+      {{ . }}{{ end }}{{ template "sw.where" . }}
       {{- else -}}
-      ❕
-      {{- end -}}
-      {{- end -}}
+      {{ template "sw.icon" . }} <b>{{ .Labels.alertname | html }}</b>{{ with .Labels.source }}  #{{ . }}{{ end }}
+      {{ with .Annotations.summary }}<blockquote>{{ . }}</blockquote>
+      {{ end }}🕒 {{ template "sw.since" . }}{{ template "sw.where" . }} · {{ template "sw.links" . }}
+      {{- end }}
+      {{- end }}
+      {{ define "telegram.message" -}}
+      {{ range $i, $a := .Alerts }}{{ if $i }}
 
-      <b>{{ .Labels.alertname | html }}</b> {{- range $k, $v := .Values }} {{ $k }}={{ $v }}{{ end }}
-
-      {{ if gt (len .Labels) 0 }}<b>Labels:</b>  {{ range .Labels.SortedPairs }}
-        {{ .Name }}: {{ .Value | html }}{{ end }}
-      {{ end }}
-      {{ if gt (len .Annotations) 0 }}<b>Annotations:</b> {{ range .Annotations.SortedPairs }}
-        {{ .Name }}: {{ .Value }}{{ end }}
-      {{ end }}
-      {{ end }}
-
-      {{ define "telegram.message" }}
-      {{ if gt (len .Alerts.Firing) 0 }}🔴
-
-      {{ range .Alerts.Firing }}{{ template "telegram.alert" .}}{{ end }}
-      {{ end }}
-      {{ if gt (len .Alerts.Resolved) 0 }}🟢
-
-      {{ range .Alerts.Resolved }}{{ template "telegram.alert" .}}{{ end }}
-      {{ end }}
-      {{ end }}
+      {{ end }}{{ template "sw.alert" $a }}{{ end }}
+      {{- end }}

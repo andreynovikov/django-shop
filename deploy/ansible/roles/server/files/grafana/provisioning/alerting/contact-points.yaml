@@ -26,7 +26,7 @@ contactPoints:
           bottoken: $GRAFANA_BOT_TOKEN
           chatid: $GRAFANA_ALERTS_CHAT
           disable_notification: false
-          disable_web_page_preview: false
+          disable_web_page_preview: true
           message: '{{ template "telegram.message" . }}'
           parse_mode: HTML
           protect_content: false
