@@ -241,8 +241,8 @@ export default function OrderDetails({ id }: { id: number }) {
                         </li>
                       ) : order.payment === PAYMENT_TRANSFER ? (
                         <li>
-                          { /* TODO: external link */}
-                          <a href="'shop:order_document' order.id 'bill'" target="_blank">
+                          {/* The backend renders the bill, an HTML page to print, through the API proxy */}
+                          <a href={`/api/v0/orders/${order.id}/bill/`} target="_blank">
                             <IconPaperclip size={14} stroke={1.5} className="me-1" />Скачать счёт для оплаты в любом банке
                           </a>
                         </li>

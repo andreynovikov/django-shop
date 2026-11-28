@@ -75,8 +75,6 @@ export default function QuantityInput({ quantity, setQuantity, packOnly, packFac
     updateQuantity(v)
   }
 
-  const handleInputChange = useDebounceCallback((value: string) => handleValueChange(+value), DEBOUNCE_DELAY)
-
   const modifyValue = (diff: number) => {
     if (!inputRef.current)
       return
@@ -100,7 +98,7 @@ export default function QuantityInput({ quantity, setQuantity, packOnly, packFac
         defaultValue={quantity ?? 0}
         onChange={(e) => {
           unsent.current = true
-          handleInputChange(e.currentTarget.value)
+          handleValueChange(+e.currentTarget.value)  // updateQuantity waits for the typing to pause
         }} />
       <button className={`${fieldClass} flex items-center justify-center border-success text-success opacity-65${isLoading ? "" : " hidden"}`} type="button" disabled>
         <span className="inline-block size-4 animate-grow rounded-full bg-current opacity-0" role="status" aria-hidden="true"></span>

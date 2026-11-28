@@ -16,7 +16,7 @@ export function useTopbar() {
   const context = useContext(TopbarContext)
 
   if (!context)
-    throw new Error('useCustomizeTopbar must be used within a TopbarProvider')
+    throw new Error('useTopbar must be used within a TopbarProvider')
 
   const { hideSignIn, hideCartNotice, topMenuOpen, setTopMenuOpen, toggleTopMenu } = context
   return { hideSignIn, hideCartNotice, topMenuOpen, setTopMenuOpen, toggleTopMenu }

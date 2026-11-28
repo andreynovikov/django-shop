@@ -78,7 +78,7 @@ export default function ProductCard({ product, gtmCategory = undefined, gtmList 
               alt={`${product.whatis ? product.whatis + ' ' : ''}${product.title}`} />
           </div>
         ) : (
-          <NoImage size={160} className="text-muted" />
+          <NoImage size={160} />
         ))}
         <div className="relative pt-4">
           <div className="absolute -top-4">
