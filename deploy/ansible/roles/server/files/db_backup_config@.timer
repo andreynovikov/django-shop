@@ -1,5 +1,5 @@
 [Unit]
-Description=Daily config backup for %I
+Description=Daily config backup for %i
 
 [Timer]
 OnCalendar=daily

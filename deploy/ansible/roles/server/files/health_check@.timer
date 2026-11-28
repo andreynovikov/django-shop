@@ -1,5 +1,5 @@
 [Unit]
-Description=Health check for %I every 2 minutes
+Description=Health check for %i every 2 minutes
 
 [Timer]
 OnCalendar=*:0/2

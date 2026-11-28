@@ -1,5 +1,5 @@
 [Unit]
-Description=Health check for %I
+Description=Health check for %i
 Wants=network-online.target
 After=network-online.target
 
@@ -9,5 +9,5 @@ Type=oneshot
 User={{ server_app_user }}
 # Not www-data: the app must not write what people share through that group
 Group={{ server_app_user }}
-WorkingDirectory=/www/%I
-ExecStart=/www/%I/.venv/bin/python manage.py check_health
+WorkingDirectory=/www/%i
+ExecStart=/www/%i/.venv/bin/python manage.py check_health

@@ -1,5 +1,5 @@
 [Unit]
-Description=Hourly database backup for %I
+Description=Hourly database backup for %i
 
 [Timer]
 OnCalendar=hourly

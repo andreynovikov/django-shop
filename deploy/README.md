@@ -645,7 +645,7 @@ The admin's top bar shows the integrations and the queues apart, and shows when 
 
 ```ini
 [Unit]
-Description=Health check for %I
+Description=Health check for %i
 Wants=network-online.target
 After=network-online.target
 
@@ -653,15 +653,15 @@ After=network-online.target
 Type=oneshot
 User=sworld
 Group=sworld
-WorkingDirectory=/www/%I
-ExecStart=/www/%I/.venv/bin/python manage.py check_health
+WorkingDirectory=/www/%i
+ExecStart=/www/%i/.venv/bin/python manage.py check_health
 ```
 
 `/etc/systemd/system/health_check@.timer`:
 
 ```ini
 [Unit]
-Description=Health check for %I every 2 minutes
+Description=Health check for %i every 2 minutes
 
 [Timer]
 OnCalendar=*:0/2
@@ -1225,7 +1225,7 @@ Add the `RESTIC_*` settings to the site's `.env` before enabling its timer.
 
    ```ini
    [Unit]
-   Description=Database backup for %I
+   Description=Database backup for %i
    Wants=network-online.target
    After=network-online.target
 
@@ -1233,10 +1233,10 @@ Add the `RESTIC_*` settings to the site's `.env` before enabling its timer.
    Type=oneshot
    User=sworld
    Group=sworld
-   WorkingDirectory=/www/%I
+   WorkingDirectory=/www/%i
    CacheDirectory=db_backup
    Environment=RESTIC_CACHE_DIR=%C/db_backup
-   ExecStart=/www/%I/.venv/bin/python manage.py backup_db
+   ExecStart=/www/%i/.venv/bin/python manage.py backup_db
    Nice=10
    IOSchedulingClass=idle
    ```
@@ -1245,7 +1245,7 @@ Add the `RESTIC_*` settings to the site's `.env` before enabling its timer.
 
    ```ini
    [Unit]
-   Description=Hourly database backup for %I
+   Description=Hourly database backup for %i
 
    [Timer]
    OnCalendar=hourly
