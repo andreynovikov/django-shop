@@ -165,8 +165,6 @@ server_prometheus: true
 # Its path is also the prefix of Prometheus' own URLs
 server_prometheus_external_url: https://stats.sewing-world.ru/prometheus
 server_prometheus_retention_size: 20GB
-# host:port of the Alertmanagers that get the alerts. None is installed, so the rules alert nobody yet.
-server_prometheus_alertmanagers: []
 # The images of the exporters that run in Docker
 server_prometheus_cadvisor_image: ghcr.io/google/cadvisor:0.60.6
 server_prometheus_celery_exporter_image: danihodovic/celery-exporter:0.12.2
@@ -183,6 +181,14 @@ server_prometheus_static_jobs:
 # where the run checks that it started, and the variables of vault_grafana_env that its contact points use.
 server_grafana_url: http://127.0.0.1:3000
 server_grafana_env_names: [GRAFANA_ADMIN_EMAIL, GRAFANA_ALERTS_CHAT, GRAFANA_BOT_TOKEN, GRAFANA_WEBHOOK_TOKEN]
+# Grafana's settings over grafana.ini, as GF_<SECTION>_<KEY> variables of its unit: mail through the server's Exim,
+# from server_grafana_mail_from, or the address of DEFAULT_FROM_EMAIL in the .env of server_backend_deploy_site
+server_grafana_settings:
+  GF_SMTP_ENABLED: "true"
+  GF_SMTP_HOST: localhost:25
+  GF_SMTP_STARTTLS_POLICY: NoStartTLS
+  GF_SMTP_FROM_NAME: Grafana
+server_grafana_mail_from: ""
 
 # ASGI apps (uvicorn), /etc/asgi/<name> each, for what keeps a connection open: the admin's instant notices, which
 # nginx passes to the socket /run/asgi/<name>.socket. The site must be one of the uWSGI apps'.

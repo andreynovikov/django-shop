@@ -52,12 +52,26 @@
         state: directory
         mode: "0755"
 
-    - name: Pass the environment to Grafana
-      ansible.builtin.copy:
-        content: |
-          # Installed by the playbook's grafana tag
-          [Service]
-          EnvironmentFile=/etc/grafana/provisioning.env
+    # The address the shop's own mail goes out from, which the mail servers already take from this server. In this
+    # folded scalar a backslash is written once.
+    - name: Choose the sender of Grafana's mail
+      ansible.builtin.set_fact:
+        grafana_mail_from: >-
+          {{ server_grafana_mail_from
+             or ((vault_backend_files | default({})).get(server_backend_deploy_site, {}).get('.env', '')
+                 | regex_search('(?m)^DEFAULT_FROM_EMAIL=.*?([^\s<>"]+@[^\s<>"]+)', '\1') or [''])[0] }}
+
+    - name: Check the sender of Grafana's mail
+      ansible.builtin.assert:
+        that: grafana_mail_from | length > 0
+        fail_msg: >-
+          Set server_grafana_mail_from in inventory.yml, or DEFAULT_FROM_EMAIL in the .env of
+          {{ server_backend_deploy_site }} in the vault
+        quiet: true
+
+    - name: Pass the environment and settings to Grafana
+      ansible.builtin.template:
+        src: grafana-server.conf.j2
         dest: /etc/systemd/system/grafana-server.service.d/provisioning.conf
         mode: "0644"
       notify: Restart Grafana

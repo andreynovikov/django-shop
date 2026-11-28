@@ -8,6 +8,11 @@ policies:
     group_by:
       - grafana_folder
       - alertname
+    # Grafana's defaults, written out: a new group waits half a minute for its other alerts, a change of it goes out
+    # within five minutes, and an alert that keeps firing is sent again every four hours
+    group_wait: 30s
+    group_interval: 5m
+    repeat_interval: 4h
     routes:
       - receiver: Sewing World API
         object_matchers:

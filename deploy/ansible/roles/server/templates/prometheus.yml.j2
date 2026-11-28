@@ -2,19 +2,11 @@
 global:
   scrape_interval: 15s
   evaluation_interval: 15s
-  # Attached to the time series and alerts sent to external systems (federation, remote storage, Alertmanager)
+  # Attached to the time series sent to external systems (federation, remote storage)
   external_labels:
     monitor: 'example'
-{% if server_prometheus_alertmanagers %}
 
-alerting:
-  alertmanagers:
-    - static_configs:
-        - targets: {{ server_prometheus_alertmanagers | to_json }}
-{% endif %}
-
-rule_files:
-  - /etc/prometheus/rules.yml
+# No rules: the alert rules are Grafana's, see "Grafana" in deploy/README.md
 
 scrape_configs:
   - job_name: prometheus

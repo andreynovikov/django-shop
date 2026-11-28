@@ -66,6 +66,7 @@ else:
         path('integrations/ym/', include('ym.urls')),
         path('integrations/sber/', include('sber.urls')),
         path('integrations/grafana/', grafana.alert),
+        path('integrations/grafana/watchdog/', grafana.watchdog),
         path('kassa/', include('yandex_kassa.urls')),
 
         path('', include('django_prometheus.urls')),

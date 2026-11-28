@@ -16,7 +16,9 @@ contactPoints:
           authorization_credentials: $GRAFANA_WEBHOOK_TOKEN
           message: '{{ template "telegram.message" . }}'
         disableResolveMessage: false
-  # The alerts channel straight from Grafana, for the alerts about the backend itself
+  # The alerts about the backend itself, which the webhook needs up: straight to the alerts channel, and by mail
+  # through the server's Exim (the [smtp] settings of the playbook's unit drop-in), as Telegram is not always
+  # reachable from the server
   - orgId: 1
     name: Thsm Adm Channel
     receivers:
@@ -31,12 +33,25 @@ contactPoints:
           parse_mode: HTML
           protect_content: false
         disableResolveMessage: false
-  - orgId: 1
-    name: Андрей Новиков
-    receivers:
-      - uid: H2ZoYk7Szz
+      - uid: sw-adm-email
         type: email
         settings:
           addresses: $GRAFANA_ADMIN_EMAIL
-          singleEmail: false
+          singleEmail: true
         disableResolveMessage: false
+  # The beat of the Watchdog rule, which posts nothing; the backend raises a problem when it stops (shop/health.py)
+  - orgId: 1
+    name: Grafana watchdog
+    receivers:
+      - uid: sw-grafana-watchdog
+        type: webhook
+        settings:
+          url: https://api.sewing-world.ru/integrations/grafana/watchdog/
+          httpMethod: POST
+          authorization_scheme: Bearer
+          authorization_credentials: $GRAFANA_WEBHOOK_TOKEN
+        disableResolveMessage: true
+# The mail contact point made by hand, whose address the Thsm Adm Channel mails now
+deleteContactPoints:
+  - orgId: 1
+    uid: H2ZoYk7Szz

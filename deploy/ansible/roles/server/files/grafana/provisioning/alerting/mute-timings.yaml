@@ -1,20 +1,22 @@
-# The mute timings of the notification policies (policies.yaml), exported from Grafana. Without a location the times
-# are UTC: warnings are muted from 23:30 to 08:00 Moscow time, notices from 18:00 to 09:00.
+# The mute timings of the notification policies (policies.yaml), exported from Grafana, in Moscow time: warnings are
+# muted at night, notices out of working hours.
 apiVersion: 1
 muteTimes:
   - orgId: 1
     name: Night time
     time_intervals:
       - times:
-          - start_time: "20:30"
+          - start_time: "23:30"
             end_time: "24:00"
           - start_time: "00:00"
-            end_time: "05:00"
+            end_time: "08:00"
+        location: Europe/Moscow
   - orgId: 1
     name: Non-working hours
     time_intervals:
       - times:
-          - start_time: "15:00"
+          - start_time: "18:00"
             end_time: "24:00"
           - start_time: "00:00"
-            end_time: "06:00"
+            end_time: "09:00"
+        location: Europe/Moscow

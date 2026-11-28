@@ -66,14 +66,6 @@
     mode: "0644"
   notify: Restart node-exporter
 
-- name: Install the alert rules
-  ansible.builtin.copy:
-    src: prometheus/rules.yml
-    dest: /etc/prometheus/rules.yml
-    mode: "0644"
-    validate: /usr/bin/promtool check rules %s
-  notify: Reload Prometheus
-
 # Prometheus reads it again by itself when it changes
 - name: List the Prometheus exporters of the uWSGI apps
   ansible.builtin.template:
@@ -88,6 +80,12 @@
     mode: "0644"
     validate: /usr/bin/promtool check config %s
   notify: Reload Prometheus
+
+# The alert rules of an earlier playbook, which nobody received: Grafana's rules alert now
+- name: Remove Prometheus' former alert rules
+  ansible.builtin.file:
+    path: /etc/prometheus/rules.yml
+    state: absent
 
 - name: Start Prometheus
   ansible.builtin.systemd_service:

@@ -122,7 +122,7 @@ files and the Brotli module. The role enables the sites in `server_nginx_sites_e
 and gets the missing ones, see "TLS certificates" in [deploy/README.md](../README.md#tls-certificates). Move a site to
 `server_nginx_sites_disabled` to remove only its `sites-enabled` entry. To also delete its installed config, remove the
 bundled file and move the site to `server_nginx_sites_removed`. The dev site is disabled. The stats site (Grafana and
-Prometheus) is in `server_nginx_monitoring_sites`, enabled with the `prometheus` section and disabled without it.
+Prometheus, both behind the basic auth of `htpasswd`) is in `server_nginx_monitoring_sites`, enabled with the `prometheus` section and disabled without it.
 
 Review and apply from this directory:
 
@@ -151,15 +151,16 @@ hosting's firewall filters the traffic instead, set `server_firewall: false` in 
 allow the same: tcp 22, 80 and 443, udp 443, and tcp 10050 from the hosting's Zabbix servers. The playbook then
 skips the section, but it does not turn off nftables that an earlier run turned on.
 
-The `prometheus` tag installs Prometheus and node-exporter, their scrape jobs and alert rules, Docker's metrics and
+The `prometheus` tag installs Prometheus and node-exporter, their scrape jobs, Docker's metrics and
 the cAdvisor and celery-exporter containers, see "Prometheus" in [deploy/README.md](../README.md#prometheus).
 `promtool` checks the configuration before Prometheus reloads it. It writes the whole of `/etc/docker/daemon.json`,
 and a change of it restarts Docker. Set `server_prometheus: false` in `inventory.yml` where the server is monitored
 otherwise; the playbook then leaves whatever monitoring there is alone.
 
 The `grafana` tag installs Grafana's configuration, not Grafana: the data source, dashboards, alert rules, contact
-points and notification policies of [files/grafana](roles/server/files/grafana/), and the secrets of the contact
-points from `vault_grafana_env`, see "Grafana" in [deploy/README.md](../README.md#grafana). A server without Grafana
+points and notification policies of [files/grafana](roles/server/files/grafana/), the secrets of the contact
+points from `vault_grafana_env`, and its mail settings, see "Grafana" in [deploy/README.md](../README.md#grafana).
+Prometheus has no alert rules of its own: the `prometheus` tag removes those of earlier runs. A server without Grafana
 skips it, and so does `server_prometheus: false`. A change restarts Grafana, and the run waits until it answers again.
 
 ## Preparation

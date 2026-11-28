@@ -1,9 +1,11 @@
 # The message of the Telegram contact points, Telegram's HTML: by Grafana's Telegram integration (parse_mode HTML) and
-# by the backend's webhook. Each alert is a card: icon by severity (error, warning or none, info; resolved), the title,
-# a hashtag of its source label, the summary as a quote, then the Moscow time it began, the mount point or view if it
-# has one, and links to its rule and to a silence of it. A resolved alert is its crossed-out title, how long it lasted,
-# and its summary, which tells the recovered one of several. Label values are escaped; summaries are HTML already.
-# Unlike the other provisioning files, Grafana does not replace "$" names in templates with its environment.
+# by the backend's webhook. Each alert is a card: icon by severity (error, warning or none, info; resolved), the title
+# (the rule's, with "no data" or "query error" for Grafana's DatasourceNoData and DatasourceError alerts), a hashtag of
+# its source label, the summary as a quote, then the Moscow time it began, the mount point or view if it has one, and
+# links to its graph (when the rule names its panel), its rule and a silence of it. A resolved alert is its crossed-out
+# title, how long it lasted, and its summary, which tells the recovered one of several. Label values are escaped;
+# summaries are HTML already. Unlike the other provisioning files, Grafana does not replace "$" names in templates with
+# its environment.
 apiVersion: 1
 templates:
   - orgId: 1
@@ -13,14 +15,15 @@ templates:
       {{ define "sw.since" }}{{ .StartsAt | tz "Europe/Moscow" | date "15:04" }}{{ end }}
       {{ define "sw.lasted" }}{{ reReplaceAll "^0s$" "&lt;1m" (reReplaceAll "h0m$" "h" (reReplaceAll "([hm])0s$" "$1" ((.EndsAt.Sub .StartsAt).Round 60000000000).String)) }}{{ end }}
       {{ define "sw.where" }}{{ range .Labels.SortedPairs }}{{ if match "^(mountpoint|view)$" .Name }} · <code>{{ .Value | html }}</code>{{ end }}{{ end }}{{ end }}
-      {{ define "sw.links" }}<a href="{{ .GeneratorURL | html }}">rule</a> · <a href="{{ .SilenceURL | html }}">silence</a>{{ end }}
+      {{ define "sw.links" }}{{ with .PanelURL }}<a href="{{ . | html }}">graph</a> · {{ end }}<a href="{{ .GeneratorURL | html }}">rule</a> · <a href="{{ .SilenceURL | html }}">silence</a>{{ end }}
+      {{ define "sw.title" }}{{ if .Labels.rulename }}{{ .Labels.rulename | html }} <i>({{ if eq .Labels.alertname "DatasourceNoData" }}no data{{ else }}query error{{ end }})</i>{{ else }}{{ .Labels.alertname | html }}{{ end }}{{ end }}
       {{ define "sw.alert" -}}
       {{ if eq .Status "resolved" -}}
-      ✅ <s>{{ .Labels.alertname | html }}</s>  <i>resolved, lasted {{ template "sw.lasted" . }}</i>
+      ✅ <s>{{ template "sw.title" . }}</s>  <i>resolved, lasted {{ template "sw.lasted" . }}</i>
       {{- with .Annotations.summary }}
       {{ . }}{{ end }}{{ template "sw.where" . }}
       {{- else -}}
-      {{ template "sw.icon" . }} <b>{{ .Labels.alertname | html }}</b>{{ with .Labels.source }}  #{{ . }}{{ end }}
+      {{ template "sw.icon" . }} <b>{{ template "sw.title" . }}</b>{{ with .Labels.source }}  #{{ . }}{{ end }}
       {{ with .Annotations.summary }}<blockquote>{{ . }}</blockquote>
       {{ end }}🕒 {{ template "sw.since" . }}{{ template "sw.where" . }} · {{ template "sw.links" . }}
       {{- end }}

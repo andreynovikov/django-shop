@@ -1,0 +1,7 @@
+# {{ ansible_managed }}
+# Grafana's unit: the secrets of its contact points, and its settings over grafana.ini as GF_<SECTION>_<KEY>
+[Service]
+EnvironmentFile=/etc/grafana/provisioning.env
+{% for name, value in (server_grafana_settings | combine({'GF_SMTP_FROM_ADDRESS': grafana_mail_from})) | dictsort %}
+Environment={{ (name ~ '=' ~ value) | to_json }}
+{% endfor %}

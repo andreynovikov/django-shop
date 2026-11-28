@@ -1,7 +1,10 @@
 # Grafana's alert rules, exported from Grafana (Alerting > Alert rules > Export). Grafana takes them as they are: its
 # environment replaces "$" names only in contact points, so templates write $labels and $values, never the "$$" of an
 # export. Summaries are Telegram's HTML: a bare "<" or "&" is "&lt;" or "&amp;". The rules about Celery and Django go
-# straight to Telegram, not through the backend's webhook, which needs them up.
+# straight to Telegram, not through the backend's webhook, which needs them up. __dashboardUid__ and __panelId__ link a
+# rule to its graph, which the message links to. "Exporter down" replaces Prometheus' InstanceDown; "Watchdog" always
+# fires and beats at the backend's watchdog webhook, which raises a problem when the beats stop (shop/health.py). It
+# reads Prometheus, so that a Prometheus that stops stops it too; an error or no data is no beat.
 apiVersion: 1
 groups:
     - orgId: 1
@@ -86,6 +89,8 @@ groups:
           execErrState: Error
           for: 1m
           annotations:
+            __dashboardUid__: f9VObe5Vz
+            __panelId__: "2"
             summary: Celery worker down
           labels:
             severity: error
@@ -140,6 +145,8 @@ groups:
           noDataState: Alerting
           execErrState: Error
           annotations:
+            __dashboardUid__: f9VObe5Vz
+            __panelId__: "4"
             summary: No succeeded tasks on {{ $labels.hostname }} for the past 30m
           labels:
             severity: error
@@ -194,6 +201,8 @@ groups:
           noDataState: OK
           execErrState: Error
           annotations:
+            __dashboardUid__: f9VObe5Vz
+            __panelId__: "6"
             summary: More than 5% tasks failed for the task {{ $labels.namespace }}/{{ $labels.name }} the past 10m
           isPaused: false
           notification_settings:
@@ -280,6 +289,8 @@ groups:
           execErrState: Error
           for: 20s
           annotations:
+            __dashboardUid__: O6v4rMpizda
+            __panelId__: "13"
             summary: Django server is down
           labels:
             severity: error
@@ -364,6 +375,8 @@ groups:
           execErrState: Error
           for: 1m
           annotations:
+            __dashboardUid__: O6v4rMpizda
+            __panelId__: "17"
             summary: '{{ $labels.source }} has over 5% of responses with 5xx errors: {{ humanize $values.B.Value }}%'
           labels:
             severity: warning
@@ -424,6 +437,8 @@ groups:
           execErrState: Error
           for: 2m
           annotations:
+            __dashboardUid__: c42e802d-c8c3-40d8-a72f-2391452712b6
+            __panelId__: "7"
             summary: A container "{{ $labels.name }}" has disappeared
           labels:
             severity: error
@@ -512,6 +527,8 @@ groups:
           execErrState: Error
           for: 5m
           annotations:
+            __dashboardUid__: rYdddlPWk
+            __panelId__: "78"
             summary: '<code>{{ $labels.nodename }}</code> host memory is filling up (&lt; 10% left): {{ humanize $values.B.Value }}%'
           labels:
             severity: warning
@@ -594,6 +611,8 @@ groups:
           execErrState: Error
           for: 5m
           annotations:
+            __dashboardUid__: rYdddlPWk
+            __panelId__: "152"
             summary: '<code>{{ $labels.nodename }}</code> host is low on free space! Used: {{ humanize $values.B.Value }}%'
           labels:
             severity: warning
@@ -677,8 +696,128 @@ groups:
           execErrState: Error
           for: 1m
           annotations:
+            __dashboardUid__: rYdddlPWk
+            __panelId__: "77"
             summary: '<code>{{ $labels.nodename }}</code> host has high CPU load! Utilization: {{ humanize $values.B.Value }}%'
           labels:
             severity: warning
             source: node
           isPaused: false
+    - orgId: 1
+      name: Prometheus
+      folder: Alerts
+      interval: 30s
+      rules:
+        - uid: sw-exporter-down
+          title: Exporter down
+          condition: C
+          data:
+            - refId: A
+              relativeTimeRange:
+                from: 300
+                to: 0
+              datasourceUid: zJQcNt54k
+              model:
+                editorMode: code
+                expr: 'up{job!="django"}'
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: A
+            - refId: B
+              relativeTimeRange:
+                from: 300
+                to: 0
+              datasourceUid: "-100"
+              model:
+                datasource:
+                    type: __expr__
+                    uid: "-100"
+                expression: A
+                reducer: last
+                refId: B
+                type: reduce
+            - refId: C
+              relativeTimeRange:
+                from: 300
+                to: 0
+              datasourceUid: "-100"
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 1
+                        type: lt
+                datasource:
+                    type: __expr__
+                    uid: "-100"
+                expression: B
+                refId: C
+                type: threshold
+          noDataState: OK
+          execErrState: Error
+          for: 2m
+          annotations:
+            summary: '<code>{{ $labels.instance }}</code> of {{ $labels.job }} is not scraped: the dashboards and rules that read it see nothing'
+          labels:
+            severity: warning
+            source: prometheus
+          isPaused: false
+        - uid: sw-watchdog
+          title: Watchdog
+          condition: C
+          data:
+            - refId: A
+              relativeTimeRange:
+                from: 300
+                to: 0
+              datasourceUid: zJQcNt54k
+              model:
+                editorMode: code
+                expr: vector(1)
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: A
+            - refId: B
+              relativeTimeRange:
+                from: 300
+                to: 0
+              datasourceUid: "-100"
+              model:
+                datasource:
+                    type: __expr__
+                    uid: "-100"
+                expression: A
+                reducer: last
+                refId: B
+                type: reduce
+            - refId: C
+              relativeTimeRange:
+                from: 300
+                to: 0
+              datasourceUid: "-100"
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 0
+                        type: gt
+                datasource:
+                    type: __expr__
+                    uid: "-100"
+                expression: B
+                refId: C
+                type: threshold
+          noDataState: OK
+          execErrState: OK
+          for: 0s
+          annotations:
+            summary: Always fires, so that the backend notices when Grafana or Prometheus stops, see shop/health.py
+          labels:
+            source: grafana
+          isPaused: false
+          notification_settings:
+            receiver: Grafana watchdog
+            group_interval: 1m
+            repeat_interval: 5m

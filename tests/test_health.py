@@ -586,3 +586,59 @@ class AdminTests(HealthTestCase):
         with patch.object(model_admin, 'message_user'):
             model_admin.reset(self.request(self.superuser), HealthCheck.objects.all())
         self.assertEqual(health.level(self.check(), timezone.now()), health.OK)
+
+
+@override_settings(GRAFANA_WEBHOOK_TOKEN='grafana-token')
+class GrafanaWatchdogTests(HealthTestCase):
+    URL = '/integrations/grafana/watchdog/'
+
+    def beat(self, status='firing', alertname='Watchdog', token='grafana-token'):
+        payload = {'status': status, 'alerts': [{'status': status, 'labels': {'alertname': alertname}}]}
+        with self.captureOnCommitCallbacks(execute=True):
+            return self.client.post(self.URL, json.dumps(payload), content_type='application/json',
+                                    HTTP_AUTHORIZATION=f'Bearer {token}')
+
+    def grafana(self):
+        return HealthCheck.objects.filter(operation=health.GRAFANA).first()
+
+    def test_a_beat_is_the_success_and_starts_the_watch(self):
+        self.assertIsNone(self.grafana())  # a server without Grafana has nothing to go stale
+        self.assertEqual(self.beat().status_code, 204)
+        self.assertEqual(health.level(self.grafana(), timezone.now()), health.OK)
+
+    def test_other_notifications_are_no_beat(self):
+        self.assertEqual(self.beat(status='resolved').status_code, 204)
+        self.assertEqual(self.beat(alertname='DatasourceError').status_code, 204)
+        self.assertEqual(self.beat(token='other').status_code, 403)
+        self.assertIsNone(self.grafana())
+        bad = self.client.post(self.URL, '{not json', content_type='application/json',
+                               HTTP_AUTHORIZATION='Bearer grafana-token')
+        self.assertEqual(bad.status_code, 400)
+
+    def test_alerts_webhook_takes_a_stray_watchdog_for_a_beat_and_posts_nothing(self):
+        payload = {'status': 'firing', 'message': 'Watchdog',
+                   'alerts': [{'status': 'firing', 'labels': {'alertname': 'Watchdog'}}]}
+        with patch('shop.tasks.admin.notify_alerts.delay') as queued, \
+                override_settings(TELEGRAM_ALERTS_CHAT='-1002'), self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post('/integrations/grafana/', json.dumps(payload), content_type='application/json',
+                                        HTTP_AUTHORIZATION='Bearer grafana-token')
+        self.assertEqual(response.status_code, 204)
+        queued.assert_not_called()
+        self.assertIsNotNone(self.grafana().last_success_at)
+
+    def test_beats_that_stop_are_raised_by_the_command_and_their_return_told(self):
+        self.beat()
+        HealthCheck.objects.filter(operation=health.GRAFANA).update(
+            last_success_at=timezone.now() - timedelta(minutes=16))
+        problems = health.summary(health.QUEUES_GROUP)['problems']
+        self.assertIn('Grafana не присылала проверочное оповещение', next(
+            item['error'] for item in problems if item['name'] == 'оповещения Grafana'))
+        with patch('sewingworld.telegram.send_message') as post:
+            call_command('check_health', stdout=StringIO())
+        self.assertIn('оповещения Grafana', post.call_args.args[0])
+        self.assertIsNotNone(self.grafana().raised_at)
+
+        self.beat()  # Grafana is back
+        self.assertIsNone(self.grafana().raised_at)
+        self.queued.assert_called_once()
+        self.assertEqual(self.queued.call_args.args[0][0]['operation'], health.GRAFANA)

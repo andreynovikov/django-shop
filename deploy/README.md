@@ -635,7 +635,8 @@ minutes. The command:
   3 hours, the others 30) is a problem, and so is a broker that doesn't take it;
 - raises beat when no periodic task has run for 15 minutes;
 - raises the scheduled marketplace operations that have gone without a success for too long, and Wildberries tokens
-  about to expire.
+  about to expire;
+- raises Grafana when its watchdog stopped beating, see [Grafana alerts](#grafana-alerts).
 
 It mails the managers and posts to the staff channel directly, so it still works when Celery, Redis or beat is down.
 The admin's top bar shows the integrations and the queues apart, and shows when this check itself stops running.
@@ -1376,9 +1377,8 @@ ARGS="--web.listen-address=127.0.0.1:9100"
 
 `/etc/prometheus/prometheus.yml` scrapes Prometheus itself on `/prometheus/metrics`, node-exporter, the Django
 exporters and those below (`celery` on 9808, `docker` on 9323, `docker_cadvsor` on 9324), see
-[the role's template](ansible/roles/server/templates/prometheus.yml.j2). The alert rules are
-[rules.yml](ansible/roles/server/files/prometheus/rules.yml) in `/etc/prometheus`. No Alertmanager is installed, so
-nobody gets the alerts yet; `server_prometheus_alertmanagers` adds one. Check a change before reloading:
+[the role's template](ansible/roles/server/templates/prometheus.yml.j2). Prometheus has no alert rules, and no
+Alertmanager: the rules are Grafana's, see [Grafana](#grafana). Check a change before reloading:
 
 ```sh
 promtool check config /etc/prometheus/prometheus.yml
@@ -1462,7 +1462,8 @@ docker run \
 ## Grafana
 
 Grafana is installed by hand from [its Debian repository](https://grafana.com/docs/grafana/latest/setup-grafana/installation/debian/)
-and listens on 127.0.0.1:3000 (`http_addr` in `/etc/grafana/grafana.ini`); its users, folders' permissions, silences,
+and listens on 127.0.0.1:3000 (`http_addr` in `/etc/grafana/grafana.ini`). The stats site puts the basic auth of
+`/etc/nginx/htpasswd` in front of Grafana's own login, as in front of Prometheus. Its users, folders' permissions, silences,
 annotations and dashboard history live in its own database, `/var/lib/grafana/grafana.db`. Its configuration is
 provisioned from files, which the playbook's `grafana` tag installs from the role's
 [files/grafana](ansible/roles/server/files/grafana): the Prometheus data source, the dashboards, the alert rules,
@@ -1470,6 +1471,10 @@ contact points, notification policies, mute timings and the message template. Gr
 dashboards also every few seconds, and refuses to save them from its pages, so change the files and run the tag.
 Grafana serves nothing while a provisioning file is wrong: the run then fails waiting for it, and
 `journalctl -u grafana-server` tells what it refused.
+
+The playbook also gives Grafana's unit a drop-in, `grafana-server.service.d/provisioning.conf`, with the environment
+below and settings over `grafana.ini` (`server_grafana_settings`): mail through the server's Exim, from
+`server_grafana_mail_from` or else the address of `DEFAULT_FROM_EMAIL` in the backend's `.env`.
 
 - A dashboard is a [v2 resource](https://grafana.com/docs/grafana/latest/observability-as-code/schema-v2/) in JSON,
   the only format the file provider reads. To change one, edit it in Grafana, then Export → Export as code, V2
@@ -1479,7 +1484,9 @@ Grafana serves nothing while a provisioning file is wrong: the run then fails wa
   jq '{apiVersion, kind, metadata: {name: .metadata.name}, spec}' export.json > files/grafana/dashboards/host.json
   ```
 
-  The run deletes the dashboards whose file is gone, and Grafana with them.
+  The run deletes the dashboards whose file is gone, and Grafana with them. A rule's `__dashboardUid__` and
+  `__panelId__` annotations name its graph, which its message links to. The Host dashboard keeps the overview and the
+  main CPU, memory, network and disk rows of the community node-exporter dashboard.
 - Alerting → Export gives the rules, contact points, policies and mute timings as provisioning files. Grafana replaces
   `$NAME` with its environment only in contact points: elsewhere a `$` stays as written, so rules use `$labels` and
   `$values`, not the `$$labels` that an export writes. Summaries and the template are Telegram's HTML: write `&lt;`
@@ -1499,7 +1506,7 @@ Grafana serves nothing while a provisioning file is wrong: the run then fails wa
     # The token of the "Sewing World API" webhook, the same as GRAFANA_WEBHOOK_TOKEN of the backend's .env; the run
     # checks that they match
     GRAFANA_WEBHOOK_TOKEN: "..."
-    # The address of the mail contact point. Grafana sends mail only with [smtp] set up in grafana.ini.
+    # Where the alerts about the backend itself are mailed besides Telegram
     GRAFANA_ADMIN_EMAIL: "..."
   ```
 
@@ -1531,5 +1538,16 @@ down, which makes Grafana try again for a few minutes. Deploy the backend before
 to the webhook.
 
 The alerts that tell the backend itself is down can't reach the channel this way: the rules about Celery and Django
-name Grafana's own Telegram contact point, "Thsm Adm Channel", and skip the notification policies. Celery and Redis
-are also watched by `check_health` outside Celery (see [Health check](#health-check)).
+name Grafana's own contact point "Thsm Adm Channel", which posts to the channel and mails `GRAFANA_ADMIN_EMAIL`, and
+skip the notification policies. Celery and Redis are also watched by `check_health` outside Celery (see
+[Health check](#health-check)).
+
+The policies send an alert that keeps firing again every four hours. The mute timings, in Moscow time, hold back
+warnings from 23:30 to 08:00 and notices from 18:00 to 09:00. "Exporter down" tells when Prometheus can't scrape an
+exporter other than Django's, whose rules then see nothing.
+
+Nothing in Grafana notices that Grafana or Prometheus stopped, so its "Watchdog" rule always fires, reading
+Prometheus, and its contact point "Grafana watchdog" beats every five minutes at
+`https://api.sewing-world.ru/integrations/grafana/watchdog/`, with the same token, which posts nothing. Once the first
+beat came, `check_health` raises a problem when none came for 15 minutes, "оповещения Grafana" in the admin's queues
+indicator, and tells when they come again.

@@ -64,6 +64,10 @@ BROKER = 'celery.broker'
 BEAT = 'celery.beat'
 BEAT_MAX_AGE = timedelta(minutes=15)
 MONITOR = 'monitor'
+# Grafana's Watchdog rule always fires, and its webhook beats every five minutes (sewingworld/grafana.py): no beat
+# means Grafana or the Prometheus it reads stopped, and with them every alert about the server. Watched from the first
+# beat, so that a server without Grafana raises nothing.
+GRAFANA = 'grafana.watchdog'
 DOWNLOAD = 'shop.tasks.update_1c_stocks'
 IMPORT = 'shop.tasks.import1c'
 IMPORT_FRESH = 'import1c.fresh'
@@ -107,6 +111,7 @@ OPERATIONS = {
     BROKER: Operation('брокер Celery (Redis)', group=QUEUES_GROUP),
     BEAT: Operation('запуск задач по расписанию (beat)', group=QUEUES_GROUP),
     MONITOR: Operation('проверка состояния (check_health)', timedelta(minutes=10), QUEUES_GROUP),
+    GRAFANA: Operation('оповещения Grafana', timedelta(minutes=15), QUEUES_GROUP),
     **{f'celery.{queue}': Operation(f'очередь {queue}', max_age, QUEUES_GROUP) for queue, max_age in QUEUES.items()},
 }
 
@@ -206,6 +211,8 @@ def stale_message(check, since):
     when = date_format(timezone.localtime(since), 'd.m.Y H:i')
     if check.operation == MONITOR:
         return f'Проверка состояния не запускалась с {when}: таймер health_check не работает, оповещений не будет'
+    if check.operation == GRAFANA:
+        return f'Grafana не присылала проверочное оповещение с {when}: Grafana или Prometheus не работают, оповещений о сервере не будет'
     if check.operation in QUEUES_OPERATIONS:
         return f'Очередь не обработала проверочную задачу с {when}: обработчики Celery остановлены или заняты'
     return f'Нет успешного обмена с {when}'
