@@ -1,7 +1,7 @@
 name: Frontend CI
 
 # Every push to the branch is checked, tested, built into an image and deployed to stage.
-# "Run workflow" on the branch deploys the image of its head commit to production.
+# "Run workflow" on the branch deploys the image of its head commit to production, once that push passed the tests.
 # The default branch has a stub of this file, which GitHub needs to show that button.
 on:
   push:
@@ -201,8 +201,28 @@ jobs:
     permissions:
       contents: read
       packages: read
+      actions: read
 
     steps:
+      # The image is built alongside the tests, so that stage gets every push at once: production takes only a
+      # commit whose push passed them, in any attempt. Conclusions are checked here, as filtering the runs by
+      # status=success can lag behind a finished run.
+      - name: Tests passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/frontend.yml/runs?head_sha=$GITHUB_SHA&event=push&per_page=100" \
+            --jq '.workflow_runs[].id')
+          for run in $runs; do
+            passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?filter=all&per_page=100" \
+              --jq '[.jobs[] | select(.name == "test" and .conclusion == "success")] | length')
+            if [ "$passed" -gt 0 ]; then
+              exit 0
+            fi
+          done
+          echo "::error::Tests haven't passed for ${GITHUB_SHA::7}, see its push run of Frontend CI"
+          exit 1
+
       - name: Checkout
         uses: actions/checkout@v7
 
