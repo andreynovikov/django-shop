@@ -5,6 +5,7 @@ token expiry, SMS sending, Celery's queues, broker and beat, the check_health co
 import base64
 import json
 from datetime import datetime, timedelta
+from importlib import import_module
 from io import BytesIO, StringIO
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError, URLError
@@ -54,6 +55,8 @@ def jwt(expiry):
 class HealthTestCase(TestCase):
     @classmethod
     def setUpTestData(cls):
+        # The queues' checks that the migration created when the test database was, see QueuesGroupTests
+        HealthCheck.objects.all().delete()
         add_marketplace_sites()
         cls.ozon_site = Site.objects.get(domain='ozon.ru')
         SiteProfile.objects.create(site=cls.ozon_site, manager_emails='ozon@shop.test, boss@shop.test')
@@ -410,11 +413,32 @@ class QueueTests(HealthTestCase):
         self.assertEqual(status['level'], health.PROBLEM)
         self.assertIn('Проверка состояния не запускалась', status['title'])
 
+    def test_a_check_that_never_ran_shows(self):
+        status = health.summary(health.QUEUES_GROUP)
+        self.assertEqual(status['level'], health.PROBLEM)
+        self.assertEqual(status['title'], f'проверка состояния (check_health): {health.NEVER_MONITORED}')
+        self.run_check()
+        self.assertEqual(health.summary(health.QUEUES_GROUP)['level'], health.OK)
+        # The integrations have no such check
+        self.assertEqual(health.summary(health.INTEGRATIONS)['level'], health.OK)
+
     def test_heartbeat_has_no_task_result_rows(self):
         create_task_result_on_publish(headers={'task': 'shop.tasks.heartbeat', 'id': 'h1', 'argsrepr': '', 'kwargsrepr': ''})
         create_task_result_on_publish(headers={'task': 'shop.tasks.send_message', 'id': 't1', 'argsrepr': '', 'kwargsrepr': ''})
         self.assertEqual(list(TaskResult.objects.values_list('task_id', flat=True)), ['t1'])
         self.assertTrue(heartbeat.ignore_result)
+
+
+class QueuesGroupTests(TestCase):
+    """ The queues' checks exist before check_health first runs, so that the admin's list shows them """
+
+    def test_migration_creates_the_checks_of_the_group(self):
+        migration = import_module('shop.migrations.0280_queue_health_checks')
+        created = set(HealthCheck.objects.filter(integration=None).values_list('operation', flat=True))
+        self.assertEqual(created, set(migration.OPERATIONS))
+        self.assertIn(health.MONITOR, created)
+        # Queues added since are the command's to create
+        self.assertLessEqual(created, set(health.operations(health.QUEUES_GROUP)))
 
 
 class SmsTests(HealthTestCase):
@@ -492,6 +516,7 @@ class AdminTests(HealthTestCase):
         self.factory = RequestFactory()
         self.superuser = ShopUser.objects.create(phone='+79990000000', is_staff=True, is_superuser=True)
         self.superuser.is_verified = lambda: True  # as the OTP middleware sets it
+        health.record_success(None, health.MONITOR, notify=False)  # check_health runs
 
     def request(self, user, url='/admin/'):
         request = self.factory.get(url)

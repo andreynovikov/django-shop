@@ -13,7 +13,8 @@ Operations with a max_age in OPERATIONS succeed on schedule whatever happens, so
 they stopped. The check_health command, run every two minutes by a systemd timer rather than by Celery, sends a
 heartbeat task through each queue (QUEUES), whose success is the queue's, and checks beat and the broker. summary()
 shows stale operations as problems right away, and the command raises them and sends the notices itself, so that they
-go out while Celery is down. A command that stops running shows as a stale MONITOR.
+go out while Celery is down. A command that stops running shows as a stale MONITOR, one that never ran as a problem
+of the queues' group without a MONITOR check. A migration creates the group's checks, so that its list shows them.
 
 Open admin pages hear of a change of a group's level at once (publish()), and the command publishes both groups on
 each run, which covers what goes stale with time.
@@ -184,6 +185,9 @@ def stale_since(check, now):
     return since if now - since > known.max_age else None
 
 
+NEVER_MONITORED = 'Проверка состояния ни разу не запускалась: таймер health_check не работает, оповещений не будет'
+
+
 def stale_message(check, since):
     when = date_format(timezone.localtime(since), 'd.m.Y H:i')
     if check.operation == MONITOR:
@@ -215,14 +219,19 @@ def summary(group_name, now=None):
     indicator's title
     """
     now = now or timezone.now()
-    worst, items = OK, []
+    worst, items, seen = OK, [], set()
     for check in watched().filter(operation__in=operations(group_name)).select_related('integration'):
+        seen.add(check.operation)
         check_level = level(check, now)
         if check_level == OK:
             continue
         lines = status_text(check, now).splitlines()
         items.append({'name': name(check), 'level': check_level, 'error': lines[0][:200] if lines else ''})
         worst = max(worst, check_level, key=LEVELS.index)
+    if group_name == QUEUES_GROUP and MONITOR not in seen:
+        # Without the command's own check, which a migration creates and the command keeps, nothing could go stale
+        items.append({'name': label(MONITOR), 'level': PROBLEM, 'error': NEVER_MONITORED})
+        worst = PROBLEM
     items.sort(key=lambda item: -LEVELS.index(item['level']))
     title = '\n'.join(f"{item['name']}: {item['error']}" for item in items)
     return {'level': worst, 'color': COLORS[worst], 'title': title or ALL_WELL[group_name], 'problems': items}
