@@ -9,6 +9,9 @@ import { MapMarker, MarkerPin, MarkersMap } from '@/components/map'
 import { loadStores } from '@/lib/queries'
 import { StoreInfo } from '@/lib/types'
 
+// Catches the changes that revalidation by cache tags misses (lib/queries/cache-tags.ts)
+export const revalidate = 86400
+
 export const metadata: Metadata = {
   title: 'Где купить',
 }

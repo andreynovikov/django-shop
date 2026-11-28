@@ -1,5 +1,15 @@
 import type { NextConfig } from "next";
 
+// Metrika's Webvisor and click maps frame storefront pages from these documented origins.
+// https://yandex.ru/support/metrica/code/install-counter-csp.html
+const METRIKA_FRAME_ANCESTORS = [
+  'metrika.yandex.ru', 'analytics.yandex.by', 'analytics.yandex.com', 'analytics.yandex.com.tr', 'analytics.yandex.kz',
+  'analytics.yandex.ru', 'metr.yandex.by', 'metr.yandex.com', 'metr.yandex.com.tr', 'metr.yandex.kz', 'metr.yandex.ru',
+  'metrica.ya.ru', 'metrica.yandex', 'metrica.yandex.by', 'metrica.yandex.com', 'metrica.yandex.com.tr', 'metrica.yandex.kz',
+  'metrica.yandex.ru', 'metrika.ya.ru', 'metrika.yandex', 'metrika.yandex.by', 'metrika.yandex.com', 'metrika.yandex.com.tr',
+  'metrika.yandex.kz', 'metrika.yandex.uz',
+].map(host => `https://${host}`)
+
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   trailingSlash: true,
@@ -14,6 +24,14 @@ const nextConfig: NextConfig = {
   },
   async headers() {
     return [
+      // Only this site and Metrika may show the pages in a frame; there are no account pages to deny framing to
+      {
+        source: '/:path*',
+        headers: [
+          { key: 'Content-Security-Policy', value: ["frame-ancestors 'self'", ...METRIKA_FRAME_ANCESTORS].join(' ') },
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+        ],
+      },
       {
         source: '/compare',
         headers: [{ key: 'X-Robots-Tag', value: 'noindex' }],

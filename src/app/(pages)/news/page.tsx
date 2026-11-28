@@ -6,6 +6,9 @@ import { loadNews } from '@/lib/queries'
 
 import moment from 'moment'
 
+// Catches the changes that revalidation by cache tags misses (lib/queries/cache-tags.ts)
+export const revalidate = 86400
+
 export const metadata: Metadata = {
   title: 'Новости',
 }

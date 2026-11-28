@@ -111,7 +111,7 @@ export default async function ProductPage({ params }: PageProps<'/products/[code
     tabs.push({
       value: 'manuals',
       label: 'Инструкция',
-      content: <div className="backend-content" dangerouslySetInnerHTML={{ __html: product.manuals.replaceAll('/static', '') }} />
+      content: <div className="backend-content" dangerouslySetInnerHTML={{ __html: product.manuals }} />
     })
   if (product.complect)
     tabs.push({

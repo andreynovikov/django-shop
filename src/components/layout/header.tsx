@@ -89,7 +89,7 @@ export default function Header() {
               <div className="mt-1 mb-2 flex items-center justify-between lg:my-0 lg:justify-end">
                 {comparisons.length > 0 && (
                   <div className="relative">
-                    <Link href="/compare/" className="mx-2 flex items-center py-1.5 text-black/95 hover:no-underline">
+                    <Link href="/compare/" className="mx-2 flex items-center py-1.5 text-black/95 hover:no-underline" aria-label="Сравнение">
                       <CompareLink />
                     </Link>
                   </div>

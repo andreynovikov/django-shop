@@ -15,7 +15,12 @@ export default function ReviewItem({ review }: { review: ProductReview, last?: b
       <div className="me-6 shrink-0 text-center xl:me-12">
         {/* The admin can give a review an author's name and avatar of its own, they replace the user's */}
         {review.reviewer_name ? (
-          <UserAvatar className={avatarClass} gravatar={review.reviewer_avatar} name={review.reviewer_name} size={120} />
+          review.reviewer_avatar ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img className={avatarClass} width={120} height={120} src={review.reviewer_avatar} alt={review.reviewer_name} />
+          ) : (
+            <UserAvatar className={avatarClass} gravatar="" name={review.reviewer_name} size={120} />
+          )
         ) : (
           <UserAvatar className={avatarClass} gravatar={review.user.gravatar} name={review.user.full_name} size={120} />
         )}
