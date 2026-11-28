@@ -25,12 +25,13 @@ export interface LoginCredentials {
   ctx?: string
 }
 
-// To the backend's +7XXXXXXXXXX form: a number without a country code is taken for a Russian one
+// To the backend's +7XXXXXXXXXX form: a number without a country code is taken for a Russian one, and a Russian
+// number of 11 digits may start with 8 instead of 7
 export function normalizePhone(phone: string) {
   phone = phone.replaceAll(/[^0-9\+]/g, '')
   if (!phone.startsWith('+')) {
-    if (phone.startsWith('7') && phone.length === 11)
-      phone = '+' + phone
+    if ((phone.startsWith('7') || phone.startsWith('8')) && phone.length === 11)
+      phone = '+7' + phone.slice(1)
     else
       phone = '+7' + phone
   }

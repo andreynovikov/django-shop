@@ -21,14 +21,22 @@ export default function WarrantyCardForm() {
       setError({ 'code': ["Укажите серийный номер изделия"] })
       return
     }
+    // Opened before the request, while the click still lets the page open a window: popup blockers stop one opened
+    // after an await
+    const newWindow = window.open('', '_blank')
+    if (newWindow === null) {
+      setError({ 'non_field_errors': ["Разрешите всплывающие окна для этого сайта"] })
+      return
+    }
+    newWindow.document.write('<p style="font-family: sans-serif">Загрузка…</p>')
     try {
       const { html } = await getWarrantyCard(code)
-      const newWindow = window.open()
-      if (newWindow !== null) {
-        newWindow.document.write(html)
-        newWindow.document.title = `Гарантийный талон №${code}`
-      }
+      newWindow.document.open()
+      newWindow.document.write(html)
+      newWindow.document.close()
+      newWindow.document.title = `Гарантийный талон №${code}`
     } catch (error) {
+      newWindow.close()
       if (error instanceof HttpError && error.response.headers.get('content-type')?.toLowerCase() === 'application/json')
         setError(await error.response.json())
       else

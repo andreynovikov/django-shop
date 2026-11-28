@@ -331,10 +331,6 @@
   }
 }
 
-:root {
-  --toastify-color-progress-light: var(--color-primary);
-}
-
 /* The lightbox of the product images (yet-another-react-lightbox) */
 .yarl__root {
   --yarl__color_backdrop: rgba(255, 255, 255, 1);

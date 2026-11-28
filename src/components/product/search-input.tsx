@@ -57,8 +57,9 @@ export default function ProductSearchInput() {
             <Autocomplete.Input
               className={`${inputClass()} min-w-0 flex-1 rounded-e-none`}
               name="text"
-              placeholder="Поиск товаров" />
-            <button className="-ms-px flex items-center rounded-e-md border bg-light px-3 py-1.5 text-body" type="submit">
+              placeholder="Поиск товаров"
+              aria-label="Поиск товаров" />
+            <button className="-ms-px flex items-center rounded-e-md border bg-light px-3 py-1.5 text-body" type="submit" aria-label="Найти">
               <IconSearch />
             </button>
           </div>
