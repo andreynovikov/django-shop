@@ -1,0 +1,100 @@
+# "Grafana": the configuration of Grafana, which is installed by hand. Its data source, dashboards, alert rules,
+# contact points, notification policies and message template come from the role's files/grafana, the secrets of its
+# contact points from vault_grafana_env. A server without Grafana skips this.
+- name: Check that Grafana is installed
+  ansible.builtin.stat:
+    path: /etc/grafana/grafana.ini
+  register: grafana_ini
+
+- name: Configure Grafana
+  when: grafana_ini.stat.exists
+  block:
+    - name: Check the secrets of the contact points
+      ansible.builtin.assert:
+        that:
+          - vault_grafana_env is defined
+          - server_grafana_env_names | difference(vault_grafana_env.keys() | list) | length == 0
+        fail_msg: >-
+          vault_grafana_env of secrets.yml needs {{ server_grafana_env_names | join(', ') }},
+          see "Grafana" in deploy/README.md
+        quiet: true
+
+    # The backend's webhook refuses another token, and Grafana would drop the alerts it refuses
+    - name: Check that the webhook token is the backend's
+      ansible.builtin.assert:
+        that: vault_grafana_env.GRAFANA_WEBHOOK_TOKEN in backend_webhook_tokens
+        fail_msg: GRAFANA_WEBHOOK_TOKEN of vault_grafana_env differs from the one in the backend's .env
+        quiet: true
+      vars:
+        # The .env files of the backend sites; map(attribute=) would take the dot of ".env" for a path
+        backend_webhook_tokens: >-
+          {{ vault_backend_files | default({}) | dict2items | map(attribute='value') | map('dict2items') | flatten
+             | selectattr('key', 'eq', '.env') | map(attribute='value')
+             | map('regex_search', '(?m)^GRAFANA_WEBHOOK_TOKEN=(.*)$', '\1')
+             | select | map('first') | list }}
+      when: backend_webhook_tokens | length > 0
+      no_log: true
+
+    # Grafana replaces $NAME in the contact points with these
+    - name: Write the environment of Grafana's provisioning
+      ansible.builtin.template:
+        src: grafana-provisioning.env.j2
+        dest: /etc/grafana/provisioning.env
+        owner: root
+        group: grafana
+        mode: "0640"
+      no_log: true
+      notify: Restart Grafana
+
+    - name: Create the directory of Grafana's unit drop-ins
+      ansible.builtin.file:
+        path: /etc/systemd/system/grafana-server.service.d
+        state: directory
+        mode: "0755"
+
+    - name: Pass the environment to Grafana
+      ansible.builtin.copy:
+        content: |
+          # Installed by the playbook's grafana tag
+          [Service]
+          EnvironmentFile=/etc/grafana/provisioning.env
+        dest: /etc/systemd/system/grafana-server.service.d/provisioning.conf
+        mode: "0644"
+      notify: Restart Grafana
+
+    # Grafana reads them when it starts; the files beside them, such as the package's samples, are left alone
+    - name: Install Grafana's provisioning
+      ansible.builtin.copy:
+        src: grafana/provisioning/
+        dest: /etc/grafana/provisioning/
+        owner: root
+        group: grafana
+        mode: "0640"
+        directory_mode: "0750"
+      notify: Restart Grafana
+
+    # The dashboards provider reads them again by itself every few seconds
+    - name: Install the dashboards
+      ansible.builtin.copy:
+        src: grafana/dashboards/
+        dest: /etc/grafana/dashboards/
+        owner: root
+        group: grafana
+        mode: "0640"
+        directory_mode: "0750"
+
+    - name: List the installed dashboards
+      ansible.builtin.find:
+        paths: /etc/grafana/dashboards
+        patterns: "*.json"
+      register: grafana_dashboards
+
+    # Grafana deletes the dashboard of a removed file
+    - name: Remove the dashboards that the role no longer has
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: "{{ grafana_dashboards.files | map(attribute='path') | list }}"
+      when: item | basename not in role_dashboards
+      vars:
+        role_dashboards: "{{ lookup('ansible.builtin.fileglob', 'grafana/dashboards/*.json', wantlist=True) | map('basename') | list }}"

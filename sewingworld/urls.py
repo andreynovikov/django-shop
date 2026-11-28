@@ -11,7 +11,7 @@ from reviews.api import ReviewViewSet
 from forum.api import TopicViewSet, ThreadViewSet
 
 from .api import catalog, content, integrations, orders, shopping, users
-from . import views
+from . import grafana, views
 
 
 if settings.IS_ADMIN_SITE:
@@ -65,6 +65,7 @@ else:
         path('integrations/ozon/', include('ozon.urls')),
         path('integrations/ym/', include('ym.urls')),
         path('integrations/sber/', include('sber.urls')),
+        path('integrations/grafana/', grafana.alert),
         path('kassa/', include('yandex_kassa.urls')),
 
         path('', include('django_prometheus.urls')),

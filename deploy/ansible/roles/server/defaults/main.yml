@@ -179,6 +179,11 @@ server_prometheus_static_jobs:
   - name: docker_cadvsor
     targets: [localhost:9324]
 
+# Grafana's configuration, with the "Prometheus" section (Grafana itself is installed by hand). The address it serves,
+# where the run checks that it started, and the variables of vault_grafana_env that its contact points use.
+server_grafana_url: http://127.0.0.1:3000
+server_grafana_env_names: [GRAFANA_ADMIN_EMAIL, GRAFANA_ALERTS_CHAT, GRAFANA_BOT_TOKEN, GRAFANA_WEBHOOK_TOKEN]
+
 # ASGI apps (uvicorn), /etc/asgi/<name> each, for what keeps a connection open: the admin's instant notices, which
 # nginx passes to the socket /run/asgi/<name>.socket. The site must be one of the uWSGI apps'.
 server_asgi_apps:

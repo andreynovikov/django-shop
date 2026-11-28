@@ -62,6 +62,9 @@ vault_storefront_env:               # .env.storefront by deployment name; stage 
 vault_nginx_htpasswd: |             # /etc/nginx/htpasswd
   user:$apr1$...
 vault_restic_password: ...          # the backup repository's password, see "Database backups"
+vault_grafana_env:                  # secrets of Grafana's contact points, see "Grafana" in deploy/README.md
+  GRAFANA_BOT_TOKEN: ...
+  ...
 vault_ssh_host_keys:                # optional: the server's ssh host keys, so that a new server keeps its identity
   ed25519: |
     -----BEGIN OPENSSH PRIVATE KEY-----
@@ -153,6 +156,11 @@ the cAdvisor and celery-exporter containers, see "Prometheus" in [deploy/README.
 `promtool` checks the configuration before Prometheus reloads it. It writes the whole of `/etc/docker/daemon.json`,
 and a change of it restarts Docker. Set `server_prometheus: false` in `inventory.yml` where the server is monitored
 otherwise; the playbook then leaves whatever monitoring there is alone.
+
+The `grafana` tag installs Grafana's configuration, not Grafana: the data source, dashboards, alert rules, contact
+points and notification policies of [files/grafana](roles/server/files/grafana/), and the secrets of the contact
+points from `vault_grafana_env`, see "Grafana" in [deploy/README.md](../README.md#grafana). A server without Grafana
+skips it, and so does `server_prometheus: false`. A change restarts Grafana, and the run waits until it answers again.
 
 ## Preparation
 

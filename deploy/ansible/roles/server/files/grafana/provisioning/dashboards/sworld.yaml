@@ -1,0 +1,11 @@
+# The dashboards of /etc/grafana/dashboards, from the role's files/grafana/dashboards: v2 resources in JSON, the
+# only format the file provider reads. Saving them in Grafana is refused; change the files instead, see "Grafana" in
+# deploy/README.md. A dashboard whose file is gone is deleted.
+apiVersion: 1
+providers:
+  - name: sworld
+    type: file
+    disableDeletion: false
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/dashboards

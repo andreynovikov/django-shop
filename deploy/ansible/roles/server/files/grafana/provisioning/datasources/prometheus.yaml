@@ -1,0 +1,16 @@
+# The Prometheus of this server. The dashboards and alert rules refer to it by its uid, which is kept from the data
+# source made by hand, as is its name, by which provisioning finds and takes it over.
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    uid: zJQcNt54k
+    type: prometheus
+    access: proxy
+    # Prometheus' own URLs have the path of its external URL (server_prometheus_external_url)
+    url: http://127.0.0.1:9090/prometheus
+    isDefault: true
+    editable: false
+    jsonData:
+      httpMethod: POST
+      # scrape_interval of prometheus.yml.j2
+      timeInterval: 15s

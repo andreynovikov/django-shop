@@ -1,0 +1,39 @@
+# The message of the Telegram contact points: Telegram's HTML, by Grafana's Telegram integration (parse_mode HTML) and
+# by the backend's webhook. Label values are escaped; annotations are HTML already. Unlike the other provisioning
+# files, Grafana does not replace "$" names in templates with its environment.
+apiVersion: 1
+templates:
+  - orgId: 1
+    name: telegram.message
+    template: |
+      {{ define "telegram.alert" }}
+      {{- if ne (index .Labels "severity") "" -}}
+      {{- if eq (index .Labels "severity") "error" -}}
+      ‼️
+      {{- else if  eq (index .Labels "severity") "warning" -}}
+      ❗️
+      {{- else -}}
+      ❕
+      {{- end -}}
+      {{- end -}}
+
+      <b>{{ .Labels.alertname | html }}</b> {{- range $k, $v := .Values }} {{ $k }}={{ $v }}{{ end }}
+
+      {{ if gt (len .Labels) 0 }}<b>Labels:</b>  {{ range .Labels.SortedPairs }}
+        {{ .Name }}: {{ .Value | html }}{{ end }}
+      {{ end }}
+      {{ if gt (len .Annotations) 0 }}<b>Annotations:</b> {{ range .Annotations.SortedPairs }}
+        {{ .Name }}: {{ .Value }}{{ end }}
+      {{ end }}
+      {{ end }}
+
+      {{ define "telegram.message" }}
+      {{ if gt (len .Alerts.Firing) 0 }}🔴
+
+      {{ range .Alerts.Firing }}{{ template "telegram.alert" .}}{{ end }}
+      {{ end }}
+      {{ if gt (len .Alerts.Resolved) 0 }}🟢
+
+      {{ range .Alerts.Resolved }}{{ template "telegram.alert" .}}{{ end }}
+      {{ end }}
+      {{ end }}

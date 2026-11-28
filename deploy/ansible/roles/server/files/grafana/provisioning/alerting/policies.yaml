@@ -1,0 +1,25 @@
+# The notification policies, exported from Grafana: all the alerts go to the alerts channel through the backend's
+# webhook, warnings and notices muted at their times. The rules about Celery and Django name their contact point
+# themselves (rules.yaml) and skip these.
+apiVersion: 1
+policies:
+  - orgId: 1
+    receiver: Sewing World API
+    group_by:
+      - grafana_folder
+      - alertname
+    routes:
+      - receiver: Sewing World API
+        object_matchers:
+          - - severity
+            - '='
+            - warning
+        mute_time_intervals:
+          - Night time
+      - receiver: Sewing World API
+        object_matchers:
+          - - severity
+            - '='
+            - info
+        mute_time_intervals:
+          - Non-working hours

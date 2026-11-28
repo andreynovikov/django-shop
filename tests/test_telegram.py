@@ -1,25 +1,27 @@
 """
-Posts to the staff channel in Telegram: the client, the new-order notice and the 1C import's notices. Nothing reaches
-Telegram, requests.post is mocked. See settings.py on how to run.
+Posts to the staff channel in Telegram: the client, the new-order notice and the 1C import's notices; and Grafana's
+alerts to the alerts channel. Nothing reaches Telegram, requests.post is mocked. See settings.py on how to run.
 """
+import json
 import os
 import tempfile
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from unittest import mock
 
 import requests
+from kombu.exceptions import OperationalError
 
 from django.contrib.sites.models import Site
 from django.db.backends.utils import CursorWrapper
 from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
-from sewingworld.telegram import MAX_LENGTH, TelegramError, send_message
+from sewingworld.telegram import MAX_LENGTH, TelegramError, send_html, send_message
 from shop import health
 from shop.models import HealthCheck, ImportRun, Order, ShopUser, Stock, Supplier
 from shop.tasks import stocks
-from shop.tasks.admin import notify_manager_telegram, notify_staff
+from shop.tasks.admin import notify_alerts, notify_manager_telegram, notify_staff
 
 from .fixtures import add_marketplace_sites, add_product, mock_constance
 
@@ -79,6 +81,32 @@ class SendMessageTests(SimpleTestCase):
         self.assertTrue(raised.exception.__suppress_context__)
 
 
+@override_settings(TELEGRAM_BOT_TOKEN=TOKEN, TELEGRAM_STAFF_CHAT='-1001')
+class SendHtmlTests(SimpleTestCase):
+    def test_posts_as_html(self):
+        with mock.patch('requests.post', return_value=answer(ok=True, result={})) as post:
+            send_html('<b>Django down</b>', '-1002')
+        self.assertEqual(post.call_args.kwargs['json']['parse_mode'], 'HTML')
+        self.assertEqual(post.call_args.kwargs['json']['chat_id'], '-1002')
+
+    def test_html_telegram_cannot_parse_goes_as_plain_text(self):
+        refused = answer(400, ok=False, description="Bad Request: can't parse entities: Unsupported start tag")
+        with mock.patch('requests.post', side_effect=[refused, answer(ok=True, result={})]) as post, \
+                self.assertLogs('shop', 'WARNING'):
+            send_html('<b>Memory</b> is filling up (< 10% left) &amp; <code>host</code>', '-1002')
+        plain = post.call_args.kwargs['json']
+        self.assertNotIn('parse_mode', plain)
+        self.assertEqual(plain['text'], 'Memory is filling up (< 10% left) & host')
+
+    def test_other_failures_raise(self):
+        for refused in (answer(400, ok=False, description='Bad Request: chat not found'),
+                        answer(502, ok=False, description="Bad Gateway: can't parse entities")):
+            with self.subTest(refused.status_code), mock.patch('requests.post', return_value=refused) as post:
+                with self.assertRaises(TelegramError):
+                    send_html('<b>Django down</b>')
+                post.assert_called_once()
+
+
 class NotifyStaffTests(SimpleTestCase):
     def post(self, error, retries=0, expires=None):
         """ Runs notify_staff as its retries'th retry with the post failing, returns the countdown of the retry """
@@ -125,6 +153,95 @@ class NotifyStaffTests(SimpleTestCase):
                         notify_staff.run('Импорт')
                 retry.assert_not_called()
         self.assertEqual(self.post(TelegramError('Too Many Requests', 60), 5, expires)['countdown'], 60)
+
+
+@override_settings(TELEGRAM_ALERTS_CHAT='-1002', GRAFANA_WEBHOOK_TOKEN='grafana-token')
+class GrafanaWebhookTests(TestCase):
+    URL = '/integrations/grafana/'
+    PAYLOAD = {'status': 'firing', 'title': '[FIRING:1] HostOutOfDiskSpace',
+               'message': '**Firing**\n\nValue: A=12\nLabels:\n - alertname = HostOutOfDiskSpace\n',
+               'alerts': [{'status': 'firing', 'labels': {'alertname': 'HostOutOfDiskSpace'}}]}
+
+    def post(self, payload=None, authorization='Bearer grafana-token', **kwargs):
+        headers = {'HTTP_AUTHORIZATION': authorization} if authorization is not None else {}
+        body = payload if isinstance(payload, str) else json.dumps(payload or self.PAYLOAD)
+        return self.client.post(self.URL, body, content_type='application/json', **headers, **kwargs)
+
+    def test_message_is_queued_for_the_alerts_channel(self):
+        with mock.patch.object(notify_alerts, 'delay') as delay:
+            self.assertEqual(self.post().status_code, 204)
+        text, received = delay.call_args.args
+        self.assertEqual(text, '**Firing**\n\nValue: A=12\nLabels:\n - alertname = HostOutOfDiskSpace')
+        self.assertAlmostEqual(datetime.fromisoformat(received), timezone.now(), delta=timedelta(minutes=1))
+
+    def test_title_or_the_payload_itself_without_a_message(self):
+        with mock.patch.object(notify_alerts, 'delay') as delay:
+            self.post({**self.PAYLOAD, 'message': ''})
+            self.post({'custom': 'тревога'})
+        self.assertEqual([call.args[0] for call in delay.call_args_list],
+                         ['[FIRING:1] HostOutOfDiskSpace', '{\n "custom": "тревога"\n}'])
+
+    def test_wrong_missing_or_unset_token_is_refused(self):
+        with mock.patch.object(notify_alerts, 'delay') as delay:
+            for authorization in ('Bearer other', 'grafana-token', '', None):
+                with self.subTest(authorization):
+                    self.assertEqual(self.post(authorization=authorization).status_code, 403)
+            with override_settings(GRAFANA_WEBHOOK_TOKEN=''):
+                self.assertEqual(self.post(authorization='Bearer ').status_code, 403)
+        delay.assert_not_called()
+
+    def test_only_post(self):
+        self.assertEqual(self.client.get(self.URL, HTTP_AUTHORIZATION='Bearer grafana-token').status_code, 405)
+
+    def test_not_json_is_a_bad_request(self):
+        with mock.patch.object(notify_alerts, 'delay') as delay:
+            self.assertEqual(self.post('{not json').status_code, 400)
+        delay.assert_not_called()
+
+    def test_grafana_tries_again_when_the_alert_cannot_be_queued(self):
+        with mock.patch.object(notify_alerts, 'delay', side_effect=OperationalError('Connection refused')), \
+                self.assertLogs('shop', 'ERROR'):
+            self.assertEqual(self.post().status_code, 503)
+        with override_settings(TELEGRAM_ALERTS_CHAT=''), mock.patch.object(notify_alerts, 'delay') as delay:
+            self.assertEqual(self.post().status_code, 503)
+        delay.assert_not_called()
+
+
+@override_settings(TELEGRAM_ALERTS_CHAT='-1002')
+class NotifyAlertsTests(SimpleTestCase):
+    def run_task(self, received=None, error=None):
+        notify_alerts.push_request(retries=0, expires=None)
+        self.addCleanup(notify_alerts.pop_request)
+        with mock.patch('shop.tasks.admin.send_html', side_effect=error) as send:
+            notify_alerts.run('Firing', received)
+        return send.call_args.args
+
+    def test_posts_to_the_alerts_channel(self):
+        self.assertEqual(self.run_task(timezone.now().isoformat()), ('Firing', '-1002'))
+        self.assertEqual(self.run_task(), ('Firing', '-1002'))
+
+    @override_settings(TELEGRAM_ALERTS_CHAT='', TELEGRAM_BOT_TOKEN=TOKEN, TELEGRAM_STAFF_CHAT='-1001')
+    def test_unset_channel_is_not_the_staff_one(self):
+        with mock.patch('requests.post') as post, self.assertLogs('shop', 'INFO'):
+            self.assertIsNone(notify_alerts.run('Firing'))
+        post.assert_not_called()
+
+    def test_late_alert_says_when_it_came(self):
+        received = timezone.now() - timedelta(minutes=30)
+        text = self.run_task(received.isoformat())[0]
+        self.assertEqual(text, f'Получено от Grafana {timezone.localtime(received):%d.%m %H:%M}\n\nFiring')
+
+    def test_alerts_expire_in_six_hours_and_retries_keep_it(self):
+        with mock.patch.object(notify_alerts.app, 'send_task') as send_task:
+            notify_alerts.delay('Firing')
+        self.assertEqual(send_task.call_args.kwargs['expires'], 6 * 3600)
+        self.assertIsNone(notify_alerts.max_retries)
+        with mock.patch.object(notify_alerts, 'retry', side_effect=RuntimeError) as retry:
+            with self.assertRaises(RuntimeError):
+                self.run_task(error=TelegramError('Bad Gateway'))
+        self.assertEqual(retry.call_args.kwargs['countdown'], 60)
+        self.assertAlmostEqual(retry.call_args.kwargs['expires'], timezone.now() + timedelta(hours=6),
+                               delta=timedelta(minutes=1))
 
 
 class OrderNoticeTests(TestCase):

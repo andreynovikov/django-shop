@@ -55,6 +55,12 @@
   when: server_prometheus | bool
   tags: prometheus
 
+# Grafana reads the Prometheus of the section above
+- name: Grafana
+  ansible.builtin.import_tasks: grafana.yml
+  when: server_prometheus | bool
+  tags: grafana
+
 - name: Deployment setup
   ansible.builtin.import_tasks: deployment.yml
   tags: deployment

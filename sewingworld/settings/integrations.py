@@ -45,3 +45,9 @@ SBER_MARKET = {
 # The bot must be an administrator of the channel allowed to post. Unset, nothing is posted.
 TELEGRAM_BOT_TOKEN = _get('TELEGRAM_BOT_TOKEN')
 TELEGRAM_STAFF_CHAT = _get('TELEGRAM_STAFF_CHAT')
+
+# Grafana's alerts, through its webhook contact point (sewingworld/grafana.py), go by the same bot to a channel of their
+# own, given as above. GRAFANA_WEBHOOK_TOKEN is the credentials of the contact point's "Authorization" header with the
+# "Bearer" scheme. Unset, the webhook refuses Grafana's posts.
+TELEGRAM_ALERTS_CHAT = _get('TELEGRAM_ALERTS_CHAT')
+GRAFANA_WEBHOOK_TOKEN = _get('GRAFANA_WEBHOOK_TOKEN')

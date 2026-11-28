@@ -1,0 +1,42 @@
+# Grafana's contact points, exported from Grafana. The secrets and addresses come from Grafana's environment,
+# /etc/grafana/provisioning.env, which the playbook writes from vault_grafana_env (see "Grafana" in deploy/README.md).
+apiVersion: 1
+contactPoints:
+  # The alerts channel through the backend (sewingworld/grafana.py), which retries what Telegram doesn't take at once.
+  # GRAFANA_WEBHOOK_TOKEN is the backend's .env GRAFANA_WEBHOOK_TOKEN.
+  - orgId: 1
+    name: Sewing World API
+    receivers:
+      - uid: eg5orb7rvfnk0e
+        type: webhook
+        settings:
+          url: https://api.sewing-world.ru/integrations/grafana/
+          httpMethod: POST
+          authorization_scheme: Bearer
+          authorization_credentials: $GRAFANA_WEBHOOK_TOKEN
+          message: '{{ template "telegram.message" . }}'
+        disableResolveMessage: false
+  # The alerts channel straight from Grafana, for the alerts about the backend itself
+  - orgId: 1
+    name: Thsm Adm Channel
+    receivers:
+      - uid: rPL2DJnIk
+        type: telegram
+        settings:
+          bottoken: $GRAFANA_BOT_TOKEN
+          chatid: $GRAFANA_ALERTS_CHAT
+          disable_notification: false
+          disable_web_page_preview: false
+          message: '{{ template "telegram.message" . }}'
+          parse_mode: HTML
+          protect_content: false
+        disableResolveMessage: false
+  - orgId: 1
+    name: Андрей Новиков
+    receivers:
+      - uid: H2ZoYk7Szz
+        type: email
+        settings:
+          addresses: $GRAFANA_ADMIN_EMAIL
+          singleEmail: false
+        disableResolveMessage: false

@@ -1,3 +1,4 @@
+import logging
 from datetime import timedelta
 
 from django.conf import settings
@@ -13,12 +14,14 @@ from constance import config
 import reviews
 
 from sewingworld.sms import send_sms
-from sewingworld.telegram import TelegramError, send_message
+from sewingworld.telegram import TelegramError, send_html, send_message
 
 from shop import health
 from shop.models import Order
 
 from .common import get_default_site
+
+log = logging.getLogger('shop')
 
 
 @shared_task(name='shop.tasks.notify_manager', queue="priority", autoretry_for=(Exception,), default_retry_delay=60, retry_backoff=True)
@@ -54,22 +57,28 @@ TELEGRAM_BACKOFF = 60  # seconds before the first retry, doubled for each next o
 TELEGRAM_BACKOFF_MAX = 1800  # seconds between retries at most
 TELEGRAM_TASK = {'bind': True, 'queue': 'priority', 'max_retries': None,
                  'expires': int(TELEGRAM_RETRY_FOR.total_seconds())}
+# Grafana's alerts are outdated sooner: the next one, or the state on its dashboards, tells more by then
+ALERTS_RETRY_FOR = timedelta(hours=6)
+# An alert posted this much after Grafana sent it says when it came, as a later one may have overtaken it
+ALERT_LATE = timedelta(minutes=2)
 
 
-def post_to_staff(task, text):
+def post_to_staff(task, text, chat=None, retry_for=TELEGRAM_RETRY_FOR, parse_html=False):
     """
-    Posts to the staff channel. A failed post is retried with backoff, or as late as Telegram asks when it limits the
-    rate, while the retry comes before the task expires; after that the TelegramError fails the task.
+    Posts to the chat, the staff channel by default, as plain text or, with parse_html, as HTML (see send_html). A
+    failed post is retried with backoff, or as late as Telegram asks when it limits the rate, while the retry comes
+    before the task expires (retry_for after it was queued, if it was queued without an expiry); after that the
+    TelegramError fails the task.
     """
     try:
-        return send_message(text)
+        return send_html(text, chat) if parse_html else send_message(text, chat)
     except TelegramError as e:
         countdown = e.retry_after or get_exponential_backoff_interval(TELEGRAM_BACKOFF, task.request.retries,
                                                                       TELEGRAM_BACKOFF_MAX)
         if task.request.expires:
             expires = maybe_make_aware(maybe_iso8601(task.request.expires))
         else:  # queued before the tasks expired, or run without a worker
-            expires = timezone.now() + TELEGRAM_RETRY_FOR
+            expires = timezone.now() + retry_for
         if timezone.now() + timedelta(seconds=countdown) >= expires:
             raise
         raise task.retry(exc=e, countdown=countdown, expires=expires)
@@ -79,6 +88,24 @@ def post_to_staff(task, text):
 def notify_staff(self, text):
     """ Posts the text to the staff channel in Telegram """
     return post_to_staff(self, text)
+
+
+@shared_task(name='shop.tasks.notify_alerts', bind=True, queue='priority', max_retries=None,
+             expires=int(ALERTS_RETRY_FOR.total_seconds()))
+def notify_alerts(self, text, received=None):
+    """
+    Posts an alert of Grafana, which its webhook (sewingworld/grafana.py) received at the ISO time received, to the
+    alerts channel (TELEGRAM_ALERTS_CHAT). The text is HTML, as Grafana's Telegram contact point posts it, and goes as
+    plain text if Telegram can't parse it. A late post says when the alert came.
+    """
+    if not settings.TELEGRAM_ALERTS_CHAT:  # never to the staff channel, send_message's default
+        log.info('TELEGRAM_ALERTS_CHAT is not set, not posted: %s', text)
+        return None
+    if received:
+        received = timezone.localtime(maybe_make_aware(maybe_iso8601(received)))
+        if timezone.now() - received > ALERT_LATE:
+            text = f'Получено от Grafana {received:%d.%m %H:%M}\n\n{text}'  # first, as Telegram may cut the end
+    return post_to_staff(self, text, settings.TELEGRAM_ALERTS_CHAT, ALERTS_RETRY_FOR, parse_html=True)
 
 
 @shared_task(name='shop.tasks.notify_health', queue='priority', autoretry_for=(Exception,),

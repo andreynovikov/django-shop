@@ -819,6 +819,9 @@ if it is public. Add the bot to the channel as an administrator allowed to post.
 `getUpdates` of the bot once it is added and a message is posted, or in the channel's link in Telegram's web client.
 Without these keys nothing is posted.
 
+The same bot posts Grafana's alerts to a channel of their own, `TELEGRAM_ALERTS_CHAT`, see
+[Grafana alerts](#grafana-alerts).
+
 The service user cannot write `__pycache__` into the code either, and without compiled files Python compiles each
 module again at every start. `--compile-bytecode` above compiles the packages, and after each `git pull` by hand
 compile the code as yourself (`deploy-backend` does it itself):
@@ -1352,8 +1355,8 @@ pg_dump sworld | psql sworld_dev
 Prometheus and node-exporter come from Debian, the other exporters run in Docker, and all of them listen on
 127.0.0.1 only. Grafana reads Prometheus, and the nginx site `stats.sewing-world.ru` serves both: Grafana with its
 own login, Prometheus at `/prometheus` behind basic auth. The playbook's `prometheus` tag sets up all of this section
-as below but Grafana, and `server_prometheus: false` in `inventory.yml` skips it and leaves the stats site disabled
-(its `nginx` tag enables the site).
+as below, its `grafana` tag the configuration of [Grafana](#grafana), and `server_prometheus: false` in `inventory.yml`
+skips both and leaves the stats site disabled (its `nginx` tag enables the site).
 
 ```sh
 apt install prometheus prometheus-node-exporter
@@ -1455,3 +1458,78 @@ docker run \
   --host=127.0.0.1 \
   --port=9808
 ```
+
+## Grafana
+
+Grafana is installed by hand from [its Debian repository](https://grafana.com/docs/grafana/latest/setup-grafana/installation/debian/)
+and listens on 127.0.0.1:3000 (`http_addr` in `/etc/grafana/grafana.ini`); its users, folders' permissions, silences,
+annotations and dashboard history live in its own database, `/var/lib/grafana/grafana.db`. Its configuration is
+provisioned from files, which the playbook's `grafana` tag installs from the role's
+[files/grafana](ansible/roles/server/files/grafana): the Prometheus data source, the dashboards, the alert rules,
+contact points, notification policies, mute timings and the message template. Grafana reads them when it starts, the
+dashboards also every few seconds, and refuses to save them from its pages, so change the files and run the tag.
+Grafana serves nothing while a provisioning file is wrong: the run then fails waiting for it, and
+`journalctl -u grafana-server` tells what it refused.
+
+- A dashboard is a [v2 resource](https://grafana.com/docs/grafana/latest/observability-as-code/schema-v2/) in JSON,
+  the only format the file provider reads. To change one, edit it in Grafana, then Export → Export as code, V2
+  resource, JSON, and keep its name, spec and identity:
+
+  ```sh
+  jq '{apiVersion, kind, metadata: {name: .metadata.name}, spec}' export.json > files/grafana/dashboards/host.json
+  ```
+
+  The run deletes the dashboards whose file is gone, and Grafana with them.
+- Alerting → Export gives the rules, contact points, policies and mute timings as provisioning files. Grafana replaces
+  `$NAME` with its environment only in contact points: elsewhere a `$` stays as written, so rules use `$labels` and
+  `$values`, not the `$$labels` that an export writes. Summaries and the template are Telegram's HTML: write `&lt;`
+  and `&amp;` for a bare `<` and `&`.
+- The contact points read their secrets from Grafana's environment, `/etc/grafana/provisioning.env`, which the run
+  writes from `vault_grafana_env` of the vault (`ansible-vault edit group_vars/production/secrets.yml`, a top-level
+  key beside `vault_backend_files`). The run stops when one of the four is missing. Quote the values, so that YAML
+  keeps the chat id a string:
+
+  ```yaml
+  vault_grafana_env:
+    # The bot of the "Thsm Adm Channel" contact point, which posts the alerts about the backend itself. The staff
+    # bot, TELEGRAM_BOT_TOKEN of the backend's .env, will do: it posts the webhook's alerts to the same channel.
+    GRAFANA_BOT_TOKEN: "123456:..."
+    # The alerts channel, as for TELEGRAM_ALERTS_CHAT of the backend's .env
+    GRAFANA_ALERTS_CHAT: "-100..."
+    # The token of the "Sewing World API" webhook, the same as GRAFANA_WEBHOOK_TOKEN of the backend's .env; the run
+    # checks that they match
+    GRAFANA_WEBHOOK_TOKEN: "..."
+    # The address of the mail contact point. Grafana sends mail only with [smtp] set up in grafana.ini.
+    GRAFANA_ADMIN_EMAIL: "..."
+  ```
+
+Taking over objects made by hand keeps their uids: a provisioned object replaces the one with its uid (the data
+source the one with its name). One made by hand that the files don't have stays, editable, until deleted in Grafana.
+
+### Grafana alerts
+
+Grafana posts its alerts to the alerts channel in Telegram through the backend, not by its own Telegram contact point:
+that one drops a notification it fails to post within a few attempts, and Telegram is not always reachable from the
+server. Its webhook contact point, "Sewing World API", calls `https://api.sewing-world.ru/integrations/grafana/`,
+which queues the message for the Celery task `shop.tasks.notify_alerts`. That task posts it by the staff bot to
+`TELEGRAM_ALERTS_CHAT` and retries a failed post with backoff, as for the staff channel, for up to six hours. An alert
+posted more than two minutes after Grafana sent it starts with the time it came, since a later one, its resolution
+say, may have overtaken it.
+
+`.env` (the vault's `vault_backend_files`) has the channel and the webhook's token, which any long random string will do
+for (`openssl rand -hex 32`); `vault_grafana_env` has the same token:
+
+```sh
+TELEGRAM_ALERTS_CHAT=-100...
+GRAFANA_WEBHOOK_TOKEN=...
+```
+
+Add the bot to the channel as an administrator allowed to post. The message is the `telegram.message` template, posted
+as Telegram's HTML; one that Telegram refuses anyway is posted again as plain text, without the tags. The webhook
+answers 204 once the alert is queued, 403 to a wrong or unset token, and 503 when the channel is unset or Redis is
+down, which makes Grafana try again for a few minutes. Deploy the backend before a notification policy routes alerts
+to the webhook.
+
+The alerts that tell the backend itself is down can't reach the channel this way: the rules about Celery and Django
+name Grafana's own Telegram contact point, "Thsm Adm Channel", and skip the notification policies. Celery and Redis
+are also watched by `check_health` outside Celery (see [Health check](#health-check)).
