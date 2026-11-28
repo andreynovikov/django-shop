@@ -40,10 +40,8 @@ class Client(object):
         100: "Success"
     }
 
-    config = {}
-
     def __init__(self, key):
-        self.config['key'] = key
+        self.config = {'key': key}  # each client its own: the main and the bonus key are different
 
     def _call(self, method, args):
         """Calls a remote method."""
@@ -52,7 +50,7 @@ class Client(object):
         args['api_id'] = self.config['key']
         args['from'] = 'SEWINGWORLD'
 
-        url = "http://sms.ru/%s?%s" % (method, urlencode(args))
+        url = "https://sms.ru/%s?%s" % (method, urlencode(args))
         res = urlopen(url, timeout=30).read().decode('utf-8')  # not to hold up the priority queue
         return res.strip().split('\n')
 

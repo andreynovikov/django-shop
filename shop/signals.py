@@ -27,10 +27,6 @@ from shop.tasks.user_interaction import notify_user_order_collected, notify_user
 from shop.tasks.admin import notify_review_posted, notify_manager, notify_manager_sms, notify_manager_telegram
 from shop.tasks.integrations import create_modulpos_order, delete_modulpos_order, ym_upload_user, ym_upload_order
 
-import logging
-
-logger = logging.getLogger(__name__)
-
 
 @receiver(post_save, sender=OrderItem, dispatch_uid='order_item_saved_receiver')
 def order_item_saved(sender, **kwargs):
@@ -41,7 +37,6 @@ def order_item_saved(sender, **kwargs):
     order_item = kwargs['instance']
     if order_item.tracker.has_changed('quantity'):
         product = order_item.product
-        logger.error("### " + product.code + " saved in order_item_saved signal")
         revalidate_stock({product.pk: product.num})  # counted again once the order is saved
         product.num = -1
         product.save()

@@ -138,7 +138,7 @@ class UserViewSet(viewsets.ModelViewSet):
     pagination_class = StandardResultsSetPagination
     queryset = ShopUser.objects.order_by('id')  # pages of an unordered query may repeat or skip rows
     # An id, a phone (see get_object) or `current`, the user of the session
-    lookup_value_regex = r'(:?\+?\d+|current)'
+    lookup_value_regex = r'(?:\+?\d+|current)'
 
     def get_serializer_class(self):
         if self.action == 'list':

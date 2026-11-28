@@ -960,6 +960,9 @@ A run with a vault replaces a file edited by hand with the vault's, so change th
 Ansible tag resets the owner and mode of existing files. The deploy account runs Compose but cannot
 read them: the Docker daemon mounts the file, and the storefront reads it as the service user.
 
+`API_TOKEN` is a DRF token (admin: Auth Token) of an account with the `shop.view_integration` permission, which the
+XML feeds need to read the integrations and their products; reading `/api/v0/stocks/` needs `shop.view_stock`.
+
 Server-only settings (`API_SERVER`, `API_TOKEN`, `FRONTEND_KEY`, `REVALIDATION_TOKEN`) take effect when the container
 is recreated: the playbook does that after changing the file. By hand, change the file, then run the manual start
 command above with the running image's tag (`docker inspect

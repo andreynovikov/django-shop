@@ -201,7 +201,6 @@ def receipt(request, order_id):
     if not receipts.items:
         return JsonResponse({})
 
-    logger.error(receipts.items[0])
     receipt = receipts.items[0]
     total = Decimal('0')
     for item in receipt.items:

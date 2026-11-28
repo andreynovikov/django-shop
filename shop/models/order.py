@@ -338,51 +338,56 @@ class Order(models.Model):
                                    quantity=item.quantity,
                                    meta=item.meta)
             else:
-                # Fulfillment needs separate order lines for the components of a set.
-                full_discount = val_discount
-                discount_remainder = full_discount
-                if not item.product.recalculate_price:
-                    full_price = price.quantize(qnt, rounding=ROUND_UP)
-                    price_remainder = full_price
-                constituents = ProductSet.objects.filter(declaration=item.product)
+                # Fulfillment needs separate order lines for the components of a set. Each part's share of the set
+                # is what its own price, times how many come in a set, makes of the parts' sum; a repriced set
+                # charges each part its own price less its discount in the set, a set with a price of its own is
+                # split by the shares. The set's discount is split by the shares of what the parts are charged.
+                # The last part takes the rounding.
+                constituents = list(ProductSet.objects.filter(declaration=item.product).select_related('constituent'))
                 last = len(constituents) - 1
+                unit_prices = []
+                if item.product.recalculate_price:
+                    for itm in constituents:
+                        constituent_price = itm.constituent.ws_price if wholesale else itm.constituent.price
+                        unit_prices.append((constituent_price * Decimal((100 - itm.discount) / 100)).quantize(qnt, rounding=ROUND_HALF_EVEN))
+                    charged = [unit_price * itm.quantity for unit_price, itm in zip(unit_prices, constituents)]
+                else:
+                    full_price = price.quantize(qnt, rounding=ROUND_UP)
+                    weights = [(itm.constituent.ws_price if wholesale else itm.constituent.price) * itm.quantity for itm in constituents]
+                    weight = sum(weights)
+                    charged = []
+                    for idx, itm in enumerate(constituents):
+                        if idx < last:
+                            share = weights[idx] / weight if weight else Decimal(0)
+                            unit_price = (full_price * share / itm.quantity).quantize(qnt, rounding=ROUND_HALF_EVEN)
+                            charged.append(unit_price * itm.quantity)
+                        else:  # the rest of the set's price, which may not divide evenly by the quantity
+                            charged.append(full_price - sum(charged))
+                            unit_price = charged[-1] / itm.quantity
+                        unit_prices.append(unit_price)
+                charged_sum = sum(charged)
+                discount_remainder = val_discount
                 for idx, itm in enumerate(constituents):
-                    if wholesale:
-                        constituent_price = itm.constituent.ws_price
-                    else:
-                        constituent_price = itm.constituent.price
-                    item_price = 0
-                    item_total = 0
-                    proportion = Decimal(itm.constituent.price / item.product.price)
-                    # Repriced sets use each component's own price and set discount.
-                    if item.product.recalculate_price:
-                        item_price = (constituent_price * Decimal((100 - itm.discount) / 100)).quantize(qnt, rounding=ROUND_HALF_EVEN)
-                        if itm.quantity > 1:
-                            item_total = item_price * itm.quantity * item.quantity
-                    # Allocate a fixed set price proportionally, with the last component taking the remainder.
-                    elif idx < last:
-                        item_price = (constituent_price * proportion).quantize(qnt, rounding=ROUND_HALF_EVEN)
-                        price_remainder = price_remainder - item_price * itm.quantity
-                        if itm.quantity > 1:
-                            item_total = item_price * itm.quantity * item.quantity
-                    else:
-                        item_price = price_remainder / itm.quantity
-                        if itm.quantity > 1:
-                            item_total = price_remainder * item.quantity
-                    # Allocate the fixed discount proportionally, with the last component absorbing rounding.
+                    # the part's discount in one set, rounded down so that the last one's never goes below zero
                     if idx < last:
-                        if itm.quantity > 1:
-                            val_discount = (full_discount * proportion * itm.quantity).quantize(qnt, rounding=ROUND_DOWN)
-                            discount_remainder = discount_remainder - val_discount
-                        else:
-                            val_discount = (full_discount * proportion).quantize(qnt, rounding=ROUND_HALF_EVEN)
-                            discount_remainder = discount_remainder - val_discount
+                        share = charged[idx] / charged_sum if charged_sum else Decimal(0)
+                        set_discount = (val_discount * share).quantize(qnt, rounding=ROUND_DOWN)
+                        discount_remainder -= set_discount
                     else:
-                        val_discount = discount_remainder
+                        set_discount = discount_remainder
+                    if itm.quantity > 1:
+                        # the line's sum is in total, and its discount is for the whole line
+                        item_price = unit_prices[idx]
+                        item_total = charged[idx] * item.quantity
+                        item_discount = set_discount * item.quantity
+                    else:
+                        item_price = unit_prices[idx]
+                        item_total = 0
+                        item_discount = set_discount
                     i = order.items.create(product=itm.constituent,
                                            product_price=item_price,
                                            pct_discount=pct_discount,
-                                           val_discount=val_discount,
+                                           val_discount=item_discount,
                                            quantity=item.quantity * itm.quantity,
                                            total=item_total,
                                            meta=item.meta)

@@ -5,11 +5,8 @@ import json
 
 
 class Client(object):
-    config = {}
-
     def __init__(self, login, password):
-        self.config['login'] = login
-        self.config['password'] = password
+        self.config = {'login': login, 'password': password}
 
     def _call(self, args):
         """Calls a remote method."""

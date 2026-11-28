@@ -86,9 +86,13 @@ class Basket(models.Model):
         return pd
 
     @classmethod
-    def product_discount_with_user_discount(cls, site, product, user_discount):
-        """ Calculates final product discount considering user discount """
+    def product_discount_parts(cls, site, product, user_discount):
+        """
+        The product's discount in roubles, and the percentage it comes from or None when the discount in roubles of
+        the product (val_discount) is the bigger one
+        """
         pd = Decimal(0)
+        percent = None
         pct = cls.product_pct_discount(site, product, user_discount)
         if pct > 0:
             price = product.site_price(site)
@@ -97,6 +101,7 @@ class Basket(models.Model):
             else:
                 qnt = Decimal('1')
             pd = (price.quantize(qnt, rounding=ROUND_UP) * Decimal(pct / 100)).quantize(qnt, rounding=ROUND_HALF_EVEN)
+            percent = pct
         if not site.profile.wholesale:
             site_price = product.site_price_record(site)
             if site_price is not None:
@@ -105,38 +110,26 @@ class Basket(models.Model):
                 pvd = product.val_discount
             if pvd > pd:
                 pd = pvd
-        return pd
+                percent = None
+        return pd, percent
+
+    @classmethod
+    def product_discount_with_user_discount(cls, site, product, user_discount):
+        """ Calculates final product discount considering user discount """
+        return cls.product_discount_parts(site, product, user_discount)[0]
 
     def product_discount(self, product):
         """ Provides discount for basket items using basket owner """
         return self.product_discount_with_user_discount(self.site, product, self.user_discount)
 
     def product_discount_text(self, product):
-        """ Provides human readable discount string. """
-        pd = Decimal(0)
-        pdv = Decimal(0)
-        pdt = False
-        pct = self.product_pct_discount(self.site, product, self.user_discount)
-        if pct > 0:
-            if self.site.profile.wholesale:
-                price = product.ws_price
-                qnt = Decimal('0.01')
-            else:
-                price = product.price.quantize(Decimal('1'), rounding=ROUND_UP)
-                qnt = Decimal('1')
-            pd = (price * Decimal(pct / 100)).quantize(qnt, rounding=ROUND_HALF_EVEN)
-            pdv = Decimal(pct)
-            pdt = True
-        if not self.site.profile.wholesale and product.val_discount > pd:
-            pd = product.val_discount
-            pdv = product.val_discount
-            pdt = False
+        """ The discount of product_discount() as text, such as '10%' or '1,500 руб.' """
+        pd, percent = self.product_discount_parts(self.site, product, self.user_discount)
         if pd == 0:
             return ''
-        pds = ' руб.'
-        if pdt:
-            pds = '%'
-        return '{}{}'.format(intcomma(pdv.quantize(Decimal('1'), rounding=ROUND_UP)), pds)
+        if percent is not None:
+            return '{}%'.format(percent)
+        return '{} руб.'.format(intcomma(pd.quantize(Decimal('1'), rounding=ROUND_UP)))
 
     @property
     def total(self):

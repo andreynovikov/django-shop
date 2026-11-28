@@ -46,5 +46,5 @@ def _send(phone, message, bonuses):
             smsru_key = getattr(settings, 'SMSRU_KEY', None)
         sms_client = smsru.Client(smsru_key)
     if sms_client is None:
-        raise ImproperlyConfigured("Required setting SMS_PROVIDER should be one of ('sms_uslugi', 'smsru')")
+        raise ImproperlyConfigured(f"Constance's sw_sms_provider should be one of ('sms_uslugi', 'smsru'), not {config.sw_sms_provider!r}")
     return sms_client.send(phone, message)

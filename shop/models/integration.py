@@ -59,6 +59,14 @@ class Integration(models.Model):
             target_site_id = Site.objects.get_current().pk
         return cls.objects.get(utm_source=utm_source, target_site_id=target_site_id)
 
+    def available(self, products):
+        """
+        The products of the queryset that have stock with this integration's suppliers, as Product.get_stocks() counts
+        it: sets by their parts, less what open orders hold.
+        """
+        stocks = Product.get_stocks(set(products.values_list('pk', flat=True)), integration=self)
+        return products.filter(pk__in=[pk for pk, stock in stocks.items() if stock > 0])
+
 
 class ProductIntegration(models.Model):
     """

@@ -64,7 +64,6 @@ class Base(TestCase):
             # Constance refuses the local-memory cache of the tests
             ('shop.models.order.config', SimpleNamespace(sw_default_seller=self.seller.pk)),
             ('shop.order_lock.config', SimpleNamespace(sw_order_lock_lease=180, sw_order_lock_idle=1800)),
-            ('shop.signals.logger', mock.Mock()),  # logs every product put in an order
         ):
             patcher = mock.patch(target, new=new)
             patcher.start()

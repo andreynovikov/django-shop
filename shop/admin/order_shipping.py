@@ -109,7 +109,6 @@ def make_act(orders):
     """ Act that hands the orders over to delivery: they become sent. See act_problems() for those that can't. """
     act = Act()
     act.save()
-    # act.orders.add(*queryset) - will be available in Django 2.2
     for order in orders:
         ActOrder.objects.create(act=act, order=order)
     for order in orders:  # we do it in separate loops to correctly handle errors

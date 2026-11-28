@@ -4,7 +4,6 @@ operations of the bundled API schemas in tests/data/marketplaces, so nothing rea
 on how to run.
 """
 from datetime import UTC, datetime
-from unittest import expectedFailure
 from unittest.mock import patch
 
 from django.contrib.sites.models import Site
@@ -167,13 +166,11 @@ class WildberriesTests(TestCase):
                 else:
                     enqueue.assert_called_once_with(order.pk, update)
 
-    @expectedFailure
     def test_queues_arrival_for_the_documented_pickup_status(self):
         order = self.local_order(555, status=Order.STATUS_COLLECTING)
         self.expect_status('ready_for_pickup')
         with patch('wb.tasks.update_order.delay') as enqueue:
             self.run_task(tasks.get_integration_order_statuses)
-        # The task currently maps ready_to_pickup while the API sends ready_for_pickup.
         enqueue.assert_called_once_with(order.pk, {'status': Order.STATUS_DELIVERED_STORE})
 
     def expect_card_lookup(self, response, *, status=200):

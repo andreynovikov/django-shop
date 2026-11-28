@@ -15,7 +15,7 @@ from rest_framework.authtoken.models import Token
 from yookassa import Configuration
 
 from sewingworld.models import SiteProfile
-from shop.models import Basket, Contractor, Integration, Order, Product, Serial, ShopUser
+from shop.models import Basket, Contractor, Integration, Order, Product, ProductSet, Serial, ShopUser
 
 from .clients import StorefrontClient, add_storefront_key, api_reader, count_queries, signed_in, token_client
 from .fixtures import add_marketplace_sites, add_product
@@ -33,7 +33,6 @@ class Shop:
         for target, new in (
             # Constance refuses the local-memory cache of the tests
             ('shop.models.order.config', SimpleNamespace(sw_default_seller=self.seller.pk)),
-            ('shop.signals.logger', mock.Mock()),  # logs every product put in an order
         ):
             patcher = mock.patch(target, new=new)
             patcher.start()
@@ -328,6 +327,48 @@ class CreateTests(Base):
         self.assertEqual(StorefrontClient().post('/api/v0/orders/').status_code, 403)
 
 
+class SetOrderTests(Base):
+    """ A set becomes an order line for each of its parts, which together cost what the set does """
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.multiple('sewingworld.api.orders', notify_user_order_new_mail=mock.DEFAULT, notify_user_order_new_sms=mock.DEFAULT)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def order_set(self, parts, quantity=1, **fields):
+        """ Orders the set of (product, quantity in a set) parts, returns (product, price, quantity, total, val_discount) of each line """
+        bundle = add_product(10, title='Набор', **fields)
+        for product, count in parts:
+            ProductSet.objects.create(declaration=bundle, constituent=product, quantity=count)
+        Product.objects.filter(pk=bundle.pk).update(**{name: fields[name] for name in ('price', 'ws_price') if name in fields})
+        basket = self.client.post('/api/v0/baskets/').json()['id']
+        self.client.post(f'/api/v0/baskets/{basket}/add/', {'product': bundle.pk, 'quantity': quantity}, format='json')
+        response = self.client.post('/api/v0/orders/')
+        self.assertEqual(response.status_code, 200, response.content)
+        order = Order.objects.get()
+        return order, [(item.product_id, item.product_price, item.quantity, item.total, item.val_discount) for item in order.items.all()]
+
+    def test_repriced_set_charges_each_part_its_price_and_shares_the_discount(self):
+        parts = [(add_product(11, price=600), 1), (add_product(12, price=200), 2)]
+        order, lines = self.order_set(parts, quantity=2, price=1000, val_discount=100, recalculate_price=True)
+        # the part that comes two to a set has a total, and its discount is for the whole line
+        self.assertEqual(lines, [(11, 600, 2, 0, 60), (12, 200, 4, 800, 80)])
+        self.assertEqual(order.total, 2 * (1000 - 100))
+
+    def test_set_with_its_own_price_is_split_by_the_parts_prices(self):
+        parts = [(add_product(11, price=900), 1), (add_product(12, price=900), 1), (add_product(13, price=100), 1)]
+        order, lines = self.order_set(parts, price=1000, recalculate_price=False)
+        self.assertEqual([line[1] for line in lines], [474, 474, 52])
+        self.assertEqual(order.total, 1000)
+
+    def test_wholesale_set_is_split_by_the_wholesale_prices(self):
+        SiteProfile.objects.filter(site=self.site).update(wholesale=True)
+        parts = [(add_product(11, price=600, ws_price=300), 1), (add_product(12, price=100, ws_price=100), 1)]
+        order, lines = self.order_set(parts, price=700, ws_price=360, recalculate_price=False)
+        self.assertEqual([line[1] for line in lines], [270, 90])
+        self.assertEqual(order.total, 360)
+
+
 class CreateRaceTests(Shop, TransactionTestCase):
     """ The storefront has sent the request to order a basket several times at once """
     serialized_rollback = True  # the current Site from migrations, which an earlier TransactionTestCase flushes
@@ -433,6 +474,31 @@ class PayTests(Base):
         order = self.order(user=ShopUser.objects.create(phone='+79160000000'))
         self.assertEqual(self.pay(order).status_code, 404)
         self.payment.create.assert_not_called()
+
+
+class BillTests(Base):
+    def bill(self, order, client=None):
+        return (client or self.client).get(f'/api/v0/orders/{order.id}/bill/')
+
+    def test_bill_of_own_transfer_order(self):
+        order = self.order(payment=Order.PAYMENT_TRANSFER, name='Покупатель')
+        order.items.create(product=self.needles, product_price=300, quantity=2)
+        response = self.bill(order)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response['Content-Type'], 'text/html; charset=utf-8')
+        html = response.content.decode()
+        self.assertIn(f'Счет №{order.id}', html)
+        self.assertIn('ООО Продавец', html)
+        self.assertIn('Иглы', html)
+        # the API host serves no static files: the images are inside
+        self.assertEqual(html.count('src="data:image/'), 3)
+        self.assertNotIn('/static/', html)
+
+    def test_no_bill_of_other_orders(self):
+        other = ShopUser.objects.create(phone='+79160000000')
+        self.assertEqual(self.bill(self.order(payment=Order.PAYMENT_CARD)).status_code, 404)
+        self.assertEqual(self.bill(self.order(payment=Order.PAYMENT_TRANSFER, user=other)).status_code, 404)
+        self.assertEqual(self.bill(self.order(payment=Order.PAYMENT_TRANSFER), StorefrontClient()).status_code, 403)
 
 
 class LastAndUnpaidTests(Base):

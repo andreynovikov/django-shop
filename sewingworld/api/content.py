@@ -113,7 +113,7 @@ class ServiceCenterViewSet(viewsets.ReadOnlyModelViewSet):
 
 class SiteProfileViewSet(viewsets.ReadOnlyModelViewSet):
     lookup_field = 'site'
-    lookup_value_regex = r'(:?\d+|current)'
+    lookup_value_regex = r'(?:\d+|current)'
     serializer_class = SiteProfileSerializer
     queryset = SiteProfile.objects.all()
 

@@ -147,6 +147,14 @@ class ProductListTests(Base):
         self.assertEqual(response.status_code, 200, response.content)
         return sorted(product['id'] for product in response.json()['results'])
 
+    def test_instock_counts_reset_stock(self):
+        supplier = Supplier.objects.create(code='s1', code1c='s1', name='Склад', order=1, count_in_stock=Supplier.COUNT_STOCK)
+        Stock.objects.create(product=add_product(10, num=-1, sites=[self.site]), supplier=supplier, quantity=2)
+        add_product(11, num=-1, sites=[self.site])
+        self.assertEqual(self.ids(instock=1), [1, 10])
+        self.assertEqual(self.ids(instock=0), [2, 11])
+        self.assertEqual(dict(Product.objects.filter(pk__in=(10, 11)).values_list('pk', 'num')), {10: 2, 11: 0})
+
     def test_products_of_the_site_in_pages(self):
         self.assertEqual(self.ids(), [1, 2])
         data = self.get('products/', page_size=1).json()
@@ -386,8 +394,12 @@ class ProductListTests(Base):
 
     def test_notices_of_sales(self):
         product = Product.objects.get(pk=1)
-        for order, notice, active in ((2, 'Вторая', True), (0, '', True), (1, 'Закончилась', False), (1, 'Первая', True)):
-            product.sales_actions.add(SalesAction.objects.create(name=notice, slug=f'sale{order}', order=order, notice=notice, active=active))
+        other_site = Site.objects.get(domain='other.test')
+        for order, notice, active, site in ((2, 'Вторая', True, self.site), (0, '', True, self.site), (1, 'Закончилась', False, self.site),
+                                            (1, 'Первая', True, self.site), (0, 'Чужая', True, other_site)):
+            sale = SalesAction.objects.create(name=notice, slug=f'sale{order}{site.pk}', order=order, notice=notice, active=active)
+            sale.sites.add(site)
+            product.sales_actions.add(sale)
         [listed] = self.get('products/', id=1).json()['results']
         self.assertEqual(listed['sales'], ['Первая', 'Вторая'])
         self.assertEqual(self.get('products/1/info/').json()['sales'], ['Первая', 'Вторая'])
@@ -415,6 +427,8 @@ class ProductListTests(Base):
 
     def test_queries_do_not_grow_with_the_products(self):
         sale = SalesAction.objects.create(name='Скидки', slug='sale', order=0, notice='Скидка', active=True)
+        sale.sites.add(self.site)
+        Product.objects.get(pk=1).sales_actions.add(sale)  # the sites of the sales come in a query of their own
         self.janome.filters = 'manufacturer,price,cost,sm_power,sm_threader_bool'
         self.janome.save()
 

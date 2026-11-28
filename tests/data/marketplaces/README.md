@@ -41,6 +41,3 @@ uv run --no-sync python tests/data/marketplaces/refresh.py wb_orders /path/to/03
 If refreshing Ozon from a mirror, pass its pinned download URL with
 `--source-url`. Review the generated diff and run `tests.test_ym`,
 `tests.test_ozon`, and `tests.test_wb` against PostgreSQL.
-
-One expected failure tracks existing behavior: Wildberries skips the documented
-`ready_for_pickup` order status.

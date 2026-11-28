@@ -22,7 +22,6 @@ import django.db
 from django.conf import settings
 from django.contrib import auth
 from django.db import transaction
-from django.db.models import Sum, F, Q
 from django.utils.dateparse import parse_date, parse_time
 from django.views.decorators.debug import sensitive_variables
 
@@ -298,14 +297,16 @@ def _import_order(integration, data):
 def _cancellation_fields(order, substatus):
     # A new order is cancelled for a reason in EARLY_CANCELLATIONS and becomes a problem for any other, such as
     # SHOP_FAILED. An order already in work gets an alert for the managers instead.
+    # The alert's reason is added to delivery_info too, so it is raised once: an alert a manager has cleared stays
+    # cleared.
     reason = ORDER_SUBSTATUS.get(substatus, 'Неизвестная причина отмены заказа')
+    info = '\n'.join(filter(None, (order.delivery_info, reason)))
     if order.status == Order.STATUS_NEW:
         status = Order.STATUS_CANCELED if substatus in EARLY_CANCELLATIONS else Order.STATUS_PROBLEM
-        info = '\n'.join(filter(None, (order.delivery_info, reason)))
         return {'status': status, 'delivery_info': info}
     if reason in order.delivery_info.splitlines():
         return {}
-    return {'alert': reason}
+    return {'alert': reason, 'delivery_info': info}
 
 
 def _sync_order(integration, data):
@@ -627,11 +628,7 @@ def notify_integration_stocks(self):
         products = Product.objects.order_by().filter(integration=integration)
 
         if integration.output_available:
-            products = products.annotate(
-                quantity=Sum('stock_item__quantity', filter=Q(stock_item__supplier__integration=integration)),
-                correction=Sum('stock_item__correction', filter=Q(stock_item__supplier__integration=integration)),
-                available=F('quantity') + F('correction')
-            ).filter(available__gt=0)
+            products = integration.available(products)
 
         products = list(products.values_list('id', flat=True).distinct())
 

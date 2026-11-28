@@ -216,7 +216,7 @@ def _import1c(file, run):
     runs, the admin shows its run's stage and can't save products (see ProductAdminForm.clean()), and another import
     does nothing. A file whose format stops the import before the stock table is replaced fails the run.
     """
-    log.error('Import1C')
+    log.info('1C import started')
 
     currencies = {}
 
@@ -238,7 +238,7 @@ def _import1c(file, run):
         for order in frozen_orders:
             for item in order.items.all():
                 quantity = 0
-                stock = Stock.objects.filter(supplier__count_in_stock=True, product=item.product)
+                stock = Stock.objects.filter(supplier__count_in_stock=Supplier.COUNT_STOCK, product=item.product)
                 if stock.exists():
                     for s in stock:
                         quantity = quantity + s.quantity + s.correction
@@ -430,7 +430,7 @@ def _import1c(file, run):
         if product_id in frozen_products.keys() and product.instock > 0:
             orders.update(frozen_products[product_id])
         if product_id in frozen_products.keys():
-            log.error('F %d %d' % (product.pk, product.instock))
+            log.info('Frozen product %d, in stock %d', product.pk, product.instock)
 
     log.info('Frozen orders %s' % str(orders))
 

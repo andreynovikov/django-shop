@@ -300,9 +300,9 @@ def delete_modulpos_order(self, order_id):
     try:
         response = urlopen(request)
         result = json.loads(response.read().decode('utf-8'))
-        log.error(str(result))
+        log.debug(result)
         fiscalInfo = result.get('data', [{}])[0].get('fiscalInfo')
-        log.error(str(fiscalInfo))
+        log.debug(fiscalInfo)
         if fiscalInfo:
             update_order.delay(order.pk, {'meta': {'fiscalInfo': fiscalInfo}})
     except HTTPError as e:

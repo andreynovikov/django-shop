@@ -37,6 +37,7 @@ class IntegrationProductSerializer(serializers.ModelSerializer):
     categories = serializers.SerializerMethodField()
     price = serializers.SerializerMethodField()
     cost = serializers.SerializerMethodField()
+    integration_price = serializers.SerializerMethodField()
     manufacturer = ManufacturerSerializer(read_only=True)
     instock = serializers.SerializerMethodField()
     stock = serializers.SerializerMethodField()
@@ -46,7 +47,7 @@ class IntegrationProductSerializer(serializers.ModelSerializer):
     class Meta:
         model = Product
         fields = ('id', 'code', 'article', 'partnumber', 'gtin', 'isnew', 'whatis', 'whatisit', 'type_prefix', 'title', 'descr', 'yandexdescr',
-                  'image', 'price', 'cost', 'enabled', 'categories', 'instock', 'stock', 'manufacturer', 'manufacturer_warranty',
+                  'image', 'price', 'cost', 'integration_price', 'enabled', 'categories', 'instock', 'stock', 'manufacturer', 'manufacturer_warranty',
                   'prom_weight', 'length', 'width', 'height', 'sales_notes', 'state')
         list_serializer_class = IntegrationProductListSerializer
 
@@ -81,6 +82,11 @@ class IntegrationProductSerializer(serializers.ModelSerializer):
 
     def get_cost(self, obj):
         return obj.site_cost(self.site)
+
+    def get_integration_price(self, obj) -> float | None:
+        # the product's price in this integration (ProductIntegration.price), annotated unless the feed outputs all
+        # products; the templates use it instead of cost when it is above zero
+        return getattr(obj, 'integration_price', None)
 
     def get_instock(self, obj):
         return max(min(obj.instock, 10), 0)

@@ -3,7 +3,7 @@ from django.db.models import Q
 
 from rest_framework import serializers
 from rest_framework.pagination import PageNumberPagination
-from rest_framework.permissions import SAFE_METHODS, BasePermission
+from rest_framework.permissions import SAFE_METHODS, BasePermission, DjangoModelPermissions
 from rest_framework.response import Response
 
 from django_filters.rest_framework import DjangoFilterBackend
@@ -47,6 +47,16 @@ def ensure_session(request):
     if hasattr(request, 'session') and not request.session.session_key:
         request.session.save()
         request.session.modified = True
+
+
+class ViewModelPermissions(DjangoModelPermissions):
+    """ DjangoModelPermissions that also require the model's view permission to read, which they don't by default """
+    perms_map = {
+        **DjangoModelPermissions.perms_map,
+        'GET': ['%(app_label)s.view_%(model_name)s'],
+        'OPTIONS': ['%(app_label)s.view_%(model_name)s'],
+        'HEAD': ['%(app_label)s.view_%(model_name)s'],
+    }
 
 
 class IsSuperUser(BasePermission):

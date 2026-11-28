@@ -46,6 +46,24 @@ class AuthRequiredTests(SimpleTestCase):
             self.assertEqual(self.call(basic('сбер', 'secret')).status_code, 403)
             self.assertEqual(self.call(basic('', '')).status_code, 403)
 
+    def test_malformed_header_is_forbidden(self):
+        with mock.patch.dict(views.SBER_MARKET, {'auth_user': 'sber', 'auth_password': 'secret'}):
+            for value in ('not base64!', base64.b64encode(b'no colon').decode(), base64.b64encode(b'\xff:\xfe').decode()):
+                with self.subTest(value=value):
+                    self.assertEqual(self.call('Basic ' + value).status_code, 403)
+
+
+class NoShipmentsTests(SimpleTestCase):
+    def test_notification_without_shipments_is_refused(self):
+        with mock.patch.dict(views.SBER_MARKET, {'auth_user': 'sber', 'auth_password': 'secret'}):
+            for view in (views.new_order, views.cancel_order):
+                with self.subTest(view=view.__name__):
+                    request = RequestFactory().post('/sber/order/', {'data': {'shipments': []}}, content_type='application/json',
+                                                    HTTP_AUTHORIZATION=basic('sber', 'secret'))
+                    response = view(request)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(json.loads(response.content)['success'], 0)
+
 
 class UrlTests(SimpleTestCase):
     def test_both_url_prefixes_lead_to_the_views(self):

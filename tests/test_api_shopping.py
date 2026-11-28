@@ -72,6 +72,13 @@ class BasketTests(Base):
         self.assertEqual((item['product']['price'], item['product']['cost'], item['cost'], item['price']), (900, 810, 810, 1620))
         self.assertEqual((item['discount'], item['discount_text'], data['total']), (90, '10%', 1620))
 
+    def test_discount_text_of_the_site_discount(self):
+        Product.objects.filter(pk=1).update(val_discount=500)
+        ProductPrice.objects.bulk_create([ProductPrice(product_id=1, site=self.site, price=1000, cur_price=1000, val_discount=300)])
+        self.post('add', product=1)
+        [item] = self.client.get(f'/api/v0/baskets/{self.basket}/').json()['items']
+        self.assertEqual((item['discount'], item['discount_text']), (300, '300 руб.'))
+
     def test_queries_do_not_grow_with_the_items(self):
         def queries():
             return count_queries(lambda: self.client.get('/api/v0/baskets/'), lambda: self.client.get(f'/api/v0/baskets/{self.basket}/'))

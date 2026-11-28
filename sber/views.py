@@ -45,13 +45,20 @@ def auth_required(func):
             auth = request.META['HTTP_AUTHORIZATION'].split()
             if len(auth) == 2:
                 if auth[0].lower() == "basic":
-                    uname, passwd = base64.b64decode(auth[1]).decode('utf8').split(':', 1)
+                    try:
+                        uname, passwd = base64.b64decode(auth[1], validate=True).decode('utf8').split(':', 1)
+                    except ValueError:  # not base64, not UTF-8 or no colon
+                        return HttpResponseForbidden()
                     user, password = SBER_MARKET.get('auth_user', ''), SBER_MARKET.get('auth_password', '')
                     if (user and password and hmac.compare_digest(uname.encode(), user.encode())
                             and hmac.compare_digest(passwd.encode(), password.encode())):
                         return func(request, *args, **kwargs)
         return HttpResponseForbidden()
     return _wrapped_view
+
+
+def no_shipments():
+    return JsonResponse({"success": 0, "meta": {}, "error": {"message": "Нет отправлений"}})
 
 
 @require_POST
@@ -62,6 +69,9 @@ def new_order(request):
     logger.info('>>> ' + request.path)
     logger.debug(data)
     sber_order = data.get('data', {})
+    shipments = sber_order.get('shipments') or []
+    if not shipments:
+        return no_shipments()
 
     # Order.register() takes the buyer from the basket's session, so this request's session is signed in
     # as the service user of SberMegaMarket orders
@@ -74,7 +84,7 @@ def new_order(request):
     request.session[SESSION_KEY] = user._meta.pk.value_to_string(user)
     request.session.save()
 
-    for shipment in sber_order.get('shipments', []):
+    for shipment in shipments:
         basket = Basket.objects.create(site=integration.source_site, session_id=request.session.session_key, utm_source='sber', secondary=True)
 
         for sber_item in shipment.get('items', []):
@@ -139,8 +149,11 @@ def cancel_order(request):
     logger.info('>>> ' + request.path)
     logger.debug(data)
     sber_order = data.get('data', {})
+    shipments = sber_order.get('shipments') or []
+    if not shipments:
+        return no_shipments()
 
-    for shipment in sber_order.get('shipments', []):
+    for shipment in shipments:
         shipment_id = shipment.get('shipmentId', None)
         try:
             order = Order.objects.get(delivery_tracking_number=shipment_id)

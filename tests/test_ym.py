@@ -278,7 +278,18 @@ class YandexMarketOrderTests(TestCase):
         failed.refresh_from_db()
         self.assertEqual(collecting.status, Order.STATUS_COLLECTING)
         self.assertEqual(collecting.alert, new.delivery_info)
+        self.assertEqual(collecting.delivery_info, new.delivery_info)
         self.assertEqual(failed.delivery_info.count('\n'), 0)
+
+        # an alert the manager cleared isn't raised again
+        collecting.alert = ''
+        collecting.save(update_fields=['alert'])
+        self.expect_campaign()
+        self.expect_orders(cancelled[1:], {'orderIds': [790, 791]})
+        self.expect_orders([], AWAITING_PACKING)
+        self.assertEqual(self.poll(), 0)
+        collecting.refresh_from_db()
+        self.assertEqual(collecting.alert, '')
 
     def test_batches_tracked_orders_and_ignores_nonnumeric_numbers(self):
         Order.objects.bulk_create(

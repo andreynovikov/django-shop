@@ -41,7 +41,6 @@ class Base(TestCase):
     def setUp(self):
         for target, new in (
             ('shop.order_lock.config', SimpleNamespace(sw_order_lock_lease=180, sw_order_lock_idle=1800)),
-            ('shop.signals.logger', mock.Mock()),
         ):
             patcher = mock.patch(target, new=new)
             patcher.start()

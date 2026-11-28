@@ -1,7 +1,10 @@
+import base64
 import logging
+import mimetypes
 import re
 
 from django.conf import settings
+from django.contrib.staticfiles import finders
 from django.core.mail import mail_admins
 from django.db import transaction
 from django.db.models import Prefetch
@@ -10,8 +13,9 @@ from django.template.loader import render_to_string
 
 from rest_framework import views, viewsets, serializers, status
 from rest_framework.decorators import action
-from rest_framework.exceptions import MethodNotAllowed
+from rest_framework.exceptions import MethodNotAllowed, NotFound
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.renderers import StaticHTMLRenderer
 from rest_framework.response import Response
 
 from drf_spectacular.types import OpenApiTypes
@@ -20,7 +24,9 @@ from drf_spectacular.utils import extend_schema, extend_schema_view, inline_seri
 
 from yandex_kassa.views import payment as yandex_payment
 
-from shop.models import Basket, Order, OrderItem, ShopUser, Serial
+from constance import config
+
+from shop.models import Basket, Contractor, Order, OrderItem, ShopUser, Serial
 from shop.tasks.user_interaction import notify_user_order_new_sms, notify_user_order_new_mail
 
 from sewingworld.serializers.common import validation_error_serializer
@@ -61,6 +67,40 @@ ORDER = PolymorphicProxySerializer(
     serializers=[OrderSerializer, OrderFullSerializer],
     resource_type_field_name=None,
 )
+
+
+def data_uri(file, name):
+    """ The file's content as a data: URI, by the type of its name """
+    content_type = mimetypes.guess_type(name)[0] or 'application/octet-stream'
+    return f'data:{content_type};base64,{base64.b64encode(file.read()).decode()}'
+
+
+def static_data_uri(path):
+    with open(finders.find(path), 'rb') as file:
+        return data_uri(file, path)
+
+
+def field_data_uri(field_file, default):
+    """ An image field's file as a data: URI, or the static default when it is empty or missing """
+    if field_file:
+        try:
+            with field_file.open('rb') as file:
+                return data_uri(file, field_file.name)
+        except OSError:
+            logger.warning('Missing file %s', field_file.name)
+    return static_data_uri(default)
+
+
+def bill_images(seller):
+    """
+    The images of the bill (shop/order/bill.html) inside it: the API host serves no static files, and the storefront
+    opens the bill through its proxy
+    """
+    return {
+        'logo': static_data_uri('i/logo.svg'),
+        'stamp': field_data_uri(getattr(seller, 'stamp', None), 'i/stamp.jpg'),
+        'script': field_data_uri(getattr(seller, 'script', None), 'i/script-dir.jpg'),
+    }
 
 
 def notify_new_order(order_id):
@@ -272,6 +312,27 @@ class OrderViewSet(viewsets.ModelViewSet):
             return Response({'location': response.url})
         else:
             return response
+
+    @extend_schema(
+        description='The bill of a bank-transfer order of the caller\'s, an HTML page to print, with its images inside.',
+        responses={(200, 'text/html'): OpenApiTypes.STR, 403: FORBIDDEN, 404: NOT_FOUND},
+    )
+    @action(detail=True, methods=['get'], renderer_classes=[StaticHTMLRenderer])
+    def bill(self, request, pk=None):
+        order = self.get_object()
+        if order.payment != Order.PAYMENT_TRANSFER:
+            raise NotFound()
+        # the template takes the default seller's details for an order without a seller
+        seller = order.seller
+        if seller is None or not seller.name:
+            seller = Contractor.objects.filter(pk=config.sw_default_seller).first()
+        html = render_to_string('shop/order/bill.html', {
+            'owner_info': getattr(settings, 'SHOP_OWNER_INFO', {}),
+            'default_seller': seller,
+            'order': order,
+            'images': bill_images(seller),
+        })
+        return Response(html)
 
     @extend_schema(
         request=None,

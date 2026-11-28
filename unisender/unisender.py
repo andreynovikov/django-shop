@@ -25,8 +25,9 @@ class Unisender(object):
         else:
             self.base_api_url = 'http://api.unisender.com/{0}/api/'.format(self.lang)
 
-    def run(self, method, data, params=OrderedDict()):
+    def run(self, method, data, params=None):
         url = '{0}{1}'.format(self.base_api_url, method)
+        params = OrderedDict(params or {})  # a dict of its own: a shared default passed one mail's cc on to the next
         params.update(self.default_params)
         params.update(data)
         params = urlencode(self.http_build_query(params), doseq=True)

@@ -130,9 +130,6 @@ class NotifyStaffTests(SimpleTestCase):
 class OrderNoticeTests(TestCase):
     def setUp(self):
         add_marketplace_sites()  # saving a product put in an order looks them up
-        patcher = mock.patch('shop.signals.logger')  # logs every product put in an order
-        patcher.start()
-        self.addCleanup(patcher.stop)
         self.user = ShopUser.objects.create(phone='+79161234567', email='buyer@shop.test')
         self.main_site = Site.objects.get_current()
 

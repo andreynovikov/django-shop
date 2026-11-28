@@ -1,24 +1,23 @@
-from django.db.models import Sum, F, Q, OuterRef, Subquery
+from django.db.models import OuterRef, Subquery
 
 from rest_framework import viewsets
 from rest_framework.authentication import SessionAuthentication, TokenAuthentication
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound
-from rest_framework.permissions import DjangoModelPermissions
 from rest_framework.response import Response
 
 from shop.models import Product, Stock, Integration, ProductIntegration
 
 from sewingworld.serializers.integrations import StockSerializer, IntegrationSerializer, IntegrationProductSerializer
 
-from .common import StandardResultsSetPagination
+from .common import StandardResultsSetPagination, ViewModelPermissions
 
 
 class StockViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = StockSerializer
     pagination_class = StandardResultsSetPagination
     authentication_classes = [SessionAuthentication, TokenAuthentication]
-    permission_classes = [DjangoModelPermissions]
+    permission_classes = [ViewModelPermissions]  # the storefronts' token user has view_integration
 
     def get_queryset(self):
         queryset = Stock.objects.order_by('id')  # pages of an unordered query may repeat or skip rows
@@ -35,7 +34,7 @@ class IntegrationViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = Integration.objects.all()
     serializer_class = IntegrationSerializer
     authentication_classes = [SessionAuthentication, TokenAuthentication]
-    permission_classes = [DjangoModelPermissions]
+    permission_classes = [ViewModelPermissions]  # the storefronts' token user has view_integration
 
     def get_queryset(self):
         queryset = super().get_queryset()
@@ -85,11 +84,7 @@ class IntegrationViewSet(viewsets.ReadOnlyModelViewSet):
             products = products.exclude(image__isnull=True).exclude(image__exact='')
 
         if integration.output_available:
-            products = products.annotate(
-                quantity=Sum('stock_item__quantity', filter=Q(stock_item__supplier__integration=integration)),
-                correction=Sum('stock_item__correction', filter=Q(stock_item__supplier__integration=integration)),
-                available=F('quantity') + F('correction')
-            ).filter(available__gt=0)
+            products = integration.available(products)
 
         context = self.get_serializer_context()
         context['integration'] = integration

@@ -237,14 +237,6 @@ class ImageWidget(widgets.AdminFileWidget):
         return mark_safe('\n'.join(output))
 
 
-class StockInlineForm(forms.ModelForm):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if self.instance.pk:
-            self.fields['supplier'].widget = ReadOnlyInput(self.instance.supplier)
-            self.fields['quantity'].widget = ReadOnlyInput(self.instance.quantity)
-
-
 class ReadOnlyInput(Widget):
     def __init__(self, value, attrs=None):
         self.value = value

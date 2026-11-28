@@ -20,7 +20,6 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
 import django.db
-from django.db.models import Sum, F, Q
 from django.conf import settings
 from django.contrib import auth
 from django.views.decorators.debug import sensitive_variables
@@ -55,7 +54,7 @@ WB_ORDER_STATUS = {
     'canceled_by_client': Order.STATUS_CANCELED,      # the buyer cancelled the order on receipt
     'declined_by_client': Order.STATUS_CANCELED,      # the buyer cancelled within the first hour, before assembly
     'defect': Order.STATUS_CANCELED,                  # assembly task cancelled because of a defect
-    'ready_to_pickup': Order.STATUS_DELIVERED_STORE,  # assembly task arrived at the pickup point
+    'ready_for_pickup': Order.STATUS_DELIVERED_STORE,  # assembly task arrived at the pickup point
     'postponed_delivery': None,                       # courier delivery postponed
 }
 
@@ -429,11 +428,7 @@ def notify_integration_stocks(self):
         products = Product.objects.order_by().filter(integration=integration).exclude(gtin__exact='')
 
         if integration.output_available:
-            products = products.annotate(
-                quantity=Sum('stock_item__quantity', filter=Q(stock_item__supplier__integration=integration)),
-                correction=Sum('stock_item__correction', filter=Q(stock_item__supplier__integration=integration)),
-                available=F('quantity') + F('correction')
-            ).filter(available__gt=0)
+            products = integration.available(products)
 
         products = list(products.values_list('id', flat=True).distinct())
 

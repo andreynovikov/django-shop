@@ -59,17 +59,13 @@ class EntryViewSet(viewsets.ReadOnlyModelViewSet):
 
     def get_object(self):
         """
-        Retrieves an entry by its short link (the base36 pk of Entry.short_url), by pk, or by its full link,
-        year/month/day/slug
+        Retrieves an entry by its short link (the base36 pk of Entry.short_url) or by its full link,
+        year/month/day/slug. A key of digits is a short link too, never a pk: "12" is entry 38.
         """
         key = self.kwargs.get(self.lookup_field)
-        if key.isalnum():  # short link or pk
-            try:  # try short link first
-                self.kwargs[self.lookup_field] = int(key, 36)
-                return super().get_object()
-            except Http404:  # if not found try pk
-                self.kwargs[self.lookup_field] = key
-                return super().get_object()
+        if key.isascii() and key.isalnum():  # short link
+            self.kwargs[self.lookup_field] = int(key, 36)
+            return super().get_object()
         else:
             try:
                 year, month, day, slug = key.split('/')

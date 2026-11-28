@@ -18,8 +18,8 @@ from shop.admin.forms import ProductAdminForm
 from shop.models import Category, Currency, ImportRun, Integration, Product, ProductSet, ShopUser, Stock, Supplier
 from shop.tasks.workflow import post_update_product
 
-from .clients import count_queries
-from .fixtures import add_marketplace_sites, add_product
+from .clients import add_storefront_key, count_queries
+from .fixtures import add_catalog, add_marketplace_sites, add_product
 
 # The admin is served by a process of its own (ADMIN=True), its views and templates need its URLs
 urlpatterns = [path('admin/', admin_site.urls)]
@@ -38,6 +38,20 @@ class ProductSaveTests(TestCase):
                 admin_site._registry[Product].save_model(RequestFactory().post('/'), product, form=None, change=True)
                 delay.assert_not_called()
             delay.assert_called_once_with(1, 'admin')
+
+    def test_sites_are_those_whose_catalogs_have_its_categories(self):
+        add_marketplace_sites()
+        add_storefront_key()  # the site's profile, whose root category add_catalog() sets
+        site = Site.objects.get_current()
+        catalog = add_catalog()
+        machines = Category.objects.create(name='Машины', slug='machines', parent=catalog)
+        orphan = Category.objects.create(name='Без сайта', slug='orphan')  # a tree that is no site's catalog
+        product = add_product(1)
+        for categories, sites in (([machines, orphan], [site]), ([orphan], [])):
+            with self.subTest(categories=categories):
+                product.categories.set(categories)
+                admin_site._registry[Product].save_related(RequestFactory().post('/'), mock.Mock(instance=product), [], change=True)
+                self.assertEqual(list(product.sites.all()), sites)
 
 
 @override_settings(ROOT_URLCONF=__name__)

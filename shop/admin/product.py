@@ -9,6 +9,7 @@ from django.db.models import PositiveSmallIntegerField, PositiveIntegerField, \
 from django.conf import settings
 from django.contrib import admin
 from django.contrib.admin.views.main import ChangeList
+from django.contrib.sites.models import Site
 from django.core.exceptions import PermissionDenied
 from django.http import JsonResponse, HttpResponse
 from django.template.response import TemplateResponse
@@ -511,13 +512,9 @@ class ProductAdmin(ImportExportMixin, SortableAdminBase, admin.ModelAdmin, Dynam
         super().save_related(request, form, formsets, change)
         obj = form.instance
         # The product is on the sites whose catalogs have its categories: the root of each category's tree is a
-        # site's root category
-        sites = [
-            profile.site for profile in set(
-                c.get_root().profile.get() for c in obj.categories.all()
-            ) if profile is not None
-        ]
-        obj.sites.set(sites)
+        # site's root category. A tree that is no site's catalog puts it on none.
+        trees = {category.tree_id for category in obj.categories.all()}
+        obj.sites.set(Site.objects.filter(profile__root_category__tree_id__in=trees, profile__root_category__parent__isnull=True))
 
     def get_urls(self):
         urls = super().get_urls()

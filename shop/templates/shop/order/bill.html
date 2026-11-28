@@ -23,7 +23,7 @@ table    { width:800px; }
 <table>
 <tr>
 <td class="left">
-<img src="/static/i/logo.svg" width="399" height="48">
+<img src="{% if images %}{{ images.logo }}{% else %}{% static 'i/logo.svg' %}{% endif %}" width="399" height="48">
 </td>
 <td class="right">
 {{ owner_info.phone }}<br />
@@ -121,10 +121,10 @@ table    { width:800px; }
 <table>
 <tr>
 <td class="right">
-<img src="{% if order.seller.stamp %}{{ order.seller.stamp.url }}{% else %}{% static 'i/stamp.jpg' %}{% endif %}" style="max-width: 180px; height: auto">
+<img src="{% if images %}{{ images.stamp }}{% elif order.seller.stamp %}{{ order.seller.stamp.url }}{% else %}{% static 'i/stamp.jpg' %}{% endif %}" style="max-width: 180px; height: auto">
 </td>
 <td class="left">
-<img src="{% if order.seller.script %}{{ order.seller.script.url }}{% else %}{% static 'i/script-dir.jpg' %}{% endif %}" style="max-width: 150px; height: auto"><br />
+<img src="{% if images %}{{ images.script }}{% elif order.seller.script %}{{ order.seller.script.url }}{% else %}{% static 'i/script-dir.jpg' %}{% endif %}" style="max-width: 150px; height: auto"><br />
 {{ order.seller.name|default:default_seller.name }}<br />
 (также исполняет обязанности главного бухгалтера)
 </td>

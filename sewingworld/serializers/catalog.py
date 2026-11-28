@@ -1,7 +1,7 @@
 from collections import defaultdict
-from urllib.parse import urlparse
 
 from django.conf import settings
+from django.contrib.sites.models import Site
 from django.core.files.storage import default_storage
 from django.db.models import Prefetch
 
@@ -224,7 +224,8 @@ class ProductListSerializer(DynamicFieldsModelSerializer):
         if fields is None or 'sales' in fields:
             queryset = queryset.prefetch_related(
                 Prefetch('sales_actions', to_attr='sales_with_notices',
-                         queryset=SalesAction.objects.filter(active=True).exclude(notice='').order_by('order')),
+                         queryset=SalesAction.objects.filter(active=True).exclude(notice='').order_by('order').prefetch_related(
+                             Prefetch('sites', queryset=Site.objects.only('id')))),
             )
         return queryset
 
@@ -248,15 +249,13 @@ class ProductListSerializer(DynamicFieldsModelSerializer):
         return max(min(obj.instock, 10), 0)
 
     def get_sales(self, obj) -> list[str] | None:
+        # the notices of the request site's sales actions
         request = self.context.get('request')
         if request is not None:
-            # TODO: put this in middleware
-            domain = urlparse(request.META.get('HTTP_REFERER', '')).hostname
-            if domain == 'cartzilla.sigalev.ru':  # TODO: put this in Sites config
-                domain = 'www.sewing-world.ru'
             if hasattr(obj, 'sales_with_notices'):  # see prefetch()
-                return [sales_action.notice for sales_action in obj.sales_with_notices]
-            return list(obj.sales_actions.filter(active=True).exclude(notice='').order_by('order').values_list('notice', flat=True))  # , sites__domain=domain).order_by('order')
+                return [sales_action.notice for sales_action in obj.sales_with_notices
+                        if any(site.pk == request.site.pk for site in sales_action.sites.all())]
+            return list(obj.sales_actions.filter(active=True, sites=request.site).exclude(notice='').order_by('order').values_list('notice', flat=True))
         return None
 
 
@@ -315,9 +314,6 @@ class ProductSerializer(NonNullModelSerializer):
         request = self.context.get('request')
         return obj.site_cost(request.site)
 
-    def get_instock(self, obj):
-        return obj.instock  # TODO: limit output
-
     @extend_schema_field(ProductListSerializer(many=True))
     def get_accessories(self, obj):
         request = self.context.get('request')
@@ -351,11 +347,7 @@ class ProductSerializer(NonNullModelSerializer):
     @extend_schema_field(SalesActionSerializer(many=True))
     def get_sales(self, obj):
         request = self.context.get('request')
-        # TODO: put this in middleware
-        domain = urlparse(request.META.get('HTTP_REFERER', '')).hostname
-        if domain == 'cartzilla.sigalev.ru':  # TODO: put this in Sites config
-            domain = 'www.sewing-world.ru'
-        sales = obj.sales_actions.filter(active=True)  # , sites__domain=domain).order_by('order') - TODO!
+        sales = obj.sales_actions.filter(active=True, sites=request.site)
         return SalesActionSerializer(sales, many=True, context=self.context).data
 
     def get_stitches(self, obj) -> str:

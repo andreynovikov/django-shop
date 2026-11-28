@@ -548,7 +548,6 @@ class Product(models.Model):
 
 
 def product_extra_image_path(instance, filename):
-    logger.error("IMAGE {} {}".format(filename, instance.order))
     return 'products/{0}/{1}/{2}'.format(instance.product.manufacturer.code, instance.product.code, filename)
 
 
@@ -645,7 +644,7 @@ class Stock(models.Model):
 
 def update_product_prices(sender, instance, **kwargs):
     """ A currency saved, with a new rate maybe: its products are saved again to convert their prices """
-    products = Product.objects.filter(models.Q(cur_code=instance) | models.Q(ws_cur_code=instance))
+    products = Product.objects.filter(models.Q(cur_code=instance) | models.Q(ws_cur_code=instance) | models.Q(sp_cur_code=instance))
     for product in products:
         product.save()
 

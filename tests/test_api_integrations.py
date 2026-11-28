@@ -2,6 +2,7 @@
 Endpoints for token holders, such as the storefronts' servers: integrations and their product feeds, stock,
 and the API schema. See settings.py on how to run.
 """
+from django.contrib.auth.models import Permission
 from django.contrib.sites.models import Site
 from django.db import IntegrityError, transaction
 from django.test import TestCase
@@ -10,9 +11,9 @@ from drf_spectacular.drainage import GENERATOR_STATS
 from rest_framework.authtoken.models import Token
 
 from sewingworld.models import SiteProfile
-from shop.models import Category, Integration, ProductIntegration, ShopUser, Stock, Supplier
+from shop.models import Category, Integration, Order, OrderItem, ProductIntegration, ProductSet, ShopUser, Stock, Supplier
 
-from .clients import StorefrontClient, add_storefront_key, count_queries, signed_in
+from .clients import StorefrontClient, add_storefront_key, count_queries, signed_in, token_client
 from .fixtures import add_catalog, add_product
 
 
@@ -20,7 +21,9 @@ class Base(TestCase):
     def setUp(self):
         add_storefront_key()
         self.site = Site.objects.get_current()
-        token = Token.objects.create(user=ShopUser.objects.create(phone='+79160000001'))
+        storefront = ShopUser.objects.create(phone='+79160000001')
+        storefront.user_permissions.add(*Permission.objects.filter(content_type__app_label='shop', codename__in=('view_integration', 'view_stock')))
+        token = Token.objects.create(user=storefront)
         self.client = StorefrontClient(headers={'Authorization': f'Token {token.key}'})
         self.suppliers = Supplier.objects.bulk_create(Supplier(code=f's{n}', code1c=f's{n}', name=f'Склад {n}', order=n) for n in (1, 2))
 
@@ -110,6 +113,14 @@ class IntegrationTests(Base):
             self.assertEqual(Integration.get_for_utm_source('ozon'), other_integration)
             self.assertEqual(Integration.get_for_utm_source('ozon', self.site.pk), self.ozon)
 
+    def test_customer_and_token_without_permission(self):
+        customer = signed_in(ShopUser.objects.create(phone='+79161234567'))
+        no_permission = token_client(ShopUser.objects.create(phone='+79161234568'))
+        for client in (customer, no_permission):
+            for path in ('integrations/', f'integrations/{self.ozon.id}/', 'integrations/ozon/byutm/', f'integrations/{self.ozon.id}/products/'):
+                with self.subTest(path):
+                    self.assertEqual(client.get(f'/api/v0/{path}').status_code, 403)
+
     def test_anonymous(self):
         self.assertEqual(StorefrontClient().get('/api/v0/integrations/').status_code, 403)
         self.assertEqual(StorefrontClient().get(f'/api/v0/integrations/{self.ozon.id}/products/').status_code, 403)
@@ -119,6 +130,11 @@ class IntegrationTests(Base):
         self.assertEqual(sorted(products), [1, 2])
         self.assertEqual((products[1]['price'], products[1]['instock']), (1000, 5))
         self.assertNotIn('stock', products[1])
+        self.assertEqual(products[1]['integration_price'], 900)
+
+    def test_feed_of_all_products_has_no_integration_price(self):
+        products = self.feed(output_all=True)
+        self.assertIsNone(products[1]['integration_price'])
 
     def test_feed_of_all_products(self):
         self.assertEqual(sorted(self.feed(output_all=True)), [1, 2, 7])
@@ -136,6 +152,17 @@ class IntegrationTests(Base):
         Stock.objects.create(product_id=2, supplier=self.suppliers[0], quantity=1, correction=-1)
         Stock.objects.create(product_id=2, supplier=self.suppliers[1], quantity=10)  # not the integration's
         self.assertEqual(sorted(self.feed(output_available=True)), [1])
+
+    def test_feed_of_available_products_counts_sets_and_held_stock(self):
+        Stock.objects.create(product_id=1, supplier=self.suppliers[0], quantity=2)
+        Stock.objects.create(product_id=2, supplier=self.suppliers[0], quantity=1)
+        bundle = add_product(8, enabled=True, categories=[self.machines])  # two of product 1, no stock rows of its own
+        ProductSet.objects.create(declaration=bundle, constituent_id=1, quantity=2)
+        ProductIntegration.objects.create(product=bundle, integration=self.ozon, price=900)
+        user = ShopUser.objects.create(phone='+79161234567')
+        [order] = Order.objects.bulk_create([Order(user=user, site=self.site, status=Order.STATUS_NEW)])
+        OrderItem.objects.bulk_create([OrderItem(order=order, product_id=2, quantity=1)])  # holds all of product 2
+        self.assertEqual(sorted(self.feed(output_available=True)), [1, 8])
 
     def test_feed_with_stock_of_the_integrations_suppliers(self):
         Stock.objects.create(product_id=1, supplier=self.suppliers[0], quantity=2)
@@ -178,8 +205,9 @@ class StockTests(Base):
         self.assertEqual(self.stock(supplier='s1', product='p2'), [('p2', 's1', 7)])
         self.assertEqual(self.stock(product=['p1', 'p2'], page_size=2), [('p1', 's1', 3), ('p1', 's2', 1)])
 
-    def test_anonymous(self):
+    def test_anonymous_and_customer(self):
         self.assertEqual(StorefrontClient().get('/api/v0/stocks/').status_code, 403)
+        self.assertEqual(signed_in(ShopUser.objects.create(phone='+79161234567')).get('/api/v0/stocks/').status_code, 403)
 
 
 class SchemaTests(Base):
