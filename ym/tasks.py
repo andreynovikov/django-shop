@@ -55,9 +55,8 @@ ORDER_SYNC_LOCK = 'ym.get_integration_orders'
 READY_TO_SHIP = ('PROCESSING', 'READY_TO_SHIP')
 AWAITING_PACKING = ('PROCESSING', 'STARTED')
 CLOSED_STATUSES = (Order.STATUS_CANCELED, Order.STATUS_DONE, Order.STATUS_FINISHED)
+# Market delivers the orders, so they are never sent by us (Order.STATUS_SENT)
 DELIVERY_STATUSES = {
-    ('PROCESSING', 'SHIPPED'): Order.STATUS_SENT,
-    ('DELIVERY', None): Order.STATUS_SENT,
     ('PICKUP', None): Order.STATUS_DELIVERED,
     ('DELIVERED', None): Order.STATUS_DONE,
 }
@@ -335,6 +334,9 @@ def _sync_order(integration, data):
             return False
 
         fields = _delivery_fields(data)
+        # Managers may change the dispatch date in the admin: Market's date only fills a missing one
+        if order.delivery_dispatch_date is not None:
+            fields.pop('delivery_dispatch_date', None)
         if _is_prepaid(data):
             fields['paid'] = True
 

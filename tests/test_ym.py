@@ -225,26 +225,33 @@ class YandexMarketOrderTests(TestCase):
         self.assertEqual((line.product, line.quantity, line.val_discount), (self.product, 2, Decimal('150.50')))
         self.assertEqual(Order.objects.get(integration=self.integration, delivery_tracking_number='790').items.get().val_discount, 0)
 
+        # Market's shipment date doesn't override the dispatch date set by a manager
+        order.delivery_dispatch_date = date(2026, 11, 28)
+        order.save(update_fields=['delivery_dispatch_date'])
         self.expect_campaign()
         self.expect_orders([incomplete, second], {'orderIds': [789, 790]})
         self.expect_orders([incomplete, second], AWAITING_PACKING)
         self.assertEqual(self.poll(), 0)
+        order.refresh_from_db()
+        self.assertEqual(order.delivery_dispatch_date, date(2026, 11, 28))
         self.assertEqual(Basket.objects.filter(secondary=True).count(), 2)
 
     def test_updates_legacy_orders_and_preserves_local_packing(self):
         order = self.local_order(status=Order.STATUS_COLLECTING, comment='Из старого API')
-        for status, substatus, expected in (
-            ('PROCESSING', 'READY_TO_SHIP', Order.STATUS_COLLECTING),
-            ('DELIVERY', 'DELIVERY_SERVICE_RECEIVED', Order.STATUS_SENT),
-            ('PICKUP', 'PICKUP_SERVICE_RECEIVED', Order.STATUS_DELIVERED),
-            ('DELIVERED', 'USER_RECEIVED', Order.STATUS_DONE),
+        # Market delivers the orders: shipped and in delivery, they aren't sent by us
+        for status, substatus, expected, changed in (
+            ('PROCESSING', 'READY_TO_SHIP', Order.STATUS_COLLECTING, 1),
+            ('PROCESSING', 'SHIPPED', Order.STATUS_COLLECTING, 0),
+            ('DELIVERY', 'DELIVERY_SERVICE_RECEIVED', Order.STATUS_COLLECTING, 0),
+            ('PICKUP', 'PICKUP_SERVICE_RECEIVED', Order.STATUS_DELIVERED, 1),
+            ('DELIVERED', 'USER_RECEIVED', Order.STATUS_DONE, 1),
         ):
             with self.subTest(status=status):
                 self.expect_campaign()
                 self.expect_orders([market_order(status=status, substatus=substatus)], {'orderIds': [789]})
                 self.expect_orders([], AWAITING_PACKING)
                 with patch.object(notify_order_status, 'delay') as outbound, self.captureOnCommitCallbacks(execute=True):
-                    self.assertEqual(self.poll(), 1)
+                    self.assertEqual(self.poll(), changed)
                 outbound.assert_not_called()
                 order.refresh_from_db()
                 self.assertEqual((order.status, order.comment), (expected, 'Из старого API'))
