@@ -6,6 +6,8 @@ that wait for packing (PROCESSING/STARTED). An integration with a push_token als
 (views.notification), each of which syncs one order. Both hold the integration's ORDER_SYNC_LOCK.
 When the admin marks an order collected, notify_order_status sends its boxes and READY_TO_SHIP; a failure
 that a retry can't mend puts the order into the problem status with the reason in delivery_info.
+The tasks record the health of their exchange with Market (shop/health.py). Packing that doesn't match Market's
+order (PackingFailure) is not a failed exchange: the order's problem status shows it to the managers.
 """
 import json
 import logging
@@ -30,17 +32,22 @@ from celery import shared_task
 from sewingworld.lock import Lock
 from sewingworld.tasks import PRIORITY_IDLE
 
+from shop.health import IntegrationFailure, monitor, read_body
 from shop.models import Basket, Integration, Order, Product, ProductIntegration, ShopUser
 
 logger = logging.getLogger('ym')
 
 
-class TaskFailure(Exception):
+class TaskFailure(IntegrationFailure):
     pass
 
 
-class MarketUnavailable(OSError):
+class MarketUnavailable(IntegrationFailure, OSError):
     pass
+
+
+class PackingFailure(TaskFailure):
+    """ The order's packing doesn't match Market's order: for the managers to mend, while the exchange went well """
 
 
 MARKET_URL = 'https://api.partner.market.yandex.ru'
@@ -109,19 +116,23 @@ def _market_request(integration, method, path, data=None, params=None):
             result = json.loads(response.read(), parse_float=Decimal)
     except HTTPError as error:
         status = error.code
+        body = read_body(error)
         error.close()
+        logger.error('Yandex.Market %s %s failed with HTTP %s for integration %s: %s', method, path, status, integration.pk, body)
+        # The message goes into orders' delivery_info, the reply's body only into the integration's health.
+        # MarketUnavailable is an OSError, which the tasks retry; TaskFailure fails them.
         message = f'Яндекс Маркет вернул HTTP {status} для {method} {path}'
-        # MarketUnavailable is an OSError, which the tasks retry; TaskFailure fails them
         if status in (408, 420, 429) or status >= 500:
-            raise MarketUnavailable(message) from None
-        raise TaskFailure(message) from None
+            raise MarketUnavailable(message, status=status, body=body) from None
+        raise TaskFailure(message, status=status, body=body) from None
     except (json.JSONDecodeError, UnicodeDecodeError):
         raise MarketUnavailable(f'Yandex.Market {method} {path} returned invalid JSON') from None
 
     if not isinstance(result, dict):
         raise MarketUnavailable(f'Yandex.Market {method} {path} returned an invalid response')
     if result.get('status') == 'ERROR':
-        raise TaskFailure(f'Яндекс Маркет отклонил запрос {method} {path}')
+        body = json.dumps(result, ensure_ascii=False, default=str)
+        raise TaskFailure(f'Яндекс Маркет отклонил запрос {method} {path}', body=body)
     return result
 
 
@@ -354,23 +365,24 @@ def get_integration_orders(self, account, target_site_id=None):
     if not lock.locked:
         return 0
     try:
-        campaign_id, business_id = _campaign_ids(integration)
-        open_numbers = Order.objects.filter(integration=integration).exclude(status__in=CLOSED_STATUSES).order_by()
-        open_ids = sorted({order_id for number in open_numbers.values_list('delivery_tracking_number', flat=True)
-                           if (order_id := _positive_id(number)) is not None})
-        changed = 0
-        for order_ids in batched(open_ids, 50):
-            requested = set(order_ids)
-            for order in _market_orders(integration, campaign_id, business_id, {'orderIds': list(order_ids)}):
-                if order['orderId'] in requested:
-                    changed += _sync_order(integration, order)
+        with monitor(integration, self.name):
+            campaign_id, business_id = _campaign_ids(integration)
+            open_numbers = Order.objects.filter(integration=integration).exclude(status__in=CLOSED_STATUSES).order_by()
+            open_ids = sorted({order_id for number in open_numbers.values_list('delivery_tracking_number', flat=True)
+                               if (order_id := _positive_id(number)) is not None})
+            changed = 0
+            for order_ids in batched(open_ids, 50):
+                requested = set(order_ids)
+                for order in _market_orders(integration, campaign_id, business_id, {'orderIds': list(order_ids)}):
+                    if order['orderId'] in requested:
+                        changed += _sync_order(integration, order)
 
-        status, substatus = AWAITING_PACKING
-        filters = {'statuses': [status], 'substatuses': [substatus]}
-        for order in _market_orders(integration, campaign_id, business_id, filters):
-            if _market_order_status(order) == AWAITING_PACKING:
-                changed += _import_order(integration, order)
-        return changed
+            status, substatus = AWAITING_PACKING
+            filters = {'statuses': [status], 'substatuses': [substatus]}
+            for order in _market_orders(integration, campaign_id, business_id, filters):
+                if _market_order_status(order) == AWAITING_PACKING:
+                    changed += _import_order(integration, order)
+            return changed
     finally:
         lock.release()
 
@@ -388,13 +400,14 @@ def sync_integration_order(self, integration_id, campaign_id, order_id):
     if not lock.locked:
         raise MarketUnavailable(f'Yandex.Market order sync is already running for integration {integration_id}')
     try:
-        _, business_id = _campaign_ids(integration)
-        order = _market_order_by_id(integration, campaign_id, business_id, order_id)
-        if order is None:
-            return False
-        if _market_order_status(order) == AWAITING_PACKING and _import_order(integration, order):
-            return True
-        return _sync_order(integration, order)
+        with monitor(integration, self.name):
+            _, business_id = _campaign_ids(integration)
+            order = _market_order_by_id(integration, campaign_id, business_id, order_id)
+            if order is None:
+                return False
+            if _market_order_status(order) == AWAITING_PACKING and _import_order(integration, order):
+                return True
+            return _sync_order(integration, order)
     finally:
         lock.release()
 
@@ -412,19 +425,19 @@ def _box_layout(order, market_order):
     market_items = market_order.get('items') or []
     expected = {item['offerId']: item for item in market_items}
     if not expected or len(expected) != len(market_items):
-        raise TaskFailure('Не удалось однозначно определить товары заказа Яндекс Маркета')
+        raise PackingFailure('Не удалось однозначно определить товары заказа Яндекс Маркета')
 
     boxes = {box_id: Counter() for box_id in order.boxes.values_list('id', flat=True)}
     packed = Counter()
     for item in order.items.select_related('product'):
         sku = item.product.article
         if item.box_id not in boxes or sku not in expected or item.quantity <= 0:
-            raise TaskFailure('Комплектация коробок не совпадает с составом заказа Яндекс Маркета')
+            raise PackingFailure('Комплектация коробок не совпадает с составом заказа Яндекс Маркета')
         boxes[item.box_id][sku] += item.quantity
         packed[sku] += item.quantity
 
     if packed != {sku: item['count'] for sku, item in expected.items()} or not all(boxes.values()):
-        raise TaskFailure('Комплектация коробок не совпадает с количеством товаров заказа Яндекс Маркета')
+        raise PackingFailure('Комплектация коробок не совпадает с количеством товаров заказа Яндекс Маркета')
 
     return [{'items': [{'id': expected[sku]['id'], 'fullCount': count} for sku, count in items.items()]}
             for items in boxes.values()]
@@ -471,32 +484,41 @@ def notify_order_status(self, order_id, status, substatus):
         try:
             market_id = _positive_id(order.delivery_tracking_number)
             if market_id is None:
-                raise TaskFailure('В заказе не указан номер заказа Яндекс Маркета')
-
-            campaign_id, business_id = _campaign_ids(integration)
-            market_order = _market_order_by_id(integration, campaign_id, business_id, market_id)
-            if market_order is None or _market_order_status(market_order) != AWAITING_PACKING:
-                return None
-
-            boxes = _box_layout(order, market_order)
-            path = f'/v2/campaigns/{campaign_id}/orders/{market_id}'
-            existing_boxes = (market_order.get('delivery') or {}).get('boxesLayout') or []
-            # A retry after sending the boxes can reuse their labels and any markings already on Market.
-            if _box_contents(existing_boxes) != _box_contents(boxes):
-                if any(item.get('instances') for box in existing_boxes for item in box['items']):
-                    raise TaskFailure('Измените комплектацию заказа с кодами маркировки в Яндекс Маркете')
-                result = _market_request(integration, 'PUT', path + '/boxes', {'boxes': boxes, 'allowRemove': False})
-                if result.get('status') != 'OK':
-                    raise MarketUnavailable(f'Yandex.Market returned an invalid box layout response for order {market_id}')
-            result = _market_request(integration, 'PUT', path + '/status', {'order': {'status': status, 'substatus': substatus}})
-            if _market_order_status(result.get('order') or {}) != READY_TO_SHIP:
-                raise MarketUnavailable(f'Yandex.Market did not confirm ready-for-shipment status for order {market_id}')
-            return f'{market_id}: {status} {substatus}'
+                raise PackingFailure('В заказе не указан номер заказа Яндекс Маркета')
+            with monitor(integration, self.name):
+                try:
+                    return _send_ready(integration, order, market_id, status, substatus)
+                except PackingFailure as error:
+                    packing = error  # Market answered: the exchange succeeded
+            raise packing
         except TaskFailure as error:
             _report_packing_failure(order_id, str(error))
             raise
     finally:
         lock.release()
+
+
+def _send_ready(integration, order, market_id, status, substatus):
+    """ Sends the order's boxes, unless Market has them, and its status; None when Market's order doesn't wait """
+    campaign_id, business_id = _campaign_ids(integration)
+    market_order = _market_order_by_id(integration, campaign_id, business_id, market_id)
+    if market_order is None or _market_order_status(market_order) != AWAITING_PACKING:
+        return None
+
+    boxes = _box_layout(order, market_order)
+    path = f'/v2/campaigns/{campaign_id}/orders/{market_id}'
+    existing_boxes = (market_order.get('delivery') or {}).get('boxesLayout') or []
+    # A retry after sending the boxes can reuse their labels and any markings already on Market.
+    if _box_contents(existing_boxes) != _box_contents(boxes):
+        if any(item.get('instances') for box in existing_boxes for item in box['items']):
+            raise PackingFailure('Измените комплектацию заказа с кодами маркировки в Яндекс Маркете')
+        result = _market_request(integration, 'PUT', path + '/boxes', {'boxes': boxes, 'allowRemove': False})
+        if result.get('status') != 'OK':
+            raise MarketUnavailable(f'Yandex.Market returned an invalid box layout response for order {market_id}')
+    result = _market_request(integration, 'PUT', path + '/status', {'order': {'status': status, 'substatus': substatus}})
+    if _market_order_status(result.get('order') or {}) != READY_TO_SHIP:
+        raise MarketUnavailable(f'Yandex.Market did not confirm ready-for-shipment status for order {market_id}')
+    return f'{market_id}: {status} {substatus}'
 
 
 def get_order_details(order_id):
@@ -556,56 +578,28 @@ def get_labels_data(order_id):
 
 
 @shared_task(bind=True, autoretry_for=(OSError, django.db.Error), rate_limit='1/s', retry_backoff=300, retry_jitter=False)
+@sensitive_variables()
 def notify_product_stocks(self, products, account, target_site_id=None):
     integration = Integration.get_for_utm_source(account, target_site_id)
-
-    campaign_id = integration.settings.get('ym_campaign', '')
-    api_key = integration.settings.get('api_key', '')
-
-    url = 'https://api.partner.market.yandex.ru/campaigns/{campaignId}/offers/stocks'.format(campaignId=campaign_id)
-    headers = {
-        'Api-Key': api_key,
-        'Content-Type': 'application/json'
-    }
-
-    updatedAt = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
-    skus = []
-
     products = list(Product.objects.filter(pk__in=products))
+    if not products:
+        return None  # Market takes at least one
+
     counted = Product.get_stocks([product.pk for product in products], integration=integration)
-    for product in products:
-        skus.append({
-            'sku': product.article,
-            'items': [
-                {
-                    'count': max(0, min(20, int(counted[product.pk]))),
-                    'updatedAt': updatedAt
-                }
-            ]
-        })
-
-    data = {'skus': skus}
-    data_encoded = json.dumps(data).encode('utf-8')
-    request = Request(url, data_encoded, headers, method='PUT')
-    logger.info('<<< ' + request.full_url)
-    logger.info(data_encoded)
-    try:
-        response = urlopen(request)
-        result = json.loads(response.read().decode('utf-8'))
-
-        for product in products:
-            product_integration = ProductIntegration.objects.order_by().filter(product=product, integration=integration).first()
-            if product_integration is not None:
-                product_integration.notify_stock = False
-                product_integration.save()
-
-        return result
-    except HTTPError as e:
-        content = e.read()
-        error = json.loads(content.decode('utf-8'))
-        logger.error(error)
-        message = error.get('errors', [{}])[0].get('message', 'Неизвестная ошибка взаимодействия с Яндекс Маркетом')
-        raise TaskFailure(message) from e
+    updated_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    # At most 20 of a product
+    skus = [
+        {'sku': product.article, 'items': [{'count': max(0, min(20, int(counted[product.pk]))), 'updatedAt': updated_at}]}
+        for product in products
+    ]
+    logger.info('Yandex.Market stocks of integration %s: %s', integration.pk, skus)
+    with monitor(integration, self.name):
+        campaign_id = _positive_id((integration.settings or {}).get('ym_campaign'))
+        if campaign_id is None:
+            raise TaskFailure(f'У интеграции Яндекс Маркета {integration.pk} неверный идентификатор кампании')
+        result = _market_request(integration, 'PUT', f'/v2/campaigns/{campaign_id}/offers/stocks', {'skus': skus})
+    ProductIntegration.objects.filter(product__in=products, integration=integration).update(notify_stock=False)
+    return result
 
 
 @shared_task(bind=True, autoretry_for=(OSError, django.db.Error, json.decoder.JSONDecodeError), retry_backoff=300, retry_jitter=False)

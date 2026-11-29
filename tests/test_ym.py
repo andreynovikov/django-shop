@@ -13,10 +13,12 @@ from django.urls import reverse
 from kombu.exceptions import OperationalError
 from openapi_schema_validator import OAS30ReadValidator, OAS30WriteValidator
 
+from ym import tasks
 from ym.tasks import LEGACY_TASKS, MarketUnavailable, TaskFailure, get_integration_orders, get_orders, notify_order_status, sync_integration_order
 from sewingworld.celery import app
 from sewingworld.models import SiteProfile
-from shop.models import Basket, Box, Contractor, Integration, Order, ShopUser
+from shop import health
+from shop.models import Basket, Box, Contractor, HealthCheck, Integration, Order, ProductIntegration, ShopUser
 
 from .fixtures import add_marketplace_sites, add_product
 from .marketplace_api import OpenAPIMock, load_spec, validate_json
@@ -30,6 +32,7 @@ CAMPAIGN = '/v2/campaigns/{campaignId}'
 ORDERS = '/v1/businesses/{businessId}/orders'
 BOXES = '/v2/campaigns/{campaignId}/orders/{orderId}/boxes'
 STATUS = '/v2/campaigns/{campaignId}/orders/{orderId}/status'
+STOCKS = '/v2/campaigns/{campaignId}/offers/stocks'
 FILTERS = {'campaignIds': [123], 'programTypes': ['FBS'], 'fake': False}
 AWAITING_PACKING = {'statuses': ['PROCESSING'], 'substatuses': ['STARTED']}
 READY_TO_SHIP = {'status': 'PROCESSING', 'substatus': 'READY_TO_SHIP'}
@@ -321,7 +324,7 @@ class YandexMarketOrderTests(TestCase):
         self.expect(BOXES, 'PUT', {'status': 'OK'}, body={'boxes': boxes, 'allowRemove': False})
         self.expect(STATUS, 'PUT', {'status': 'ERROR', 'errors': [{'code': 'SERVICE_ERROR'}]},
                     status=500, body={'order': READY_TO_SHIP})
-        with self.assertRaisesRegex(MarketUnavailable, 'HTTP 500'):
+        with self.assertLogs('ym', 'ERROR'), self.assertRaisesRegex(MarketUnavailable, 'HTTP 500'):
             self.send_ready(order)
         order.refresh_from_db()
         self.assertEqual(order.status, Order.STATUS_COLLECTED)
@@ -356,15 +359,101 @@ class YandexMarketOrderTests(TestCase):
             BOXES, 'PUT', {'status': 'ERROR', 'errors': [{'code': 'BAD_REQUEST', 'message': 'raw details'}]},
             body={'boxes': [{'items': [{'id': 10, 'fullCount': 1}]}] * 2, 'allowRemove': False}, status=400,
         )
-        with self.assertRaisesRegex(TaskFailure, 'HTTP 400'):
+        with self.assertLogs('ym', 'ERROR'), self.assertRaisesRegex(TaskFailure, 'HTTP 400'):
             self.send_ready(order)
         order.refresh_from_db()
         self.assertEqual(order.status, Order.STATUS_PROBLEM)
         self.assertIn('HTTP 400', order.delivery_info)
         self.assertNotIn('raw details', order.delivery_info)
+        # the managers read the whole reply in the integration's health
+        check = self.health('notify_order_status')
+        self.assertEqual(check.failures, 1)
+        self.assertIn('raw details', check.error)
 
     def test_ignores_queued_shipped_calls(self):
         self.assertIsNone(notify_order_status.run(42, 'PROCESSING', 'SHIPPED'))
+
+    def health(self, task):
+        return HealthCheck.objects.get(integration=self.integration, operation=f'ym.tasks.{task}')
+
+    def test_tasks_exchanging_with_market_have_their_health_labelled(self):
+        for task in (get_integration_orders, sync_integration_order, notify_order_status, tasks.notify_product_stocks):
+            self.assertIn(task.name, health.OPERATIONS)
+        # polling runs on schedule, so it goes stale when it stops
+        self.assertIsNotNone(health.OPERATIONS[get_integration_orders.name].max_age)
+
+    def test_polling_records_the_reply_as_the_integrations_failure_until_a_success(self):
+        self.expect(CAMPAIGN, 'GET', {'status': 'ERROR', 'errors': [{'code': 'UNAUTHORIZED', 'message': 'Api-Key is revoked'}]}, status=401)
+        with self.assertLogs('ym', 'ERROR'), self.assertRaisesRegex(TaskFailure, 'HTTP 401'):
+            self.poll()
+        check = self.health('get_integration_orders')
+        self.assertEqual(check.failures, 1)
+        self.assertIn('HTTP 401', check.error)
+        self.assertIn('Api-Key is revoked', check.error)
+
+        self.expect_campaign()
+        self.expect_orders([], AWAITING_PACKING)
+        self.assertEqual(self.poll(), 0)
+        check.refresh_from_db()
+        self.assertEqual((check.failures, check.error), (0, ''))
+        self.assertIsNotNone(check.last_success_at)
+
+    def test_notification_sync_records_its_health(self):
+        self.integration.settings['push_token'] = 'test-push-token'
+        self.integration.save(update_fields=['settings'])
+        self.expect_campaign()
+        self.expect_orders([], {'orderIds': [789]})
+        self.assertFalse(sync_integration_order.run(self.integration.pk, 123, 789))
+        self.assertIsNotNone(self.health('sync_integration_order').last_success_at)
+
+        self.expect(CAMPAIGN, 'GET', {'status': 'ERROR', 'errors': [{'code': 'INTERNAL_ERROR'}]}, status=500)
+        with self.assertLogs('ym', 'ERROR'), self.assertRaises(MarketUnavailable):
+            sync_integration_order.run(self.integration.pk, 123, 789)
+        self.assertEqual(self.health('sync_integration_order').failures, 1)
+
+    def test_wrong_packing_is_no_failure_of_the_exchange(self):
+        order = self.pack_order()
+        self.expect_campaign()
+        self.expect_orders([market_order(items=[item('machine', 10, 2), item('missing', 11)])], {'orderIds': [789]})
+        with self.assertRaises(tasks.PackingFailure):
+            self.send_ready(order)
+        check = self.health('notify_order_status')
+        self.assertEqual(check.failures, 0)
+        self.assertIsNotNone(check.last_success_at)
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.STATUS_PROBLEM)
+
+    def send_stock(self):
+        with patch('ym.tasks.datetime') as clock:
+            clock.now.return_value = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
+            return tasks.notify_product_stocks.run([self.product.pk], self.integration.utm_source, target_site_id=self.integration.target_site_id)
+
+    def expect_stock_update(self, response, status=200):
+        skus = [{'sku': 'machine', 'items': [{'count': 0, 'updatedAt': '2026-11-29T12:00:00+00:00'}]}]
+        self.expect(STOCKS, 'PUT', response, body={'skus': skus}, status=status)
+
+    def test_sends_stock_and_records_its_health(self):
+        link = ProductIntegration.objects.create(product=self.product, integration=self.integration, notify_stock=True)
+        self.expect_stock_update({'status': 'OK'})
+        self.assertEqual(self.send_stock(), {'status': 'OK'})
+        link.refresh_from_db()
+        self.assertFalse(link.notify_stock)
+        self.assertIsNotNone(self.health('notify_product_stocks').last_success_at)
+
+    def test_rejected_stock_stays_pending_and_is_the_integrations_failure(self):
+        link = ProductIntegration.objects.create(product=self.product, integration=self.integration, notify_stock=True)
+        self.expect_stock_update({'status': 'ERROR', 'errors': [{'code': 'BAD_REQUEST', 'message': 'Unknown sku'}]}, status=400)
+        with self.assertLogs('ym', 'ERROR'), self.assertRaisesRegex(TaskFailure, 'HTTP 400'):
+            self.send_stock()
+        link.refresh_from_db()
+        self.assertTrue(link.notify_stock)
+        check = self.health('notify_product_stocks')
+        self.assertEqual(check.failures, 1)
+        self.assertIn('Unknown sku', check.error)
+
+    def test_sends_no_stock_for_products_gone(self):
+        self.assertIsNone(tasks.notify_product_stocks.run([0], self.integration.utm_source, target_site_id=self.integration.target_site_id))
+        self.assertFalse(HealthCheck.objects.filter(integration=self.integration).exists())
 
 
 class YandexMarketNotificationTests(TestCase):

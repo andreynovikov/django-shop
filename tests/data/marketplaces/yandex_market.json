@@ -63,6 +63,16 @@
       }
     },
     "responses": {
+      "200": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/EmptyApiResponse"
+            }
+          }
+        },
+        "description": "Пустой ответ."
+      },
       "400": {
         "content": {
           "application/json": {
@@ -82,6 +92,16 @@
           }
         },
         "description": "Запрос содержит неправильные данные. [Подробнее об ошибках при работе с заказами](../../concepts/error-codes#orders)\n"
+      },
+      "400Stocks": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiClientDataErrorResponse"
+            }
+          }
+        },
+        "description": "Запрос содержит неправильные данные. [Подробнее об ошибках при работе с остатками](../../concepts/error-codes#stocks)\n"
       },
       "401": {
         "content": {
@@ -1082,6 +1102,15 @@
           "CHAT"
         ],
         "type": "string"
+      },
+      "EmptyApiResponse": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ApiResponse"
+          }
+        ],
+        "description": "Пустой ответ сервера.",
+        "type": "object"
       },
       "EnrichedOrderBoxLayoutDTO": {
         "allOf": [
@@ -2771,6 +2800,67 @@
           }
         },
         "type": "object"
+      },
+      "UpdateStockDTO": {
+        "description": "Информация об остатках одного товара на одном из складов.",
+        "properties": {
+          "items": {
+            "description": "Информация об остатках товара.\n",
+            "items": {
+              "$ref": "#/components/schemas/UpdateStockItemDTO"
+            },
+            "maxItems": 1,
+            "minItems": 1,
+            "type": "array"
+          },
+          "sku": {
+            "$ref": "#/components/schemas/ShopSku"
+          }
+        },
+        "required": [
+          "sku",
+          "items"
+        ],
+        "type": "object"
+      },
+      "UpdateStockItemDTO": {
+        "description": "Информация об остатках товара.\n",
+        "properties": {
+          "count": {
+            "description": "Количество доступного товара.\n",
+            "format": "int64",
+            "maximum": 2000000000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "updatedAt": {
+            "description": "Дата и время последнего обновления информации об остатках.\n<br><br>\nЕсли вы не передали параметр `updatedAt`, используется текущее время.\n<br><br>\nФормат даты и времени: ISO 8601 со смещением относительно UTC. Например, `2017-11-21T00:42:42+03:00`.\n",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "type": "object"
+      },
+      "UpdateStocksRequest": {
+        "description": "Запрос на изменение информации по остаткам товаров.",
+        "properties": {
+          "skus": {
+            "description": "Данные об остатках товаров.\n\nВ рамках одного запроса все значения `sku` должны быть уникальными. Не допускается передача двух объектов с одинаковым `sku`.\n",
+            "items": {
+              "$ref": "#/components/schemas/UpdateStockDTO"
+            },
+            "maxItems": 2000,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "skus"
+        ],
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -2964,6 +3054,78 @@
             "period-duration": 1
           },
           "path": "resp"
+        }
+      }
+    },
+    "/v2/campaigns/{campaignId}/offers/stocks": {
+      "put": {
+        "description": "{% include notitle [access](../../_auto/method_scopes/updateStocks.md) %}\n\nПередает данные об остатках товаров на витрине.\n\n{% note warning \"Когда использовать этот метод\" %}\n\nМетод актуален только для кабинетов с группами складов. Если в кабинете нет групп складов, используйте метод [POST v3/businesses/{businessId}/offers/stocks/update](../../reference/stocks/updateStocksOnPartnerWarehouses.md). [Что такое группы складов и зачем они нужны](https://yandex.ru/support/marketplace/assortment/operations/stocks.html#unified-stocks).\n\n{% endnote %}\n\nДля группы складов передавайте остатки только для **одного любого склада**. Информация для остальных складов в этой группе обновится автоматически.\n\nОбязательно указывайте SKU **в точности** так, как он указан в каталоге. Например, _557722_ и _0557722_ — это два разных SKU.\n\n{% note info \"Данные в каталоге обновляются не мгновенно\" %}\n\nЭто занимает до нескольких минут.\n\n{% endnote %}\n\n**Пошаговые инструкции**\n\n* [Передача остатков через API](../../step-by-step/stocks.md)\n\n{% include notitle [limit](../../_auto/method_limits/updateStocks.md) %}\n",
+        "operationId": "updateStocks",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CampaignId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateStocksRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/200"
+          },
+          "400": {
+            "$ref": "#/components/responses/400Stocks"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "420": {
+            "$ref": "#/components/responses/420"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "summary": "Передача информации об остатках",
+        "tags": [
+          "stocks",
+          "fbs",
+          "dbs",
+          "express"
+        ],
+        "x-allowed": [
+          "seller",
+          "market-yandex-go"
+        ],
+        "x-auth-scopes": [
+          "all-methods",
+          "offers-and-cards-management"
+        ],
+        "x-resource-limit-config": {
+          "medium": {
+            "amount": 100000,
+            "period": "minutes",
+            "period-duration": 1
+          },
+          "none": {
+            "amount": 100000,
+            "period": "minutes",
+            "period-duration": 1
+          },
+          "path": "req.skus"
         }
       }
     },

@@ -35,6 +35,7 @@ YANDEX_OPERATIONS = {
         '/v1/businesses/{businessId}/orders': 'post',
         '/v2/campaigns/{campaignId}/orders/{orderId}/boxes': 'put',
         '/v2/campaigns/{campaignId}/orders/{orderId}/status': 'put',
+        '/v2/campaigns/{campaignId}/offers/stocks': 'put',
     },
     'yandex_market_notifications': {'/notification': 'post'},
 }

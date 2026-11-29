@@ -103,6 +103,11 @@ OPERATIONS = {
     'wb.tasks.get_integration_detached_orders': Operation('получение неучтённых заказов', timedelta(hours=1)),
     'wb.tasks.get_integration_order_statuses': Operation('получение статусов заказов'),
     'wb.tasks.notify_product_stocks': Operation('передача остатков'),
+    # Polled hourly while the API exchange is on trial: lower to 30 minutes with a schedule of a few minutes
+    'ym.tasks.get_integration_orders': Operation('получение заказов', timedelta(hours=3)),
+    'ym.tasks.sync_integration_order': Operation('уведомления о заказах'),
+    'ym.tasks.notify_order_status': Operation('передача готовности заказов к отгрузке'),
+    'ym.tasks.notify_product_stocks': Operation('передача остатков'),
     TOKEN: Operation('срок действия токена API'),
     SMS: Operation('отправка SMS'),
     DOWNLOAD: Operation('загрузка выгрузки 1С с Яндекс.Диска'),
