@@ -21,6 +21,9 @@ class Integration(models.Model):
     target_site = models.ForeignKey(Site, verbose_name='сайт-витрина', related_name='integrations',
                                     related_query_name='integration', on_delete=models.PROTECT)
     enabled = models.BooleanField('включена', default=False)
+    # Goes before the number in the title of the channel's orders in place of their site's prefix, see Order.title
+    order_prefix = models.CharField('префикс заказов', max_length=10, blank=True,
+                                    help_text='Если не указан, номер заказа получает префикс сайта')
     # The output_ fields shape the channel's product feed: the storefront renders /xml/<utm_source>.xml with the EJS
     # template named here, none without one, from the products that IntegrationViewSet.products() selects
     output_template = models.CharField('шаблон выгрузки', max_length=20, blank=True)

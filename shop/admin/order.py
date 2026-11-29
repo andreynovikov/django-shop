@@ -287,7 +287,7 @@ class OrderAdmin(admin.ModelAdmin):
 
     list_display = ['order_name', 'name_and_phone', 'city', 'total_cost', 'combined_payment', 'combined_delivery',
                     'colored_status', 'status1c', 'combined_comments']
-    # what the columns read of each order, the site's profile for its title; the items for its total are prefetched
+    # what the columns read of each order, the site's profile and the integration for its title; the items for its total are prefetched
     list_select_related = ['site__profile', 'user', 'manager', 'owner', 'integration', 'courier']
     readonly_fields = ['id', 'shop_name', 'credit_notice', 'total', 'delivery_barcode', 'products_price', 'created', 'link_to_user', 'link_to_orders', 'user_bonuses', 'pos_status',
                        'delivery_size_length', 'delivery_size_width', 'delivery_size_height']  # these fields are disabled for massadmin

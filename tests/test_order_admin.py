@@ -408,6 +408,21 @@ class ListTests(Base):
         self.assertContains(self.changelist(), 'class="action-select"', count=8)
         self.assertEqual(count_queries(self.changelist), few)
 
+    def test_title_takes_the_integration_prefix_before_the_site_prefix(self):
+        other = Integration.objects.create(name='Другая', utm_source='other', source_site=self.site, target_site=self.site,
+                                           order_prefix='ДР')
+        own = self.order(integration=other)
+        plain = self.order(integration=self.integration)  # no prefix of its own
+        direct = self.order(delivery=Order.DELIVERY_EXPRESS)
+        self.assertEqual(own.title, f'ДР-{own.pk}')
+        self.assertEqual(plain.title, f'SW-{plain.pk}')
+        self.assertEqual(direct.title, f'SW-{direct.pk}/Э')
+        SiteProfile.objects.filter(site=self.site).update(order_prefix='')
+        self.assertEqual(Order.objects.get(pk=plain.pk).title, str(plain.pk))
+        html = self.changelist().content.decode()
+        self.assertIn(f'>ДР-{own.pk}</b>', html)
+        self.assertIn(f'>{plain.pk}</b>', html)
+
     def test_customer_data_is_escaped(self):
         self.order(name='<script>alert(1)</script>', delivery_info='"Доставка" <b>')
         html = self.changelist().content.decode()

@@ -18,7 +18,7 @@ LEVEL_NAMES = {OK: 'в порядке', WARNING: 'сбой', PROBLEM: 'проб�
 @admin.register(Integration)
 class IntegrationAdmin(admin.ModelAdmin):
     form = IntegrationAdminForm
-    list_display = ['name', 'enabled', 'uses_api', 'utm_source', 'source_site', 'target_site', 'output_template', 'seller', 'supplier_list']
+    list_display = ['name', 'enabled', 'uses_api', 'utm_source', 'order_prefix', 'source_site', 'target_site', 'output_template', 'seller', 'supplier_list']
     list_filter = [('source_site', RelatedDropdownFilter), ('target_site', RelatedDropdownFilter), ('output_template', DropdownFilter), ('seller', RelatedDropdownFilter), 'enabled']
     list_select_related = ('source_site', 'target_site', 'seller')
     exclude = ['products']

@@ -21,7 +21,7 @@ class SiteProfile(models.Model):
     phone = models.CharField('телефон', max_length=255, blank=True, help_text='Указывается на сайте для связи')
     manager_emails = models.CharField('адреса менеджеров', max_length=255, blank=True, help_text='Можно несколько через запятую')
     manager_phones = models.CharField('телефоны менеджеров', max_length=255, blank=True, help_text='Можно несколько через запятую')
-    # Goes before the number in an order's title, see Order.title
+    # Goes before the number in an order's title unless its integration has a prefix of its own, see Order.title
     order_prefix = models.CharField('префикс заказов', max_length=10, blank=True)
     # The site's own YooKassa shop; without it payments go to the order seller's, see yandex_kassa.configure_yookassa()
     yookassa_id = models.CharField('ID аккаунта ЮKassa', max_length=20, blank=True)

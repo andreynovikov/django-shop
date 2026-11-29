@@ -225,13 +225,14 @@ class Order(models.Model):
 
     @property
     def title(self):
-        shop_code = self.site.profile.order_prefix
-        if shop_code:
-            shop_code = shop_code + '-'
-        express = ''
-        if self.delivery == self.DELIVERY_EXPRESS:
-            express = '/Э'
-        return '{}{}{}'.format(shop_code, self.id, express)
+        """ The order's number as the admin shows it, after its integration's prefix or else its site's """
+        prefix = self.integration.order_prefix if self.integration_id else ''
+        if not prefix:
+            prefix = self.site.profile.order_prefix
+        if prefix:
+            prefix = f'{prefix}-'
+        express = '/Э' if self.delivery == self.DELIVERY_EXPRESS else ''
+        return f'{prefix}{self.id}{express}'
 
     @property
     def total(self):
