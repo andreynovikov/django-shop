@@ -43,5 +43,7 @@ CONSTANCE_CONFIG = OrderedDict([
     # Failed attempts in a row of an operation, such as an integration's, before the managers are told, see shop/health.py
     ('sw_integration_failures', (3, 'Сбоев обмена с маркетплейсом подряд до оповещения', int)),
     # Reads of /api/v0/ without a storefront key or a token, see FrontendKeyMiddleware; the log is logs/django_api_keyless.log
+    # Occurrences of a server error in a day before the alerts channel hears of it, see sewingworld/error_notices.py
+    ('sw_error_daily_threshold', (50, 'Повторений ошибки сервера за день до оповещения в Telegram (0 — не оповещать)', int)),
     ('sw_api_keyless', ('log', 'Чтение API без ключа витрины и токена', 'api_keyless_select')),
 ])

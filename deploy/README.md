@@ -1521,7 +1521,8 @@ server. Its webhook contact point, "Sewing World API", calls `https://api.sewing
 which queues the message for the Celery task `shop.tasks.notify_alerts`. That task posts it by the staff bot to
 `TELEGRAM_ALERTS_CHAT` and retries a failed post with backoff, as for the staff channel, for up to six hours. An alert
 posted more than two minutes after Grafana sent it starts with the time it came, since a later one, its resolution
-say, may have overtaken it.
+say, may have overtaken it. The same task posts the server errors that the admin's "Ошибки" records: a new one, and
+one that repeats `sw_error_daily_threshold` times in a day (constance, 50 by default, 0 for none), once that day.
 
 `.env` (the vault's `vault_backend_files`) has the channel and the webhook's token, which any long random string will do
 for (`openssl rand -hex 32`); `vault_grafana_env` has the same token:

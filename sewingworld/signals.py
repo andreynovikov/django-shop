@@ -5,6 +5,8 @@ from celery.signals import before_task_publish, task_received
 
 from django_celery_results.models import TaskResult
 
+from . import error_notices  # noqa: F401, its receiver
+
 
 logger = logging.getLogger("django")
 

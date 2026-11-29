@@ -94,9 +94,10 @@ def notify_staff(self, text):
              expires=int(ALERTS_RETRY_FOR.total_seconds()))
 def notify_alerts(self, text, received=None):
     """
-    Posts an alert of Grafana, which its webhook (sewingworld/grafana.py) received at the ISO time received, to the
-    alerts channel (TELEGRAM_ALERTS_CHAT). The text is HTML, as Grafana's Telegram contact point posts it, and goes as
-    plain text if Telegram can't parse it. A late post says when the alert came.
+    Posts an alert of Grafana, which its webhook (sewingworld/grafana.py) received at the ISO time received, or a
+    notice of a server error (sewingworld/error_notices.py, without received) to the alerts channel
+    (TELEGRAM_ALERTS_CHAT). The text is HTML, as Grafana's Telegram contact point posts it, and goes as plain text if
+    Telegram can't parse it. A late alert says when it came.
     """
     if not settings.TELEGRAM_ALERTS_CHAT:  # never to the staff channel, send_message's default
         log.info('TELEGRAM_ALERTS_CHAT is not set, not posted: %s', text)
