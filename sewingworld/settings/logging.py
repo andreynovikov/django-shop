@@ -61,6 +61,12 @@ LOGGING = {
             'filename': 'logs/rarus.log',
             'formatter': 'verbose',
         },
+        'api_keyless_file': {
+            'level': 'INFO',
+            'class': 'logging.handlers.WatchedFileHandler',
+            'filename': 'logs/django_api_keyless.log',
+            'formatter': 'verbose',
+        },
         'backup_file': {
             'level': 'INFO',
             'class': 'logging.handlers.WatchedFileHandler',
@@ -137,6 +143,12 @@ LOGGING = {
         'two_factor': {
             'handlers': ['file'],
             'level': 'INFO',
+        },
+        # API requests without a storefront key or a token, see FrontendKeyMiddleware
+        'sewingworld.api_keyless': {
+            'handlers': ['api_keyless_file'],
+            'level': 'INFO',
+            'propagate': False,
         },
         'backup': {
             'handlers': ['backup_file'],

@@ -1,3 +1,4 @@
+{% load shop_filters %}
 {% if product.manufacturer.code == 'Family' %}
 {% include "./family.html" %}
 {# elif product.manufacturer.code == 'Silver' #}
@@ -28,7 +29,7 @@
 <td style="width:27mm" class="center">
 {% if product.video_url %}
 <div class="manual">Инструкция:</div>
-<div class="qr"><img src="https://api.sewing-world.ru/api/v0/products/{{ product.id }}/video/qr/" style="width: 20mm; height: 20mm; margin-right:2mm; margin-top:2mm" /></div>
+<div class="qr"><img src="{{ product|video_qr }}" style="width: 20mm; height: 20mm; margin-right:2mm; margin-top:2mm" /></div>
 {% endif %}
 </td>
 </tr>

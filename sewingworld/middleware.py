@@ -1,5 +1,6 @@
 import ipaddress
 import logging
+import re
 
 from urllib.parse import urlparse
 
@@ -10,10 +11,13 @@ from django.db.models import Q
 from django.http import HttpResponseForbidden, JsonResponse
 from django.utils.cache import add_never_cache_headers
 
+from constance import config
+
 from .models import SiteProfile
 
 
 logger = logging.getLogger("django")
+keyless_logger = logging.getLogger('sewingworld.api_keyless')
 
 
 class FrontendKeyMiddleware:
@@ -22,10 +26,12 @@ class FrontendKeyMiddleware:
     (SiteProfile.frontend_key) in X-Frontend-Key, and the client address in X-Real-IP, which its nginx sets.
     With a valid key the site comes from the key and REMOTE_ADDR from X-Real-IP, so per-IP throttles see each client.
     Without one the session cookie is ignored, writes need a token and the site is the default one, whatever Origin
-    or Referer say. Anonymous reads, such as the video QR redirect, keep working. Comes before the middlewares that
-    use the site, the client address or the session.
+    or Referer say. Reads without a key or a token are allowed, logged or refused as constance's sw_api_keyless says,
+    except the video redirect, where the storefronts send the browsers that scan the QR codes on warranty cards.
+    Comes before the middlewares that use the site, the client address or the session.
     """
     SAFE_METHODS = ('GET', 'HEAD', 'OPTIONS')
+    OPEN_PATHS = re.compile(r'/api/v0/products/[^/]+/video/\Z')
 
     def __init__(self, get_response):
         self.get_response = get_response
@@ -52,8 +58,17 @@ class FrontendKeyMiddleware:
         for name in {settings.SESSION_COOKIE_NAME, 'sessionid'}:
             request.COOKIES.pop(name, None)
         # DRF rejects an invalid token, any other scheme would pass as anonymous
-        if request.method not in self.SAFE_METHODS and not request.META.get('HTTP_AUTHORIZATION', '').startswith('Token '):
-            return JsonResponse({'detail': 'Only storefronts and token holders can change data'}, status=403)
+        if not request.META.get('HTTP_AUTHORIZATION', '').startswith('Token '):
+            if request.method not in self.SAFE_METHODS:
+                return JsonResponse({'detail': 'Only storefronts and token holders can change data'}, status=403)
+            if not self.OPEN_PATHS.match(request.path_info):
+                mode = config.sw_api_keyless
+                if mode != 'allow':
+                    keyless_logger.info(
+                        '%s %s %s from %s, %s', 'refused' if mode == 'refuse' else 'allowed', request.method,
+                        request.get_full_path(), request.META.get('REMOTE_ADDR'), request.META.get('HTTP_USER_AGENT', '-'))
+                if mode == 'refuse':
+                    return JsonResponse({'detail': 'Only storefronts and token holders can use the API'}, status=403)
         request.site = Site.objects.get_current()
         return None
 

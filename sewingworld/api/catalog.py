@@ -10,9 +10,6 @@ from rest_framework.response import Response
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema, OpenApiParameter
 
-from qrcode import QRCode
-from qrcode.image.svg import SvgPathImage
-
 from shop.models import Category, ProductKind, Product, ProductSet, Stock, Basket, Store
 
 from sewingworld.filters import ProductFilterSet
@@ -232,8 +229,4 @@ class ProductViewSet(viewsets.ReadOnlyModelViewSet):
 
     @action(detail=True, url_path='video/qr')
     def video_qr(self, request, pk=None):
-        product = self.get_object()
-        qr = QRCode(border=0, image_factory=SvgPathImage)
-        qr.add_data('https://www.sewing-world.ru/products/{}/video/'.format(product.code))
-        img = qr.make_image()
-        return HttpResponse(img.to_string(encoding='unicode').encode(), content_type='image/svg+xml')
+        return HttpResponse(self.get_object().video_qr_svg(), content_type='image/svg+xml')

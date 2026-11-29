@@ -2,7 +2,9 @@
 Orders, serial numbers of the products bought and warranty cards. See settings.py on how to run.
 """
 import copy
+import re
 import threading
+from base64 import b64decode
 from types import SimpleNamespace
 from unittest import mock
 
@@ -530,6 +532,19 @@ class WarrantyCardTests(Base):
         html = response.json()['html']
         for text in ('SN123', 'Janome 1225s', 'ООО Продавец'):
             self.assertIn(text, html)
+
+    def test_video_qr_code_is_part_of_the_card(self):
+        # the customer's browser prints the card, and could not load it from the API without a storefront key
+        self.order().items.create(product=self.machine, product_price=20000, serial_number='SN123')
+        # after the item, which saves its product
+        Product.objects.filter(pk=self.machine.pk).update(video_url='https://video.test/1')
+        html = StorefrontClient().get('/api/v0/warrantycard/SN123/').json()['html']
+        match = re.search(r'<img src="data:image/svg\+xml;base64,([^"]+)"', html)
+        self.assertIsNotNone(match)
+        svg = b64decode(match[1]).decode()
+        self.assertTrue(svg.startswith('<svg'))
+        self.assertEqual(svg, self.machine.video_qr_svg())
+        self.assertNotIn('/api/v0/', html)
 
     def test_serial_number_in_any_case(self):
         self.order().items.create(product=self.machine, product_price=20000, serial_number='SN123ab')

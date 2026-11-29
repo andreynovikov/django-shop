@@ -6,6 +6,7 @@ from django.core.cache import cache
 from django.http import HttpResponse
 from django.test import RequestFactory, TestCase, override_settings
 
+from constance.test import override_config
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APIClient
 
@@ -18,6 +19,8 @@ from .clients import FRONTEND_KEY, StorefrontClient, add_storefront_key
 OTHER_KEY = 'other-storefront-key'
 OTHER_ORIGIN = 'https://wholesale.test'
 REFUSED = {'detail': 'Only storefronts and token holders can change data'}
+READ_REFUSED = {'detail': 'Only storefronts and token holders can use the API'}
+KEYLESS_LOG = 'sewingworld.api_keyless'
 
 
 class SiteTests(TestCase):
@@ -91,12 +94,49 @@ class DirectCallerTests(TestCase):
         self.assertEqual(response.status_code, 403)
         self.assertNotEqual(response.json(), REFUSED)
 
-    def test_anonymous_reads_work(self):
-        self.assertEqual(APIClient().get('/api/v0/sites/current/').status_code, 200)
-        # the QR codes on products lead to the video redirect, the view answers for an unknown product
-        response = APIClient().get('/api/v0/products/no-such-product/video/')
+    def test_anonymous_reads_work_and_are_logged(self):
+        with self.assertLogs(KEYLESS_LOG) as logs:
+            response = APIClient(headers={'User-Agent': 'scraper/1.0'}).get('/api/v0/sites/current/?x=1')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn('allowed GET /api/v0/sites/current/?x=1 from 127.0.0.1, scraper/1.0', logs.output[0])
+
+    @override_config(sw_api_keyless='allow')
+    def test_anonymous_reads_can_go_unlogged(self):
+        with self.assertNoLogs(KEYLESS_LOG):
+            self.assertEqual(APIClient().get('/api/v0/sites/current/').status_code, 200)
+
+    @override_config(sw_api_keyless='refuse')
+    def test_anonymous_reads_can_be_refused(self):
+        with self.assertLogs(KEYLESS_LOG) as logs:
+            response = APIClient().get('/api/v0/products/')
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json(), READ_REFUSED)
+        self.assertIn('refused GET /api/v0/products/', logs.output[0])
+        # a wrong key is no key
+        self.assertEqual(APIClient(headers={'X-Frontend-Key': 'wrong-key'}).get('/api/v0/products/').json(), READ_REFUSED)
+
+    @override_config(sw_api_keyless='refuse')
+    def test_storefronts_and_token_holders_read_whatever_the_setting(self):
+        token = Token.objects.create(user=self.user)
+        with self.assertNoLogs(KEYLESS_LOG):
+            self.assertEqual(StorefrontClient().get('/api/v0/sites/current/').status_code, 200)
+            self.assertEqual(APIClient(headers={'Authorization': f'Token {token.key}'}).get('/api/v0/sites/current/').status_code, 200)
+
+    @override_config(sw_api_keyless='refuse')
+    def test_made_up_token_does_not_open_reads(self):
+        response = APIClient(headers={'Authorization': 'Token wrong'}).get('/api/v0/sites/current/')
+        self.assertIn(response.status_code, (401, 403))
+        self.assertNotIn('id', response.json())
+
+    @override_config(sw_api_keyless='refuse')
+    def test_video_redirect_stays_open(self):
+        # the storefronts send the browsers that scan the QR codes on warranty cards there
+        with self.assertNoLogs(KEYLESS_LOG):
+            response = APIClient().get('/api/v0/products/no-such-product/video/')
         self.assertEqual(response.status_code, 404)
-        self.assertNotEqual(response.json(), REFUSED)
+        self.assertNotEqual(response.json(), READ_REFUSED)
+        self.assertEqual(APIClient().get('/api/v0/products/no-such-product/video/qr/').json(), READ_REFUSED)
 
 
 class ClientAddressTests(TestCase):

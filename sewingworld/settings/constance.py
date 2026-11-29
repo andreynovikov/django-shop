@@ -12,6 +12,13 @@ CONSTANCE_ADDITIONAL_FIELDS = {
             'choices': (('sms_uslugi', 'смс-услуги'), ('smsru', 'sms.ru'))
         }
     ],
+    'api_keyless_select': [
+        'django.forms.fields.ChoiceField',
+        {
+            'widget': 'django.forms.Select',
+            'choices': (('allow', 'разрешить'), ('log', 'разрешить и записать в журнал'), ('refuse', 'запретить')),
+        }
+    ],
     'contractor_model_select': [
         'sewingworld.fields.ConstanceModelChoiceField',
         {
@@ -35,4 +42,6 @@ CONSTANCE_CONFIG = OrderedDict([
     ('sw_order_lock_idle', (1800, 'Снятие блокировки заказа при бездействии на странице, секунд', int)),
     # Failed attempts in a row of an operation, such as an integration's, before the managers are told, see shop/health.py
     ('sw_integration_failures', (3, 'Сбоев обмена с маркетплейсом подряд до оповещения', int)),
+    # Reads of /api/v0/ without a storefront key or a token, see FrontendKeyMiddleware; the log is logs/django_api_keyless.log
+    ('sw_api_keyless', ('log', 'Чтение API без ключа витрины и токена', 'api_keyless_select')),
 ])

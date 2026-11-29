@@ -17,6 +17,8 @@ from django.utils.functional import cached_property
 from django.urls import reverse
 
 from mptt.models import TreeManyToManyField
+from qrcode import QRCode
+from qrcode.image.svg import SvgPathImage
 
 # from tagging.fields import TagField
 
@@ -251,6 +253,12 @@ class Product(models.Model):
 
     def get_absolute_url(self):
         return reverse('product', args=[str(self.code)])
+
+    def video_qr_svg(self):
+        """QR code, as SVG, of the address where the storefront redirects to the product's video"""
+        qr = QRCode(border=0, image_factory=SvgPathImage)
+        qr.add_data(f'https://www.sewing-world.ru/products/{self.code}/video/')
+        return qr.make_image().to_string(encoding='unicode')
 
     def save(self, *args, **kwargs):
         """
