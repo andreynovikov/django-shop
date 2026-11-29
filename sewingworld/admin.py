@@ -257,3 +257,7 @@ def configure_admin():
 
     from rest_framework.authtoken.admin import TokenAdmin
     TokenAdmin.raw_id_fields = ['user']
+
+    # By name, rather than the newest first
+    from django_celery_beat.admin import PeriodicTaskAdmin
+    PeriodicTaskAdmin.ordering = ['name']

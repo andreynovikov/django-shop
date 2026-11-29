@@ -72,3 +72,13 @@ class AdminIndexTests(TestCase):
         content = response.render().content.decode()
         self.assertNotIn('role="tab"', content)
         self.assertIn('id="panel-shop"', content)
+
+    def test_periodic_tasks_are_listed_by_name(self):
+        from django_celery_beat.models import IntervalSchedule, PeriodicTask
+
+        every = IntervalSchedule.objects.create(every=5, period=IntervalSchedule.MINUTES)
+        for name in ('b task', 'c task', 'a task'):
+            PeriodicTask.objects.create(name=name, task='shop.tasks.heartbeat', interval=every)
+        response = admin.site._registry[PeriodicTask].changelist_view(self.request)
+        names = [task.name for task in response.context_data['cl'].result_list]
+        self.assertEqual(names, sorted(names))
