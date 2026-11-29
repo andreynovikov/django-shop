@@ -47,7 +47,6 @@ FBS_IMPORT_STATUSES = (
 FBS_CANCELLATIONS = {'cancelled', 'cancelled_from_split_pending'}
 FBS_CANCELLATION_ALERT = 'Ozon: отправление отменено'
 FBS_DELIVERY_STATUSES = {
-    'delivering': Order.STATUS_SENT,
     'sent_by_seller': Order.STATUS_SENT,
     'delivered': Order.STATUS_DELIVERED,
 }
@@ -196,7 +195,8 @@ def _sync_posting(integration, posting, session, *, reconcile):
             fields['delivery_handing_date'] = date.fromisoformat(delivery_date.split('T')[0])
 
         if reconcile:
-            if posting.get('shipment_date'):
+            # Managers may change the dispatch date in the admin: the posting's date only fills a missing one.
+            if posting.get('shipment_date') and order.delivery_dispatch_date is None:
                 fields['delivery_dispatch_date'] = date.fromisoformat(posting['shipment_date'].split('T')[0])
             fields.update(_status_fields(order, status))
 

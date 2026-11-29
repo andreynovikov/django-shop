@@ -217,26 +217,33 @@ class OzonTests(TestCase):
         self.assertEqual((order.delivery, order.meta['barcode']), (Order.DELIVERY_EXPRESS, 'BARCODE'))
         self.assertEqual((order.status, order.delivery_handing_date), (Order.STATUS_NEW, date(2026, 11, 29)))
 
+        # Ozon delivers the posting: the order isn't sent by us
         self.expect_postings([posting(number, status='delivering')], reconcile=True)
         self.assertEqual(self.poll(), 1)
         order.refresh_from_db()
-        self.assertEqual(order.status, Order.STATUS_SENT)
+        self.assertEqual(order.status, Order.STATUS_NEW)
 
+        # The posting's shipment date doesn't override the dispatch date set by a manager
+        order.delivery_dispatch_date = date(2026, 11, 28)
+        order.save(update_fields=['delivery_dispatch_date'])
         self.expect_posting_detail(
-            number, shipment_date='2026-11-27T12:00:00Z',
+            number, status='sent_by_seller', shipment_date='2026-11-27T12:00:00Z',
             analytics_data={'city': 'Москва', 'delivery_date_end': '2026-11-30T12:00:00Z'},
         )
         self.assertTrue(self.sync(number))
         order.refresh_from_db()
         self.assertEqual(order.status, Order.STATUS_SENT)
-        self.assertEqual((order.delivery_dispatch_date, order.delivery_handing_date), (date(2026, 11, 27), date(2026, 11, 30)))
+        self.assertEqual((order.delivery_dispatch_date, order.delivery_handing_date), (date(2026, 11, 28), date(2026, 11, 30)))
         self.assertEqual(order.items.get().pk, line.pk)
         self.assertEqual(Basket.objects.filter(secondary=True).count(), 1)
 
+        # A missing dispatch date is filled from the posting
+        order.delivery_dispatch_date = None
+        order.save(update_fields=['delivery_dispatch_date'])
         self.expect_posting_detail(number, status='delivered')
         self.assertTrue(self.sync(number))
         order.refresh_from_db()
-        self.assertEqual(order.status, Order.STATUS_DELIVERED)
+        self.assertEqual((order.status, order.delivery_dispatch_date), (Order.STATUS_DELIVERED, date(2026, 11, 26)))
 
     def test_cancels_new_orders_and_flags_cancellations_during_fulfillment(self):
         self.enable_push()
@@ -253,7 +260,7 @@ class OzonTests(TestCase):
         self.assertEqual(Order.objects.get(delivery_tracking_number=first).status, Order.STATUS_CANCELED)
         self.assertFalse(Order.objects.filter(delivery_tracking_number=unknown).exists())
 
-        for status in ('cancelled', 'cancelled', 'delivering'):
+        for status in ('cancelled', 'cancelled', 'sent_by_seller'):
             self.expect_posting_detail(second, status=status)
             self.assertTrue(self.sync(second))
         collecting.refresh_from_db()
