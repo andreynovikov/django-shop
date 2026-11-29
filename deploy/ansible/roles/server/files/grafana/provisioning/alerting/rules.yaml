@@ -165,7 +165,7 @@ groups:
               datasourceUid: zJQcNt54k
               model:
                 editorMode: code
-                expr: sum by (namespace, name) (increase(celery_task_failed_total{name!~"None"}[10m])) / sum by (namespace, name) (increase(celery_task_succeeded_total{name!~"None"}[10m])) * 100 > 5
+                expr: sum by (name) (increase(celery_task_failed_total{name!~"None"}[10m])) / sum by (name) (increase(celery_task_succeeded_total{name!~"None"}[10m])) * 100 > 5
                 instant: true
                 intervalMs: 1000
                 legendFormat: __auto
@@ -203,7 +203,7 @@ groups:
           annotations:
             __dashboardUid__: f9VObe5Vz
             __panelId__: "6"
-            summary: More than 5% tasks failed for the task {{ $labels.namespace }}/{{ $labels.name }} the past 10m
+            summary: More than 5% tasks failed for the task {{ $labels.name }} the past 10m
           isPaused: false
           notification_settings:
             receiver: Thsm Adm Channel
@@ -309,7 +309,7 @@ groups:
               datasourceUid: zJQcNt54k
               model:
                 editorMode: code
-                expr: "sum(\r\n  rate(django_http_responses_total_by_status_total{status=~\"5.+\"}[2m])\r\n) by (namespace, job, view)\r\n  /\r\nsum(\r\nrate(django_http_responses_total_by_status_total[2m])\r\n) by (namespace, job, view)\r\n  * 100"
+                expr: sum by (app) (rate(django_http_responses_total_by_status_total{status=~"5.+"}[2m])) / sum by (app) (rate(django_http_responses_total_by_status_total[2m])) * 100
                 intervalMs: 1000
                 legendFormat: __auto
                 maxDataPoints: 43200
@@ -377,7 +377,7 @@ groups:
           annotations:
             __dashboardUid__: O6v4rMpizda
             __panelId__: "17"
-            summary: '{{ $labels.source }} has over 5% of responses with 5xx errors: {{ humanize $values.B.Value }}%'
+            summary: 'Django app {{ $labels.app }} has over 5% of responses with 5xx errors: {{ humanize $values.B.Value }}%'
           labels:
             severity: warning
             source: django
