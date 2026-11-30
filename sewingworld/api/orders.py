@@ -22,7 +22,7 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema, extend_schema_view, inline_serializer, OpenApiParameter, OpenApiResponse, \
     PolymorphicProxySerializer
 
-from integrations.yookassa.views import payment as yandex_payment
+from integrations.yookassa.views import payment as yookassa_payment
 
 from constance import config
 
@@ -307,7 +307,7 @@ class OrderViewSet(viewsets.ModelViewSet):
     def pay(self, request, pk=None):
         order = self.get_object()  # this looks redundant but we keep it for framework internal checks
         return_url = request.data.get('return_url', None)
-        response = yandex_payment(request, order.id, return_url)
+        response = yookassa_payment(request, order.id, return_url)
         if isinstance(response, HttpResponseRedirect):
             return Response({'location': response.url})
         else:
