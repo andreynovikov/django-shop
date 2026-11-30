@@ -53,8 +53,6 @@ else:
         path('api/v0/blog/', include('blog.urls')),
         path('api/v0/csrf/', users.CsrfTokenView.as_view()),
         path('api/v0/warrantycard/<str:code>/', orders.WarrantyCardView.as_view()),
-        # Former address of the callbacks, kept until kassa has the new one.
-        path('kassa/', include('integrations.yookassa.urls')),
         # Callbacks of the integrations
         path('integrations/ozon/', include('integrations.ozon.urls')),
         path('integrations/ym/', include('integrations.ym.urls')),
