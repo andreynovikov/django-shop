@@ -30,6 +30,7 @@ from sewingworld.tasks import PRIORITY_IDLE
 
 from shop.health import IntegrationFailure, monitor, read_body
 from shop.models import Integration, Basket, Order, Product, ProductIntegration, ShopUser
+from shop.models.integration import manager_phones
 from shop.tasks.user_interaction import send_message
 from shop.tasks.workflow import update_order
 
@@ -332,7 +333,7 @@ def _notify_product_stocks(integration, products, zero_out):
         if product_integration.meta is None or product_integration.meta.get('chrtID', None) is None:
             if not product.gtin:
                 product_integration.delete()
-                for phone in integration.source_site.profile.manager_phones.split(','):
+                for phone in manager_phones(integration.source_site, integration):
                     send_message.s(phone, 'У товара {} отключена интеграция "{}" (отсутствует штрих-код)'.format(product.code, integration.utm_source)).apply_async(priority=PRIORITY_IDLE)
                 continue
             data = {'settings': {'filter': {'textSearch': product.gtin, 'withPhoto': -1}}}
@@ -346,7 +347,7 @@ def _notify_product_stocks(integration, products, zero_out):
                             product_integration.save()
                 if product_integration.meta is None or product_integration.meta.get('chrtID', None) is None:
                     product_integration.delete()
-                    for phone in integration.source_site.profile.manager_phones.split(','):
+                    for phone in manager_phones(integration.source_site, integration):
                         send_message.s(phone, 'У товара {} отключена интеграция "{}" (не найден штрих-код)'.format(product.code, integration.utm_source)).apply_async(priority=PRIORITY_IDLE)
                     continue
             except TaskFailure as e:
@@ -390,7 +391,7 @@ def _notify_product_stocks(integration, products, zero_out):
                     sku = item.get('sku')
                     ProductIntegration.objects.filter(product__gtin=sku, integration=integration).delete()
                     # {'data': [{'sku': '374318830018', 'chrtId': 0, 'amount': 4}], 'code': 'NotFound', 'message': 'Not found'}
-                    for phone in integration.source_site.profile.manager_phones.split(','):
+                    for phone in manager_phones(integration.source_site, integration):
                         send_message.s(phone, 'У товара с штрих-кодом {} отключена интеграция WB'.format(sku)).apply_async(priority=PRIORITY_IDLE)
         return True
     for product in notified_products:

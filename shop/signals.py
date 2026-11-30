@@ -20,6 +20,7 @@ from reviews.signals import review_was_posted
 
 from shop.models import Advert, Category, Currency, Manufacturer, News, Order, OrderItem, Product, ProductPrice, \
     ProductRelation, ProductSet, SalesAction, ServiceCenter, Store
+from shop.models.integration import manager_phones
 from shop.revalidation import CATEGORY_TREE_FIELDS, category_listing_tags, category_sites, revalidate, \
     revalidate_product_pages, revalidate_products, revalidate_stock
 from shop.tasks.user_interaction import notify_user_order_collected, notify_user_order_delivered_shop, \
@@ -52,8 +53,8 @@ def order_saved(sender, **kwargs):
 
     if order.tracker.has_changed('status'):
         if not order.status:  # new order
-            if order.delivery == Order.DELIVERY_EXPRESS and hasattr(order.site, 'profile') and order.site.profile.manager_phones:
-                for phone in order.site.profile.manager_phones.split(','):
+            if order.delivery == Order.DELIVERY_EXPRESS:
+                for phone in manager_phones(order.site, order.integration):
                     notify_manager_sms.apply_async_on_commit((order.id, phone), priority=PRIORITY_HIGH)
 
             """ wait 5 minutes to let user supply comments and other stuff """

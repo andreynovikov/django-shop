@@ -40,11 +40,12 @@ class WildberriesTests(TestCase):
     def setUpTestData(cls):
         add_marketplace_sites()
         site = Site.objects.get(domain='wildberries.ru')
-        SiteProfile.objects.create(site=site)
+        SiteProfile.objects.create(site=site, manager_phones='+79990000001')
         seller = Contractor.objects.create(code='wb-seller', name='Продавец')
         cls.integration = Integration.objects.create(
             name='Wildberries', utm_source='wb', source_site=site, target_site=Site.objects.get_current(),
             uses_api=True, enabled=True, seller=seller, settings={'warehouse_id': 101, 'api_key': 'test-wb-key'},
+            manager_phones='+79990000002, +79990000001',
         )
         cls.user = ShopUser.objects.create(phone='0003')
         cls.product = add_product(1, article='machine', gtin='4603743187500', gtins=['4603743187517'])
@@ -198,6 +199,13 @@ class WildberriesTests(TestCase):
         with patch.object(Product, 'get_stocks') as count:
             self.assertTrue(self.run_task(tasks.notify_product_stocks, [self.product.pk], zero_out=True))
         count.assert_not_called()
+
+    def test_unlinks_a_product_without_gtin_and_texts_the_site_and_integration_managers(self):
+        Product.objects.filter(pk=self.product.pk).update(gtin='')
+        with patch('wb.tasks.send_message.s') as message:
+            self.assertFalse(self.run_task(tasks.notify_product_stocks, [self.product.pk]))
+        self.assertEqual([call.args[0] for call in message.call_args_list], ['+79990000001', '+79990000002'])
+        self.assertFalse(ProductIntegration.objects.filter(pk=self.product_link.pk).exists())
 
     def test_keeps_stock_pending_when_card_lookup_is_rate_limited(self):
         self.expect_card_lookup({'status': 429, 'detail': 'Rate limit reached'}, status=429)

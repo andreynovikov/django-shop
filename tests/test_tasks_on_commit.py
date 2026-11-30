@@ -9,8 +9,10 @@ from django.contrib.sites.models import Site
 from django.db import transaction
 from django.test import TestCase
 
+from sewingworld.models import SiteProfile
 from ym.tasks import notify_order_status
 from shop.models import Box, Integration, Order, ShopUser
+from shop.tasks.admin import notify_manager_sms
 from shop.tasks.user_interaction import notify_user_order_collected
 
 from .fixtures import add_marketplace_sites, add_product
@@ -45,6 +47,29 @@ class OrderStatusTests(TestCase):
                 delay.assert_not_called()
             delay.assert_called_once_with(order.id, 'PROCESSING', 'READY_TO_SHIP')
         self.assertEqual(boxes_seen, [[box.pk]])
+
+    def test_express_order_texts_the_site_managers_and_its_integration_ones(self):
+        site = Site.objects.get_current()
+        SiteProfile.objects.update_or_create(site=site, defaults={'manager_phones': '+79990000001, +79990000002'})
+        integration = Integration.objects.create(name='Агрегатор', utm_source='agg', source_site=site, target_site=site,
+                                                 manager_phones='+79990000002,+79990000003')
+        cases = [
+            ({}, ['+79990000001', '+79990000002']),
+            ({'integration': integration}, ['+79990000001', '+79990000002', '+79990000003']),
+        ]
+        for fields, phones in cases:
+            with self.subTest(**fields), mock.patch.object(notify_manager_sms, 'apply_async_on_commit') as queue:
+                order = Order.objects.create(user=self.user, site=site, delivery=Order.DELIVERY_EXPRESS, **fields)
+                self.assertEqual([call.args[0] for call in queue.call_args_list], [(order.id, phone) for phone in phones])
+        SiteProfile.objects.filter(site=site).update(manager_phones='')
+        site = Site.objects.get(pk=site.pk)  # get_current()'s cached one holds the profile as it was
+        with mock.patch.object(notify_manager_sms, 'apply_async_on_commit') as queue:
+            order = Order.objects.create(user=self.user, site=site, delivery=Order.DELIVERY_EXPRESS, integration=integration)
+        self.assertEqual([call.args[0] for call in queue.call_args_list],
+                         [(order.id, '+79990000002'), (order.id, '+79990000003')])
+        with mock.patch.object(notify_manager_sms, 'apply_async_on_commit') as queue:
+            Order.objects.create(user=self.user, site=site, delivery=Order.DELIVERY_EXPRESS)  # no phones at all
+        queue.assert_not_called()
 
     def test_customer_is_told_once_the_status_is_saved(self):
         order = self.order(payment=Order.PAYMENT_CARD)

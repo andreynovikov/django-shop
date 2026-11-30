@@ -8,6 +8,22 @@ __all__ = [
 ]
 
 
+def manager_phones(site, integration=None):
+    """
+    The phones that get the managers' SMS about the site's orders or the integration's products: those of the site's
+    profile followed by the integration's own, each once. Unlike its order prefix, an integration's phones add to its
+    site's rather than replace them.
+    """
+    profile = getattr(site, 'profile', None)  # SiteProfile lives in sewingworld.models, which imports shop.models
+    phones = []
+    for listed in (profile.manager_phones if profile else '', integration.manager_phones if integration else ''):
+        for phone in listed.split(','):
+            phone = phone.strip()
+            if phone and phone not in phones:
+                phones.append(phone)
+    return phones
+
+
 class Integration(models.Model):
     """
     A sales channel, such as a marketplace or a site that takes the product feed, keyed by the storefront it is
@@ -24,6 +40,9 @@ class Integration(models.Model):
     # Goes before the number in the title of the channel's orders in place of their site's prefix, see Order.title
     order_prefix = models.CharField('префикс заказов', max_length=10, blank=True,
                                     help_text='Если не указан, номер заказа получает префикс сайта')
+    # Added to the site's managers' phones, see manager_phones()
+    manager_phones = models.CharField('телефоны менеджеров', max_length=255, blank=True,
+                                      help_text='Можно несколько через запятую, получают SMS вместе с менеджерами сайта')
     # The output_ fields shape the channel's product feed: the storefront renders /xml/<utm_source>.xml with the EJS
     # template named here, none without one, from the products that IntegrationViewSet.products() selects
     output_template = models.CharField('шаблон выгрузки', max_length=20, blank=True)
