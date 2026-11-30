@@ -494,7 +494,7 @@ class YandexMarketNotificationTests(TestCase):
     def test_ping_returns_the_market_connection_check_response(self):
         now = datetime(2026, 11, 25, 12, tzinfo=UTC)
         self.assertEqual(reverse('ym-notifications', args=[self.integration.pk]),
-                         f'/integrations/ym/notifications/{self.integration.pk}')
+                         f'/integrations/ym/notifications/{self.integration.pk}/')
         with patch('integrations.ym.views.timezone.now', return_value=now):
             response = self.notify_valid({'notificationType': 'PING', 'time': NOTIFICATION_TIME})
         self.assertEqual(response.json(), {'version': '1.0', 'name': 'Sewing World', 'time': NOTIFICATION_TIME})
