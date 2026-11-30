@@ -57,7 +57,7 @@ def ym_order_labels(orders):
     Labels of Yandex.Market orders for each of their boxes, as the Market knows them, with barcodes of
     the order numbers here and at the Market, and of the boxes
     """
-    from ym.tasks import get_labels_data
+    from integrations.ym.tasks import get_labels_data
 
     labels = []
     for order in orders:

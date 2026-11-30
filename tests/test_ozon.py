@@ -12,7 +12,7 @@ from django.test import Client, TestCase
 from django.urls import reverse
 from kombu.exceptions import OperationalError
 
-from ozon import tasks
+from integrations.ozon import tasks
 from sewingworld.models import SiteProfile
 from shop.models import Basket, Contractor, Integration, HealthCheck, Order, Product, ProductIntegration, ShopUser
 
@@ -67,7 +67,7 @@ class OzonTests(TestCase):
     def setUp(self):
         mock_constance(self)
         self.market = OpenAPIMock(self, {'Client-Id': '42', 'Api-Key': 'test-ozon-key'})
-        self.enterContext(patch('ozon.tasks.urlopen', side_effect=self.market))
+        self.enterContext(patch('integrations.ozon.tasks.urlopen', side_effect=self.market))
 
     def expect_postings(self, postings, *, cursor=None, next_cursor=None, reconcile=False):
         body = POSTING_REQUEST
@@ -96,7 +96,7 @@ class OzonTests(TestCase):
         return tasks.sync_integration_posting.run(self.integration.pk, number)
 
     def poll(self):
-        with patch('ozon.tasks.timezone.now', return_value=NOW):
+        with patch('integrations.ozon.tasks.timezone.now', return_value=NOW):
             return tasks.get_integration_unfulfilled_orders.run(self.integration.utm_source, target_site_id=self.integration.target_site_id)
 
     def test_paginates_and_imports_express_and_standard_postings(self):
@@ -147,7 +147,7 @@ class OzonTests(TestCase):
         self.market.expect(SPEC, POSTINGS, 'POST', {'code': 7, 'message': 'Api-key is deactivated'}, body=POSTING_REQUEST, status=403)
         with self.assertLogs('ozon', 'ERROR'), self.assertRaises(tasks.TaskFailure):
             self.poll()
-        check = HealthCheck.objects.get(integration=self.integration, operation='ozon.tasks.get_integration_unfulfilled_orders')
+        check = HealthCheck.objects.get(integration=self.integration, operation='integrations.ozon.tasks.get_integration_unfulfilled_orders')
         self.assertEqual(check.failures, 1)
         self.assertEqual(check.error.splitlines(), [
             'HTTP 403: Api-key is deactivated', '{"code": 7, "message": "Api-key is deactivated"}',
@@ -171,7 +171,7 @@ class OzonTests(TestCase):
 
         filters = {**POSTING_REQUEST['filter'], 'warehouse_ids': ['201']}
         self.market.expect(SPEC, POSTINGS, 'POST', {'has_next': False, 'postings': [own, other]}, body={**POSTING_REQUEST, 'filter': filters})
-        with patch('ozon.tasks.timezone.now', return_value=NOW):
+        with patch('integrations.ozon.tasks.timezone.now', return_value=NOW):
             self.assertEqual(tasks.get_integration_unfulfilled_orders.run('ozon_rfbs', target_site_id=rfbs.target_site_id), 1)
 
         self.assertEqual(
@@ -191,7 +191,7 @@ class OzonTests(TestCase):
         filters = {key: value for key, value in POSTING_REQUEST['filter'].items() if key != 'warehouse_ids'}
         self.market.expect(SPEC, POSTINGS, 'POST', {'has_next': False, 'postings': [posting('123-1-1', scanit='OTHER')]},
                            body={**POSTING_REQUEST, 'filter': filters})
-        with patch('ozon.tasks.timezone.now', return_value=NOW), self.assertLogs('ozon', 'WARNING'):
+        with patch('integrations.ozon.tasks.timezone.now', return_value=NOW), self.assertLogs('ozon', 'WARNING'):
             self.assertEqual(tasks.get_integration_unfulfilled_orders.run('ozon_2', target_site_id=shared.target_site_id), 0)
         self.assertEqual(list(Order.objects.all()), [order])
         order.refresh_from_db()
@@ -317,7 +317,7 @@ class OzonTests(TestCase):
         link.refresh_from_db()
         self.assertTrue(link.notify_stock)
         # The exchange itself works
-        check = HealthCheck.objects.get(integration=self.integration, operation='ozon.tasks.notify_product_stocks')
+        check = HealthCheck.objects.get(integration=self.integration, operation='integrations.ozon.tasks.notify_product_stocks')
         self.assertEqual(check.failures, 0)
 
     def test_records_other_errors_of_a_warehouse_as_the_integrations_failure(self):
@@ -327,7 +327,7 @@ class OzonTests(TestCase):
             self.send_stock(self.product)
         link.refresh_from_db()
         self.assertFalse(link.notify_stock)  # until its stock changes again
-        check = HealthCheck.objects.get(integration=self.integration, operation='ozon.tasks.notify_product_stocks')
+        check = HealthCheck.objects.get(integration=self.integration, operation='integrations.ozon.tasks.notify_product_stocks')
         self.assertEqual(check.failures, 1)
         self.assertEqual(check.error, 'Ozon не принял остатки:\nmachine, склад 101: WAREHOUSE_NOT_FOUND: Unknown warehouse')
 
@@ -343,15 +343,15 @@ class OzonNotificationTests(TestCase):
 
     def setUp(self):
         self.client = Client(enforce_csrf_checks=True)
-        self.publish = self.enterContext(patch('ozon.views.sync_integration_posting.apply_async'))
+        self.publish = self.enterContext(patch('integrations.ozon.views.sync_integration_posting.apply_async'))
 
-    # The default sender is in OZON_NETWORKS of ozon/views.py, the addresses Ozon notifies from
+    # The default sender is in OZON_NETWORKS of integrations/ozon/views.py, the addresses Ozon notifies from
     def notify(self, payload, *, token='test-push-token', sender='91.223.93.246', integration_id=None, **headers):
         url = reverse('ozon-notifications', args=[integration_id or self.integration.pk], query={'token': token})
         return self.client.post(url, payload, content_type='application/json', REMOTE_ADDR=sender, **headers)
 
     def test_ping_returns_the_ozon_connection_check_response(self):
-        with patch('ozon.views.timezone.now', return_value=NOW):
+        with patch('integrations.ozon.views.timezone.now', return_value=NOW):
             response = self.notify({'message_type': 'TYPE_PING', 'time': '2026-11-25T11:59:59Z'})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {'version': '1.0', 'name': 'Sewing World', 'time': '2026-11-25T12:00:00Z'})

@@ -23,7 +23,7 @@ class SiteProfile(models.Model):
     manager_phones = models.CharField('телефоны менеджеров', max_length=255, blank=True, help_text='Можно несколько через запятую')
     # Goes before the number in an order's title unless its integration has a prefix of its own, see Order.title
     order_prefix = models.CharField('префикс заказов', max_length=10, blank=True)
-    # The site's own YooKassa shop; without it payments go to the order seller's, see yandex_kassa.configure_yookassa()
+    # The site's own YooKassa shop; without it payments go to the order seller's, see integrations.yookassa.configure_yookassa()
     yookassa_id = models.CharField('ID аккаунта ЮKassa', max_length=20, blank=True)
     yookassa_key = models.CharField('секретный ключ ЮKassa', max_length=255, blank=True)
     # Other domains of the site, which SiteDetectionMiddleware takes for it in Origin and Referer

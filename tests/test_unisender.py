@@ -6,7 +6,7 @@ from urllib.parse import parse_qs
 
 from django.test import SimpleTestCase
 
-from unisender.unisender import Unisender
+from integrations.unisender.unisender import Unisender
 
 
 class SendEmailTests(SimpleTestCase):
@@ -20,7 +20,7 @@ class SendEmailTests(SimpleTestCase):
             return response
 
         client = Unisender(api_key='key')
-        with mock.patch('unisender.unisender.urlopen', urlopen):
+        with mock.patch('integrations.unisender.unisender.urlopen', urlopen):
             client.sendEmail('first@example.com', 'Shop', 'shop@example.com', 'First', '<p>1</p>', 1, cc='copy@example.com',
                              metadata={'order': 1})
             client.sendEmail('second@example.com', 'Shop', 'shop@example.com', 'Second', '<p>2</p>', 1)

@@ -34,9 +34,9 @@ from shop.tasks.monitoring import heartbeat
 
 from .fixtures import add_marketplace_sites, mock_constance
 
-POLL = 'ozon.tasks.get_integration_unfulfilled_orders'
-STOCKS = 'ozon.tasks.notify_product_stocks'
-WB_ORDERS = 'wb.tasks.get_integration_new_orders'
+POLL = 'integrations.ozon.tasks.get_integration_unfulfilled_orders'
+STOCKS = 'integrations.ozon.tasks.notify_product_stocks'
+WB_ORDERS = 'integrations.wb.tasks.get_integration_new_orders'
 
 urlpatterns = [path('admin/', admin.site.urls)]
 
@@ -396,7 +396,7 @@ class QueueTests(HealthTestCase):
 
     def test_beat_that_runs_nothing_for_a_while_is_a_problem(self):
         schedule = IntervalSchedule.objects.create(every=5, period=IntervalSchedule.MINUTES)
-        task = PeriodicTask.objects.create(name='poll', task='ozon.tasks.get_unfulfilled_orders', interval=schedule,
+        task = PeriodicTask.objects.create(name='poll', task='integrations.ozon.tasks.get_unfulfilled_orders', interval=schedule,
                                            last_run_at=timezone.now() - timedelta(minutes=20))
         post = self.run_check()
         self.assertIn('celery_beat остановлен', post.call_args.args[0])

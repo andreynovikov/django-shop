@@ -2,5 +2,5 @@ from django.apps import AppConfig
 
 
 class RarusAppConfig(AppConfig):
-    name = 'rarus'
+    name = 'integrations.rarus'
     verbose_name = '1С-Рарус'

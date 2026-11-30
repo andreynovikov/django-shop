@@ -13,11 +13,11 @@ order dispatcher once from the production backend checkout.
 ```sh
 sudo systemctl restart uwsgi@prod uwsgi@admin
 sudo systemctl reload celery@prod
-uv run --no-sync celery -A sewingworld call ym.tasks.get_orders
+uv run --no-sync celery -A sewingworld call integrations.ym.tasks.get_orders
 ```
 
 Check that the per-integration tasks succeeded and compare the **New** orders
-and statuses with the Market cabinet. Then add `ym.tasks.get_orders` to
+and statuses with the Market cabinet. Then add `integrations.ym.tasks.get_orders` to
 Celery Beat in Django admin with a 15-minute interval. Use the Market cabinet
 for shipment confirmation after orders are ready to ship.
 
@@ -45,7 +45,7 @@ In the seller cabinet, go to **Settings → APIs and modules → API notificatio
 Register the full URL for the store whose campaign ID is configured in
 `ym_campaign`. Select `ORDER_CREATED`, `ORDER_CANCELLED`, `ORDER_STATUS_UPDATED`,
 and `ORDER_UPDATED`. Confirm the connection check, then check the result of
-`ym.tasks.sync_integration_order` in Celery after the first order event.
+`integrations.ym.tasks.sync_integration_order` in Celery after the first order event.
 [Yandex.Market notification setup](https://yandex.ru/dev/market/partner-api/doc/en/push-notifications/)
 
 ## Ozon FBS push notifications
@@ -80,9 +80,9 @@ In [Ozon Seller's notification settings](https://seller.ozon.ru/app/settings/not
 add the callback, run the connection check, and subscribe to
 `TYPE_NEW_POSTING`, `TYPE_STATE_CHANGED`, `TYPE_POSTING_CANCELLED`,
 `TYPE_CUTOFF_DATE_CHANGED`, and `TYPE_DELIVERY_DATE_CHANGED`. Check the
-result of `ozon.tasks.sync_integration_posting` in Celery after the first event
+result of `integrations.ozon.tasks.sync_integration_posting` in Celery after the first event
 and compare the local order with the posting in Ozon.
 
-Keep the existing `ozon.tasks.get_unfulfilled_orders` schedule enabled so
+Keep the existing `integrations.ozon.tasks.get_unfulfilled_orders` schedule enabled so
 polling can catch missed notifications. With `push_token` configured, polling
 also reconciles delivery statuses and cancellations in its seven-day window.

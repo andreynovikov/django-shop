@@ -10,7 +10,7 @@ from django.db import transaction
 from django.test import TestCase
 
 from sewingworld.models import SiteProfile
-from ym.tasks import notify_order_status
+from integrations.ym.tasks import notify_order_status
 from shop.models import Box, Integration, Order, ShopUser
 from shop.tasks.admin import notify_manager_sms
 from shop.tasks.user_interaction import notify_user_order_collected

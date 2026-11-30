@@ -115,7 +115,7 @@ LOGGING = {
             'level': 'DEBUG',
             'propagate': False,
         },
-        'yandex_kassa': {
+        'yookassa': {
             'handlers': ['kassa_file'],
             'level': 'DEBUG',
             'propagate': False,

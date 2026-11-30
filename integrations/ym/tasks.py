@@ -29,6 +29,8 @@ from django.views.decorators.debug import sensitive_variables
 
 from celery import shared_task
 
+from integrations import former_names, forward_former_names
+
 from sewingworld.lock import Lock
 from sewingworld.tasks import PRIORITY_IDLE
 
@@ -650,13 +652,9 @@ LEGACY_TASKS = {
     'beru.tasks.notify_beru_integration_stocks': notify_integration_stocks,
 }
 
-
-def _forward(task):
-    def forward(*args, **kwargs):
-        return task.apply_async(args, kwargs).id
-    forward.__name__ = f'forward_{task.__name__}'
-    return forward
-
-
-for _name, _task in LEGACY_TASKS.items():
-    shared_task(name=_name, ignore_result=True)(_forward(_task))
+FORMER_NAMES = former_names('ym.tasks', get_integration_orders, sync_integration_order, get_orders, notify_order_status,
+                            notify_product_stocks, notify_marked_stocks, notify_integration_stocks)
+# The tasks' names from before the package moved into integrations/: the beat schedule and messages queued before the
+# deploy name them so.
+# TODO: remove once the beat schedule has the new names and nothing is left in the queues
+forward_former_names({**LEGACY_TASKS, **FORMER_NAMES})

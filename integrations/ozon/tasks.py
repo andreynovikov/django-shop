@@ -25,6 +25,8 @@ from django.views.decorators.debug import sensitive_variables
 
 from celery import shared_task
 
+from integrations import former_names, forward_former_names
+
 from sewingworld.tasks import PRIORITY_IDLE
 
 from shop.health import IntegrationFailure, monitor, read_body
@@ -346,3 +348,11 @@ def notify_marked_stocks(self):
             notify_product_stocks.s(products, integration.utm_source, target_site_id=integration.target_site_id).apply_async(priority=PRIORITY_IDLE)
             total += len(products)
     return total
+
+
+# The tasks' names from before the package moved into integrations/: the beat schedule and messages queued before the
+# deploy name them so.
+# TODO: remove once the beat schedule has the new names and nothing is left in the queues
+FORMER_NAMES = former_names('ozon.tasks', get_integration_unfulfilled_orders, sync_integration_posting,
+                            get_unfulfilled_orders, notify_product_stocks, notify_marked_stocks)
+forward_former_names(FORMER_NAMES)

@@ -7,12 +7,13 @@ from celery import shared_task
 
 from yookassa import Receipt
 
+from integrations import former_names, forward_former_names
 from shop.models import Order
 from shop.tasks.workflow import update_order
 
 from . import configure_yookassa
 
-logger = logging.getLogger('yandex_kassa')
+logger = logging.getLogger('yookassa')
 
 
 @shared_task(bind=True, autoretry_for=(EnvironmentError, DatabaseError), retry_backoff=60, retry_jitter=False)
@@ -48,3 +49,10 @@ def get_receipt(self, order_id, payment_id):
     }
     update_order.delay(order.pk, {'meta': {'fiscalInfo': fiscalInfo}})
     return receipt.fiscal_attribute
+
+
+# The task's name from before yandex_kassa became integrations.yookassa: receipts still waiting for YooKassa retry
+# under it for up to 12 hours after the deploy.
+# TODO: remove once the queues have nothing under it
+FORMER_NAMES = former_names('yandex_kassa.tasks', get_receipt)
+forward_former_names(FORMER_NAMES)

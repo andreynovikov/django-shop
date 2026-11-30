@@ -25,7 +25,7 @@ from . import configure_yookassa
 from .tasks import get_receipt
 
 
-logger = logging.getLogger('yandex_kassa')
+logger = logging.getLogger('yookassa')
 
 CANCELLATION_REASONS = {
     '3d_secure_failed': 'не пройдена аутентификация по 3-D Secure',

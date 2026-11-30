@@ -2,8 +2,8 @@ from django.apps import AppConfig
 
 
 class OzonAppConfig(AppConfig):
-    name = 'ozon'
+    name = 'integrations.ozon'
     verbose_name = 'Ozon'
 
     def ready(self):
-        import ozon.signals  # noqa: F401
+        import integrations.ozon.signals  # noqa: F401

@@ -16,6 +16,8 @@ from django.utils import timezone
 
 from celery import shared_task
 
+from integrations import former_names, forward_former_names
+
 from shop.models import Order
 from shop.tasks.workflow import update_order
 
@@ -278,3 +280,11 @@ def get_sber_order_details(self, order_id):
         error = content.decode('utf-8')
         logger.error(error)
         raise self.retry(countdown=60 * 10, max_retries=12, exc=e)  # 10 minutes
+
+
+# The tasks' names from before the package moved into integrations/: the beat schedule and messages queued before the
+# deploy name them so.
+# TODO: remove once the beat schedule has the new names and nothing is left in the queues
+FORMER_NAMES = former_names('sber.tasks', confirm_sber_order, reject_sber_order, notify_sber_order_packed,
+                            notify_sber_order_shipped, get_sber_order_details)
+forward_former_names(FORMER_NAMES)

@@ -13,8 +13,8 @@ from django.urls import reverse
 from kombu.exceptions import OperationalError
 from openapi_schema_validator import OAS30ReadValidator, OAS30WriteValidator
 
-from ym import tasks
-from ym.tasks import LEGACY_TASKS, MarketUnavailable, TaskFailure, get_integration_orders, get_orders, notify_order_status, sync_integration_order
+from integrations.ym import tasks
+from integrations.ym.tasks import LEGACY_TASKS, MarketUnavailable, TaskFailure, get_integration_orders, get_orders, notify_order_status, sync_integration_order
 from sewingworld.celery import app
 from sewingworld.models import SiteProfile
 from shop import health
@@ -77,7 +77,7 @@ class LegacyTaskTests(SimpleTestCase):
             with self.subTest(name), patch.object(task, 'apply_async') as apply_async:
                 app.tasks[name].run(5, 'PROCESSING', target_site_id=1)
                 apply_async.assert_called_once_with((5, 'PROCESSING'), {'target_site_id': 1})
-                self.assertTrue(task.name.startswith('ym.tasks.'))
+                self.assertTrue(task.name.startswith('integrations.ym.tasks.'))
 
 
 class YandexMarketOrderTests(TestCase):
@@ -96,7 +96,7 @@ class YandexMarketOrderTests(TestCase):
 
     def setUp(self):
         self.market = OpenAPIMock(self, {'Api-Key': 'test-api-key'})
-        self.enterContext(patch('ym.tasks.urlopen', side_effect=self.market))
+        self.enterContext(patch('integrations.ym.tasks.urlopen', side_effect=self.market))
 
     def expect(self, path, method, response, **kwargs):
         params = {'campaignId': 123, 'businessId': 456, 'orderId': 789}
@@ -183,7 +183,7 @@ class YandexMarketOrderTests(TestCase):
     def test_notification_retries_when_polling_holds_the_import_lock(self):
         self.integration.settings['push_token'] = 'test-push-token'
         self.integration.save(update_fields=['settings'])
-        with patch('ym.tasks.Lock') as lock, patch.object(sync_integration_order, 'retry', side_effect=lambda *, exc, **kw: exc) as retry:
+        with patch('integrations.ym.tasks.Lock') as lock, patch.object(sync_integration_order, 'retry', side_effect=lambda *, exc, **kw: exc) as retry:
             lock.return_value.locked = False
             with self.assertRaises(MarketUnavailable):
                 sync_integration_order.run(self.integration.pk, 123, 789)
@@ -381,7 +381,7 @@ class YandexMarketOrderTests(TestCase):
         self.assertIsNone(notify_order_status.run(42, 'PROCESSING', 'SHIPPED'))
 
     def health(self, task):
-        return HealthCheck.objects.get(integration=self.integration, operation=f'ym.tasks.{task}')
+        return HealthCheck.objects.get(integration=self.integration, operation=f'integrations.ym.tasks.{task}')
 
     def test_tasks_exchanging_with_market_have_their_health_labelled(self):
         for task in (get_integration_orders, sync_integration_order, notify_order_status, tasks.notify_product_stocks):
@@ -431,7 +431,7 @@ class YandexMarketOrderTests(TestCase):
         self.assertEqual(order.status, Order.STATUS_PROBLEM)
 
     def send_stock(self):
-        with patch('ym.tasks.datetime') as clock:
+        with patch('integrations.ym.tasks.datetime') as clock:
             clock.now.return_value = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
             return tasks.notify_product_stocks.run([self.product.pk], self.integration.utm_source, target_site_id=self.integration.target_site_id)
 
@@ -474,9 +474,9 @@ class YandexMarketNotificationTests(TestCase):
 
     def setUp(self):
         self.client = Client(enforce_csrf_checks=True)
-        self.publish = self.enterContext(patch('ym.views.sync_integration_order.apply_async'))
+        self.publish = self.enterContext(patch('integrations.ym.views.sync_integration_order.apply_async'))
 
-    # The default sender is in MARKET_NETWORKS of ym/views.py, the addresses the market notifies from
+    # The default sender is in MARKET_NETWORKS of integrations/ym/views.py, the addresses the market notifies from
     def notify(self, payload, *, token='test-push-token', sender='5.45.207.42', **headers):
         url = reverse('ym-notification', args=[self.integration.pk], query={'token': token})
         return self.client.post(url, payload, content_type='application/json', REMOTE_ADDR=sender, **headers)
@@ -495,7 +495,7 @@ class YandexMarketNotificationTests(TestCase):
         now = datetime(2026, 11, 25, 12, tzinfo=UTC)
         self.assertEqual(reverse('ym-notification', args=[self.integration.pk]),
                          f'/integrations/ym/{self.integration.pk}/notification')
-        with patch('ym.views.timezone.now', return_value=now):
+        with patch('integrations.ym.views.timezone.now', return_value=now):
             response = self.notify_valid({'notificationType': 'PING', 'time': NOTIFICATION_TIME})
         self.assertEqual(response.json(), {'version': '1.0', 'name': 'Sewing World', 'time': NOTIFICATION_TIME})
         self.publish.assert_not_called()

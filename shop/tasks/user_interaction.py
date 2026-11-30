@@ -19,7 +19,7 @@ from celery import shared_task
 
 from constance import config
 
-from unisender import Unisender
+from integrations.unisender import Unisender
 
 from sewingworld.models import SiteProfile
 from sewingworld.sms import send_sms

@@ -444,7 +444,7 @@ class PayTests(Base):
     def setUp(self):
         super().setUp()
         SiteProfile.objects.filter(site=self.site).update(yookassa_id='shop-account', yookassa_key='shop-key')
-        patcher = mock.patch('yandex_kassa.views.Payment')
+        patcher = mock.patch('integrations.yookassa.views.Payment')
         self.payment = patcher.start()
         self.addCleanup(patcher.stop)
         self.payment.create.return_value.confirmation.confirmation_url = 'https://yookassa.test/pay'

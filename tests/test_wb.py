@@ -11,7 +11,7 @@ from django.test import TestCase
 
 from sewingworld.models import SiteProfile
 from shop.models import Basket, Contractor, Integration, HealthCheck, Order, Product, ProductIntegration, ShopUser
-from wb import tasks
+from integrations.wb import tasks
 
 from .fixtures import add_marketplace_sites, add_product, mock_constance
 from .marketplace_api import OpenAPIMock, load_spec
@@ -54,7 +54,7 @@ class WildberriesTests(TestCase):
     def setUp(self):
         mock_constance(self)
         self.market = OpenAPIMock(self, {'Authorization': 'test-wb-key'})
-        self.enterContext(patch('wb.tasks.urlopen', side_effect=self.market))
+        self.enterContext(patch('integrations.wb.tasks.urlopen', side_effect=self.market))
 
     def run_task(self, task, *args, **kwargs):
         return task.run(*args, self.integration.utm_source, target_site_id=self.integration.target_site_id, **kwargs)
@@ -101,7 +101,7 @@ class WildberriesTests(TestCase):
         result = {'next': 0, 'orders': [order_data(555, 101, self.product.gtin), order_data(556, 102, self.product.gtin)]}
         query = {'limit': ['1000'], 'next': ['0'], 'dateFrom': [str(int(NOW.timestamp()) - 30 * 60)]}
         self.market.expect(ORDERS, ORDER_LIST, 'GET', result, query=query)
-        with patch('wb.tasks.datetime') as clock:
+        with patch('integrations.wb.tasks.datetime') as clock:
             clock.now.return_value = NOW
             self.assertEqual(self.run_task(tasks.get_integration_detached_orders), 1)
 
@@ -115,7 +115,7 @@ class WildberriesTests(TestCase):
         self.market.expect(ITEMS, WAREHOUSES, 'GET', reply, status=401)
         with self.assertLogs('wb', 'ERROR'), self.assertRaisesRegex(tasks.TaskFailure, 'token expired'):
             self.run_task(tasks.get_integration_new_orders)
-        check = HealthCheck.objects.get(integration=self.integration, operation='wb.tasks.get_integration_new_orders')
+        check = HealthCheck.objects.get(integration=self.integration, operation='integrations.wb.tasks.get_integration_new_orders')
         self.assertEqual(check.failures, 1)
         self.assertEqual(check.error.splitlines()[0], 'HTTP 401: token expired')
         self.assertIn('"origin": "s2s-api-auth-marketplace"', check.error)
@@ -131,7 +131,7 @@ class WildberriesTests(TestCase):
         with self.assertRaises(OSError) as raised:  # which the tasks retry
             self.run_task(tasks.get_integration_new_orders)
         self.assertEqual(raised.exception.status, 429)
-        check = HealthCheck.objects.get(integration=self.integration, operation='wb.tasks.get_integration_new_orders')
+        check = HealthCheck.objects.get(integration=self.integration, operation='integrations.wb.tasks.get_integration_new_orders')
         self.assertIn('<html>Bad gateway</html>', check.error)
 
     def test_reports_new_order_api_rate_limit(self):
@@ -160,7 +160,7 @@ class WildberriesTests(TestCase):
                 order.status = local
                 order.save(update_fields=['status'])
                 self.expect_status(remote)
-                with patch('wb.tasks.update_order.delay') as enqueue:
+                with patch('integrations.wb.tasks.update_order.delay') as enqueue:
                     self.assertEqual(self.run_task(tasks.get_integration_order_statuses), int(update is not None))
                 if update is None:
                     enqueue.assert_not_called()
@@ -170,7 +170,7 @@ class WildberriesTests(TestCase):
     def test_queues_arrival_for_the_documented_pickup_status(self):
         order = self.local_order(555, status=Order.STATUS_COLLECTING)
         self.expect_status('ready_for_pickup')
-        with patch('wb.tasks.update_order.delay') as enqueue:
+        with patch('integrations.wb.tasks.update_order.delay') as enqueue:
             self.run_task(tasks.get_integration_order_statuses)
         enqueue.assert_called_once_with(order.pk, {'status': Order.STATUS_DELIVERED_STORE})
 
@@ -188,7 +188,7 @@ class WildberriesTests(TestCase):
             {'chrtID': 42, 'skus': [self.product.gtin]},
         ]}]})
         self.expect_stock(amount=20)
-        with patch('wb.tasks.sleep'), patch.object(Product, 'get_stocks', return_value={self.product.pk: 25}) as count:
+        with patch('integrations.wb.tasks.sleep'), patch.object(Product, 'get_stocks', return_value={self.product.pk: 25}) as count:
             self.assertTrue(self.run_task(tasks.notify_product_stocks, [self.product.pk]))
         count.assert_called_once_with([self.product.pk], integration=self.integration)
         self.product_link.refresh_from_db()
@@ -202,14 +202,14 @@ class WildberriesTests(TestCase):
 
     def test_unlinks_a_product_without_gtin_and_texts_the_site_and_integration_managers(self):
         Product.objects.filter(pk=self.product.pk).update(gtin='')
-        with patch('wb.tasks.send_message.s') as message:
+        with patch('integrations.wb.tasks.send_message.s') as message:
             self.assertFalse(self.run_task(tasks.notify_product_stocks, [self.product.pk]))
         self.assertEqual([call.args[0] for call in message.call_args_list], ['+79990000001', '+79990000002'])
         self.assertFalse(ProductIntegration.objects.filter(pk=self.product_link.pk).exists())
 
     def test_keeps_stock_pending_when_card_lookup_is_rate_limited(self):
         self.expect_card_lookup({'status': 429, 'detail': 'Rate limit reached'}, status=429)
-        with patch('wb.tasks.sleep'), self.assertLogs('wb', 'ERROR'):
+        with patch('integrations.wb.tasks.sleep'), self.assertLogs('wb', 'ERROR'):
             self.assertFalse(self.run_task(tasks.notify_product_stocks, [self.product.pk]))
         self.product_link.refresh_from_db()
         self.assertTrue(self.product_link.notify_stock)

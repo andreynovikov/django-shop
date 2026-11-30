@@ -15,7 +15,7 @@ from rest_framework.response import Response
 from drf_spectacular.utils import extend_schema, extend_schema_view, inline_serializer, OpenApiParameter, \
     OpenApiResponse, PolymorphicProxySerializer
 
-# from rarus.tasks import get_bonus_value
+# from integrations.rarus.tasks import get_bonus_value
 from shop import email_confirmation
 from shop.models import Basket, ShopUser, ShopUserManager, LoginCode, PhoneCode, Bonus
 from shop.tasks.user_interaction import send_password, send_phone_code, send_email_confirmation

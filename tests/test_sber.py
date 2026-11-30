@@ -16,7 +16,7 @@ from django.test import RequestFactory, SimpleTestCase, TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import Resolver404, resolve
 
-from sber import tasks, views
+from integrations.sber import tasks, views
 from shop.models import Order, ShopUser
 
 
@@ -85,7 +85,7 @@ class OrderTaskTests(TestCase):
 
     def test_refused_call_waits_for_the_lock(self):
         error = HTTPError('https://sber.test', 400, 'Bad Request', {}, io.BytesIO(b'{"error": "closed"}'))
-        with mock.patch('sber.tasks.urlopen', side_effect=error), mock.patch('sber.tasks.update_order') as update, \
+        with mock.patch('integrations.sber.tasks.urlopen', side_effect=error), mock.patch('integrations.sber.tasks.update_order') as update, \
                 self.assertLogs('sber', 'ERROR'), self.assertRaises(HTTPError):
             tasks.confirm_sber_order.run(self.order.pk)  # called directly, the retry raises
         update.delay.assert_called_once_with(self.order.pk, {'status': Order.STATUS_PROBLEM},
@@ -97,7 +97,7 @@ class OrderTaskTests(TestCase):
         answer = {'success': 1, 'data': {'shipments': [{'deliveryDate': '2026-12-01T10:00:00+03:00'}]}}
         response = mock.Mock()
         response.read.return_value = json.dumps(answer).encode()
-        with mock.patch('sber.tasks.urlopen', return_value=response), CaptureQueriesContext(connection) as queries:
+        with mock.patch('integrations.sber.tasks.urlopen', return_value=response), CaptureQueriesContext(connection) as queries:
             tasks.get_sber_order_details.run(self.order.pk)
         [update] = [query['sql'] for query in queries if query['sql'].startswith('UPDATE "shop_order"')]
         self.assertIn('"delivery_handing_date"', update)

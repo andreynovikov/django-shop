@@ -54,14 +54,14 @@ else:
         path('api/v0/csrf/', users.CsrfTokenView.as_view()),
         path('api/v0/warrantycard/<str:code>/', orders.WarrantyCardView.as_view()),
         # Former address of the callbacks, kept until kassa has the new one.
-        path('kassa/', include('yandex_kassa.urls')),
+        path('kassa/', include('integrations.yookassa.urls')),
         # Callbacks of the integrations
-        path('integrations/ozon/', include('ozon.urls')),
-        path('integrations/ym/', include('ym.urls')),
-        path('integrations/sber/', include('sber.urls')),
+        path('integrations/ozon/', include('integrations.ozon.urls')),
+        path('integrations/ym/', include('integrations.ym.urls')),
+        path('integrations/sber/', include('integrations.sber.urls')),
         path('integrations/grafana/', grafana.alert),
         path('integrations/grafana/watchdog/', grafana.watchdog),
-        path('integrations/yookassa/', include('yandex_kassa.urls')),
+        path('integrations/yookassa/', include('integrations.yookassa.urls')),
 
         path('', include('django_prometheus.urls')),
     ]

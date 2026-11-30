@@ -26,6 +26,8 @@ from django.views.decorators.debug import sensitive_variables
 
 from celery import shared_task
 
+from integrations import former_names, forward_former_names
+
 from sewingworld.tasks import PRIORITY_IDLE
 
 from shop.health import IntegrationFailure, monitor, read_body
@@ -441,3 +443,12 @@ def notify_integration_stocks(self):
         total += len(products)
 
     return total
+
+
+# The tasks' names from before the package moved into integrations/: the beat schedule and messages queued before the
+# deploy name them so.
+# TODO: remove once the beat schedule has the new names and nothing is left in the queues
+FORMER_NAMES = former_names('wb.tasks', get_integration_new_orders, get_new_orders, get_integration_detached_orders,
+                            get_detached_orders, get_integration_order_statuses, get_order_statuses,
+                            notify_product_stocks, notify_marked_stocks, notify_integration_stocks)
+forward_former_names(FORMER_NAMES)

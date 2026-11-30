@@ -23,7 +23,7 @@ from shop import order_lock
 from shop.models import Contractor, Courier, Order, PosTerminal, ShopUser
 from shop.tasks.integrations import delete_modulpos_order
 from shop.tasks.workflow import save_order_update, update_order
-from yandex_kassa.views import callback
+from integrations.yookassa.views import callback
 
 
 class FakeTask:
@@ -251,9 +251,9 @@ class CallerTests(Base):
         metadata = {'order_id': str(self.order.pk), 'user_id': str(self.order.user_id)}
         payment = SimpleNamespace(id='p1', paid=True, status='succeeded', metadata=metadata, cancellation_details=None)
         notification = SimpleNamespace(event='payment.succeeded', object=SimpleNamespace(id='p1', metadata=metadata))
-        with mock.patch('yandex_kassa.views.WebhookNotification', return_value=notification), \
-                mock.patch('yandex_kassa.views.Payment') as payments, mock.patch('yandex_kassa.views.configure_yookassa'), \
-                mock.patch('yandex_kassa.views.update_order'), mock.patch('yandex_kassa.views.get_receipt'):
+        with mock.patch('integrations.yookassa.views.WebhookNotification', return_value=notification), \
+                mock.patch('integrations.yookassa.views.Payment') as payments, mock.patch('integrations.yookassa.views.configure_yookassa'), \
+                mock.patch('integrations.yookassa.views.update_order'), mock.patch('integrations.yookassa.views.get_receipt'):
             payments.find_one.return_value = payment
             response = callback(RequestFactory().post('/integrations/yookassa/callback/', '{"event": "payment.succeeded"}',
                                                       content_type='application/json'))

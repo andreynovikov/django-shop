@@ -271,7 +271,7 @@ class ShippingTests(Base):
             box.refresh_from_db()
             self.assertEqual(box.weight, 0)
 
-    @mock.patch('ym.tasks.get_labels_data')
+    @mock.patch('integrations.ym.tasks.get_labels_data')
     def test_ym_labels(self, labels):
         labels.return_value = {'orderId': 777, 'parcelBoxLabels': [{
             'fulfilmentId': 'F1', 'place': '1/1', 'weight': 2, 'deliveryServiceId': 5, 'supplierName': 'Магазин',
@@ -292,7 +292,7 @@ class ShippingTests(Base):
             self.assertTrue(svg.startswith('<svg'), svg[:40])
         self.assertNotEqual(label['barcode'], label['market_barcode'])
 
-    @mock.patch('ym.tasks.get_labels_data', side_effect=Exception('Нет заказа'))
+    @mock.patch('integrations.ym.tasks.get_labels_data', side_effect=Exception('Нет заказа'))
     def test_ym_labels_error(self, labels):
         response = self.admin.ym_labels(self.request(), str(self.order().pk))
         self.assertEqual((response.context_data['error'], response.context_data['orders']), ('Нет заказа', []))

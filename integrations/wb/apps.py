@@ -2,8 +2,8 @@ from django.apps import AppConfig
 
 
 class WildberriesAppConfig(AppConfig):
-    name = 'wb'
+    name = 'integrations.wb'
     verbose_name = 'Wildberries'
 
     def ready(self):
-        import wb.signals  # noqa: F401
+        import integrations.wb.signals  # noqa: F401

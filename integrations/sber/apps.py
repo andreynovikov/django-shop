@@ -2,8 +2,8 @@ from django.apps import AppConfig
 
 
 class SberAppConfig(AppConfig):
-    name = 'sber'
+    name = 'integrations.sber'
     verbose_name = 'СберМаркет'
 
     def ready(self):
-        import sber.signals  # noqa: F401
+        import integrations.sber.signals  # noqa: F401

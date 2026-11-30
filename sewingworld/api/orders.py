@@ -22,7 +22,7 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema, extend_schema_view, inline_serializer, OpenApiParameter, OpenApiResponse, \
     PolymorphicProxySerializer
 
-from yandex_kassa.views import payment as yandex_payment
+from integrations.yookassa.views import payment as yandex_payment
 
 from constance import config
 

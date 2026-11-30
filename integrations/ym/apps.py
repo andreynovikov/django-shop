@@ -2,8 +2,8 @@ from django.apps import AppConfig
 
 
 class YandexMarketAppConfig(AppConfig):
-    name = 'ym'
+    name = 'integrations.ym'
     verbose_name = 'Яндекс Маркет'
 
     def ready(self):
-        import ym.signals  # noqa: F401
+        import integrations.ym.signals  # noqa: F401

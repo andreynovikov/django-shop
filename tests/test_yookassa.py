@@ -1,5 +1,5 @@
 """
-YooKassa (yandex_kassa): the payment link, the payment notification, which is not signed and is checked against the
+YooKassa (integrations.yookassa): the payment link, the payment notification, which is not signed and is checked against the
 payment that YooKassa returns, and the fiscal receipt of a paid order. The SDK's requests to YooKassa are mocked, its
 objects are built from the JSON that YooKassa sends. See settings.py on how to run.
 """
@@ -20,8 +20,8 @@ from yookassa.domain.response import PaymentResponse, ReceiptListResponse
 
 from sewingworld.models import SiteProfile
 from shop.models import Contractor, Order, ShopUser
-from yandex_kassa import configure_yookassa, views
-from yandex_kassa.tasks import get_receipt
+from integrations.yookassa import configure_yookassa, views
+from integrations.yookassa.tasks import get_receipt
 
 from .fixtures import add_marketplace_sites, add_product
 
@@ -74,7 +74,7 @@ class PaymentTests(Base):
 
     def setUp(self):
         super().setUp()
-        self.payments = self.enterContext(mock.patch('yandex_kassa.views.Payment'))
+        self.payments = self.enterContext(mock.patch('integrations.yookassa.views.Payment'))
         self.payments.create.return_value.confirmation.confirmation_url = 'https://yookassa.test/pay'
 
     def pay(self, order=None):
@@ -151,9 +151,9 @@ class CallbackTests(Base):
 
     def setUp(self):
         super().setUp()
-        self.payments = self.enterContext(mock.patch('yandex_kassa.views.Payment'))
-        self.update = self.enterContext(mock.patch('yandex_kassa.views.update_order'))
-        self.receipt = self.enterContext(mock.patch('yandex_kassa.views.get_receipt'))
+        self.payments = self.enterContext(mock.patch('integrations.yookassa.views.Payment'))
+        self.update = self.enterContext(mock.patch('integrations.yookassa.views.update_order'))
+        self.receipt = self.enterContext(mock.patch('integrations.yookassa.views.get_receipt'))
         self.fetched_with = []  # the account the payment is fetched with
         self.payments.find_one.side_effect = lambda payment_id: self.fetched_with.append(self.account()) or self.payment
         self.payment = PaymentResponse(payment_data(self.order, self.user))
@@ -220,16 +220,16 @@ class CallbackTests(Base):
         """ The notice names this order, YooKassa says the payment is of another """
         other = Order.objects.create(user=self.user, site=self.site, seller=self.seller)
         self.payment = PaymentResponse(payment_data(other, self.user))
-        with self.assertLogs('yandex_kassa', 'ERROR'):
+        with self.assertLogs('yookassa', 'ERROR'):
             self.assertRefused(self.notify())
 
     def test_payment_of_another_user(self):
         self.payment = PaymentResponse(payment_data(self.order, ShopUser.objects.create(phone='+79160000000')))
-        with self.assertLogs('yandex_kassa', 'ERROR'):
+        with self.assertLogs('yookassa', 'ERROR'):
             self.assertRefused(self.notify())
 
     def test_unknown_order(self):
-        with self.assertLogs('yandex_kassa', 'ERROR'):
+        with self.assertLogs('yookassa', 'ERROR'):
             self.assertRefused(self.notify(metadata={'order_id': '999999', 'user_id': str(self.user.pk)}))
         self.payments.find_one.assert_not_called()
 
@@ -272,9 +272,9 @@ class ReceiptViewTests(Base):
 
     def setUp(self):
         super().setUp()
-        self.receipts = self.enterContext(mock.patch('yandex_kassa.views.Receipt'))
+        self.receipts = self.enterContext(mock.patch('integrations.yookassa.views.Receipt'))
         self.receipts.list.return_value = receipts()
-        self.update = self.enterContext(mock.patch('yandex_kassa.views.update_order'))
+        self.update = self.enterContext(mock.patch('integrations.yookassa.views.update_order'))
 
     def get(self, order=None):
         return self.client.get(f'{PREFIX}receipt/{(order or self.order).pk}/')
@@ -319,8 +319,8 @@ class ReceiptTaskTests(Base):
 
     def setUp(self):
         super().setUp()
-        self.receipts = self.enterContext(mock.patch('yandex_kassa.tasks.Receipt'))
-        self.update = self.enterContext(mock.patch('yandex_kassa.tasks.update_order'))
+        self.receipts = self.enterContext(mock.patch('integrations.yookassa.tasks.Receipt'))
+        self.update = self.enterContext(mock.patch('integrations.yookassa.tasks.update_order'))
 
     def test_saves_fiscal_data(self):
         self.receipts.list.return_value = receipts()
