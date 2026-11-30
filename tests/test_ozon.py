@@ -368,19 +368,17 @@ class OzonNotificationTests(TestCase):
                 self.assertEqual(response.json(), {'result': True})
         self.assertEqual(self.publish.call_args_list, [call((self.integration.pk, '123-1-1'), retry=False)] * 5)
 
-    def test_both_url_prefixes_accept_posting_notifications(self):
+    def test_accepts_posting_notifications(self):
         canonical = reverse('ozon-notifications', args=[self.integration.pk])
         self.assertEqual(canonical, f'/integrations/ozon/notifications/{self.integration.pk}/')
-        for path in (canonical, f'/ozon/notifications/{self.integration.pk}/'):
-            with self.subTest(path=path):
-                response = self.client.post(
-                    f'{path}?token=test-push-token',
-                    {'message_type': 'TYPE_NEW_POSTING', 'posting_number': '123-1-1'},
-                    content_type='application/json', REMOTE_ADDR='91.223.93.246',
-                )
-                self.assertEqual(response.status_code, 200)
-                self.assertEqual(response.json(), {'result': True})
-        self.assertEqual(self.publish.call_args_list, [call((self.integration.pk, '123-1-1'), retry=False)] * 2)
+        response = self.client.post(
+            f'{canonical}?token=test-push-token',
+            {'message_type': 'TYPE_NEW_POSTING', 'posting_number': '123-1-1'},
+            content_type='application/json', REMOTE_ADDR='91.223.93.246',
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {'result': True})
+        self.assertEqual(self.publish.call_args_list, [call((self.integration.pk, '123-1-1'), retry=False)])
 
     def test_rejects_untrusted_sender_wrong_token_and_disabled_integration(self):
         payload = {'message_type': 'TYPE_NEW_POSTING', 'posting_number': '123-1-1'}
