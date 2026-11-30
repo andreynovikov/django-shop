@@ -5,7 +5,6 @@ INSTALLED_APPS = (
     'daterangefilter',
     'mptt',
     'adminsortable2',
-    'widget_tweaks',
     'django_better_admin_arrayfield',
     'more_admin_filters',
     'massadmin',

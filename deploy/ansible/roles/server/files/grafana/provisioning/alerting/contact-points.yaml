@@ -10,7 +10,7 @@ contactPoints:
       - uid: eg5orb7rvfnk0e
         type: webhook
         settings:
-          url: https://api.sewing-world.ru/integrations/grafana/
+          url: https://www.sewing-world.ru/integrations/grafana/
           httpMethod: POST
           authorization_scheme: Bearer
           authorization_credentials: $GRAFANA_WEBHOOK_TOKEN
@@ -46,7 +46,7 @@ contactPoints:
       - uid: sw-grafana-watchdog
         type: webhook
         settings:
-          url: https://api.sewing-world.ru/integrations/grafana/watchdog/
+          url: https://www.sewing-world.ru/integrations/grafana/watchdog/
           httpMethod: POST
           authorization_scheme: Bearer
           authorization_credentials: $GRAFANA_WEBHOOK_TOKEN

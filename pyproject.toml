@@ -33,7 +33,6 @@ dependencies = [
     "django-server-errors>=1.0.0",
     "django-tagulous>=2.2.3",
     "django-two-factor-auth>=1.18.1",
-    "django-widget-tweaks>=1.5.1",
     "djangorestframework>=3.18.2",
     "drf-spectacular>=0.30.0",
     "phonenumbers>=9.0.40",  # for two_factor.plugins.phonenumber, the extra of django-two-factor-auth wants <8.99

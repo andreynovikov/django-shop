@@ -55,9 +55,8 @@ PATH_VARIABLES = {
     ('/users/{id}/', 'id'): 'userId',
     ('/users/{id}/check/', 'id'): 'phone',
     ('/warrantycard/{code}/', 'code'): 'serialNumber',
-    ('/shop/user/orders/{order_id}/{template_name}/', 'order_id'): 'orderId',
-    ('/kassa/payment/{order_id}/', 'order_id'): 'orderId',
-    ('/kassa/receipt/{order_id}/', 'order_id'): 'orderId',
+    ('/integrations/yookassa/payment/{order_id}/', 'order_id'): 'orderId',
+    ('/integrations/yookassa/receipt/{order_id}/', 'order_id'): 'orderId',
 }
 
 # Operations that change production beyond the tester's own session data, with what they do
@@ -85,10 +84,10 @@ SIDE_EFFECTS = {
     ('put', '/reviews/{model}/{identifier}/{id}/'): 'changes a review.',
     ('patch', '/reviews/{model}/{identifier}/{id}/'): 'changes a review.',
     ('delete', '/reviews/{model}/{identifier}/{id}/'): 'deletes a review.',
-    ('get', '/kassa/payment/{order_id}/'): 'creates a YooKassa payment for the order and redirects to its page.',
-    ('post', '/kassa/callback/'): 'YooKassa notification: fetches the payment from YooKassa and updates the order.',
-    ('post', '/sber/order/new'): 'SberMegaMarket notification: registers a marketplace order.',
-    ('post', '/sber/order/cancel'): 'SberMegaMarket notification: cancels marketplace order items.',
+    ('get', '/integrations/yookassa/payment/{order_id}/'): 'creates a YooKassa payment for the order and redirects to its page.',
+    ('post', '/integrations/yookassa/callback/'): 'YooKassa notification: fetches the payment from YooKassa and updates the order.',
+    ('post', '/integrations/sber/order/new'): 'SberMegaMarket notification: registers a marketplace order.',
+    ('post', '/integrations/sber/order/cancel'): 'SberMegaMarket notification: cancels marketplace order items.',
 }
 
 # Operations that always answer 405, so they need no guard. postman/test.js has the same list.
@@ -161,8 +160,6 @@ TAGS = [
     ('stocks', 'Supplier stocks. Needs a token of a user with the model permission.'),
     ('integrations', 'Sales channels and the products they export. Needs a token of a user with the model permission.'),
     ('schema', 'This OpenAPI schema, as production serves it. Needs a token.'),
-    ('feeds', 'Product feeds outside the API.'),
-    ('documents', 'Printable pages for the signed-in owner of an order. They use the session, not the token.'),
     ('payments', 'YooKassa payments of an order. They use the session, not the token.'),
     ('webhooks', 'Notifications that YooKassa and SberMegaMarket send. All of them have side effects.'),
 ]
@@ -183,8 +180,7 @@ without a session. Leave it empty to call the API anonymously. |
 takes the default site and refuses writes without `apiToken`. Baskets, comparisons and a login by phone need it. |
 | `origin` | The storefront of that site, such as `https://www.sewing-world.ru`. Session writes send it as `Origin` \
 for the CSRF check, so it has to be one of the backend's `ALLOWED_ORIGINS`. The endpoints outside `/api/v0/` \
-(feeds, documents, payments, webhooks) are requested from it too: nginx of the API host answers 403 to anything \
-but the API. |
+(payments, webhooks) are requested from it too: nginx of the API host answers 403 to anything but the API. |
 | `phone`, `password` | For `users/login/`: a +7 phone, and the SMS code or the permanent password. |
 | `allowSideEffects` | `false` by default. See below. |
 
@@ -226,35 +222,9 @@ def text(description):
 
 def extra_paths():
     """ The endpoints outside /api/v0/ """
-    html = {'text/html': {'schema': {'type': 'string'}}}
     login_required = {'302': text('Not signed in: redirects to the login page')}
     paths = {
-        '/stock_avito.csv': {'get': {
-            'operationId': 'stock_avito', 'tags': ['feeds'],
-            'description': 'Stock of the products exported to Avito (`avito` flag, root category), as CSV.',
-            'responses': {'200': {'description': 'CSV', 'content': {'text/csv': {'schema': {'type': 'string'}}}}},
-        }},
-        '/shop/user/orders/{order_id}/{template_name}/': {'get': {
-            'operationId': 'order_document', 'tags': ['documents'],
-            'description': 'A printable document of an order of the signed-in user, rendered from '
-                           '`shop/templates/shop/order/<template_name>.html`. Needs a session login, '
-                           'the token does not count here.',
-            'parameters': [
-                {'name': 'order_id', 'in': 'path', 'required': True, 'schema': {'type': 'integer'}},
-                {'name': 'template_name', 'in': 'path', 'required': True, 'example': 'bill', 'schema': {
-                    'type': 'string', 'enum': ['bill', 'billwostamp', 'check', 'productlist', 'productlistandrules',
-                                               'slip', 'slipandrules', 'warrantycards']}},
-            ],
-            'responses': {'200': {'description': 'HTML', 'content': html}, **login_required,
-                          '404': text('No such order')},
-        }},
-        '/shop/warranty_card/': {'get': {
-            'operationId': 'warranty_card_form', 'tags': ['documents'],
-            'description': 'The form that prints a warranty card by serial number. The API has the same as '
-                           '`warrantycard/{code}/`.',
-            'responses': {'200': {'description': 'HTML', 'content': html}},
-        }},
-        '/kassa/payment/{order_id}/': {'get': {
+        '/integrations/yookassa/payment/{order_id}/': {'get': {
             'operationId': 'kassa_payment', 'tags': ['payments'],
             'description': 'Creates a YooKassa payment for an order of the signed-in user and redirects to it. '
                            'The API has the same as `orders/{id}/pay/`.',
@@ -262,7 +232,7 @@ def extra_paths():
                            {'name': 'return_url', 'in': 'query', 'schema': {'type': 'string'}}],
             'responses': {'302': text('To the YooKassa payment page'), '403': text('Not your order')},
         }},
-        '/kassa/receipt/{order_id}/': {'get': {
+        '/integrations/yookassa/receipt/{order_id}/': {'get': {
             'operationId': 'kassa_receipt', 'tags': ['payments'],
             'description': 'The YooKassa receipt of a paid order of the signed-in user.',
             'parameters': [{'name': 'order_id', 'in': 'path', 'required': True, 'schema': {'type': 'integer'}}],
@@ -270,7 +240,7 @@ def extra_paths():
                                   'content': {'application/json': {'schema': {'type': 'object'}}}},
                           **login_required, '403': text('Not your order')},
         }},
-        '/kassa/callback/': {'post': {
+        '/integrations/yookassa/callback/': {'post': {
             'operationId': 'kassa_callback', 'tags': ['webhooks'],
             'description': 'YooKassa payment notification. It is not signed, so the backend fetches the payment '
                            'from YooKassa before it changes the order.',
@@ -278,7 +248,7 @@ def extra_paths():
                 'type': 'notification', 'event': 'payment.succeeded', 'object': {'id': '', 'status': 'succeeded'}}}}},
             'responses': {'200': text('Accepted')},
         }},
-        '/sber/order/new': {'post': {
+        '/integrations/sber/order/new': {'post': {
             'operationId': 'sber_order_new', 'tags': ['webhooks'],
             'description': 'SberMegaMarket new order notification. Basic auth with the marketplace credentials of '
                            '`SBER_MARKET_AUTH_USER` and `SBER_MARKET_AUTH_PASSWORD` in .env.',
@@ -286,9 +256,9 @@ def extra_paths():
             'requestBody': {'content': {'application/json': {'schema': {'type': 'object'}}}},
             'responses': {'200': text('Accepted'), '401': text('Wrong credentials')},
         }},
-        '/sber/order/cancel': {'post': {
+        '/integrations/sber/order/cancel': {'post': {
             'operationId': 'sber_order_cancel', 'tags': ['webhooks'],
-            'description': 'SberMegaMarket order cancellation notification. Basic auth as for `sber/order/new`.',
+            'description': 'SberMegaMarket order cancellation notification. Basic auth as for `integrations/sber/order/new`.',
             'security': [{'sberAuth': []}],
             'requestBody': {'content': {'application/json': {'schema': {'type': 'object'}}}},
             'responses': {'200': text('Accepted'), '401': text('Wrong credentials')},

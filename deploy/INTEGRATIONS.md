@@ -24,7 +24,7 @@ for shipment confirmation after orders are ready to ship.
 ### Yandex.Market API notifications
 
 Apply the Ansible `nginx` tag after deploying to route the callback on
-`api.sewing-world.ru`. Keep the order polling schedule enabled to reconcile
+`www.sewing-world.ru`. Keep the order polling schedule enabled to reconcile
 missed notifications.
 
 Generate a separate secret for each store and add it as `push_token` to the
@@ -38,7 +38,7 @@ Use the integration's numeric ID from its Django admin URL and keep the full
 callback URL private.
 
 ```text
-https://api.sewing-world.ru/integrations/ym/<integration-id>/notification?token=<push-token>
+https://www.sewing-world.ru/integrations/ym/<integration-id>/notification?token=<push-token>
 ```
 
 In the seller cabinet, go to **Settings → APIs and modules → API notifications**.
@@ -59,7 +59,7 @@ sudo systemctl reload celery@prod
 ```
 
 Apply the Ansible `nginx` tag to the production server to route the
-callback on `api.sewing-world.ru` to Django. The callback checks the
+callback on `www.sewing-world.ru` to Django. The callback checks the
 connecting IP against Ozon's published ranges.
 
 For each enabled Ozon FBS integration, generate a separate secret.
@@ -73,10 +73,8 @@ admin. Use the integration's numeric ID from its admin URL to build the
 callback URL. Keep the full URL private.
 
 ```text
-https://api.sewing-world.ru/integrations/ozon/notifications/<integration-id>/?token=<push-token>
+https://www.sewing-world.ru/integrations/ozon/notifications/<integration-id>/?token=<push-token>
 ```
-
-Callbacks registered under `/ozon/` also work.
 
 In [Ozon Seller's notification settings](https://seller.ozon.ru/app/settings/notifications-api),
 add the callback, run the connection check, and subscribe to

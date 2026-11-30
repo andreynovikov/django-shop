@@ -14,7 +14,7 @@ from django.db import connection
 from django.http import HttpResponse
 from django.test import RequestFactory, SimpleTestCase, TestCase
 from django.test.utils import CaptureQueriesContext
-from django.urls import resolve
+from django.urls import Resolver404, resolve
 
 from sber import tasks, views
 from shop.models import Order, ShopUser
@@ -32,7 +32,7 @@ def notification(request):
 class AuthRequiredTests(SimpleTestCase):
     def call(self, authorization=None):
         headers = {'HTTP_AUTHORIZATION': authorization} if authorization is not None else {}
-        return notification(RequestFactory().post('/sber/order/new', **headers))
+        return notification(RequestFactory().post('/integrations/sber/order/new', **headers))
 
     def test_unset_credentials_let_nobody_in(self):
         with mock.patch.dict(views.SBER_MARKET, {'auth_user': '', 'auth_password': ''}):
@@ -58,7 +58,7 @@ class NoShipmentsTests(SimpleTestCase):
         with mock.patch.dict(views.SBER_MARKET, {'auth_user': 'sber', 'auth_password': 'secret'}):
             for view in (views.new_order, views.cancel_order):
                 with self.subTest(view=view.__name__):
-                    request = RequestFactory().post('/sber/order/', {'data': {'shipments': []}}, content_type='application/json',
+                    request = RequestFactory().post('/integrations/sber/order/', {'data': {'shipments': []}}, content_type='application/json',
                                                     HTTP_AUTHORIZATION=basic('sber', 'secret'))
                     response = view(request)
                     self.assertEqual(response.status_code, 200)
@@ -66,11 +66,12 @@ class NoShipmentsTests(SimpleTestCase):
 
 
 class UrlTests(SimpleTestCase):
-    def test_both_url_prefixes_lead_to_the_views(self):
-        for prefix in ('/integrations/sber/', '/sber/'):
-            for path, view in (('order/new', views.new_order), ('order/cancel', views.cancel_order)):
-                with self.subTest(path=prefix + path):
-                    self.assertIs(resolve(prefix + path).func, view)
+    def test_callbacks_are_served_under_integrations_only(self):
+        for path, view in (('order/new', views.new_order), ('order/cancel', views.cancel_order)):
+            with self.subTest(path=path):
+                self.assertIs(resolve('/integrations/sber/' + path).func, view)
+                with self.assertRaises(Resolver404):  # the former address
+                    resolve('/sber/' + path)
 
 
 class OrderTaskTests(TestCase):

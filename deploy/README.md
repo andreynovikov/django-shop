@@ -1517,7 +1517,7 @@ source the one with its name). One made by hand that the files don't have stays,
 
 Grafana posts its alerts to the alerts channel in Telegram through the backend, not by its own Telegram contact point:
 that one drops a notification it fails to post within a few attempts, and Telegram is not always reachable from the
-server. Its webhook contact point, "Sewing World API", calls `https://api.sewing-world.ru/integrations/grafana/`,
+server. Its webhook contact point, "Sewing World API", calls `https://www.sewing-world.ru/integrations/grafana/`,
 which queues the message for the Celery task `shop.tasks.notify_alerts`. That task posts it by the staff bot to
 `TELEGRAM_ALERTS_CHAT` and retries a failed post with backoff, as for the staff channel, for up to six hours. An alert
 posted more than two minutes after Grafana sent it starts with the time it came, since a later one, its resolution
@@ -1549,6 +1549,6 @@ exporter other than Django's, whose rules then see nothing.
 
 Nothing in Grafana notices that Grafana or Prometheus stopped, so its "Watchdog" rule always fires, reading
 Prometheus, and its contact point "Grafana watchdog" beats every five minutes at
-`https://api.sewing-world.ru/integrations/grafana/watchdog/`, with the same token, which posts nothing. Once the first
+`https://www.sewing-world.ru/integrations/grafana/watchdog/`, with the same token, which posts nothing. Once the first
 beat came, `check_health` raises a problem when none came for 15 minutes, "оповещения Grafana" in the admin's queues
 indicator, and tells when they come again.

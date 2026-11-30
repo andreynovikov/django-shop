@@ -255,7 +255,7 @@ class CallerTests(Base):
                 mock.patch('yandex_kassa.views.Payment') as payments, mock.patch('yandex_kassa.views.configure_yookassa'), \
                 mock.patch('yandex_kassa.views.update_order'), mock.patch('yandex_kassa.views.get_receipt'):
             payments.find_one.return_value = payment
-            response = callback(RequestFactory().post('/kassa/callback/', '{"event": "payment.succeeded"}',
+            response = callback(RequestFactory().post('/integrations/yookassa/callback/', '{"event": "payment.succeeded"}',
                                                       content_type='application/json'))
         self.assertEqual(response.status_code, 200)
         entry = LogEntry.objects.get()
