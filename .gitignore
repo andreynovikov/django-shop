@@ -18,4 +18,5 @@ deploy/ansible/group_vars/*/secrets.yml
 # server inspection notes, they list unfixed weaknesses of production
 /SERVER.md
 /PROBLEMS.md
+/TODO.md
 /server_inspection.txt

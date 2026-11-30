@@ -11,7 +11,7 @@ from reviews.api import ReviewViewSet
 from forum.api import TopicViewSet, ThreadViewSet
 
 from .api import catalog, content, integrations, orders, shopping, users
-from . import grafana, views
+from . import grafana
 
 
 if settings.IS_ADMIN_SITE:
@@ -53,21 +53,17 @@ else:
         path('api/v0/blog/', include('blog.urls')),
         path('api/v0/csrf/', users.CsrfTokenView.as_view()),
         path('api/v0/warrantycard/<str:code>/', orders.WarrantyCardView.as_view()),
-        # ex: /stock_avito.csv
-        path('stock_avito.csv', views.stock, name='stock'),
         # /shop/*
         path('shop/', include('shop.urls')),
-        # Former addresses of the integrations' callbacks, kept until the marketplaces have the new ones. They come
-        # before the new ones, as reverse() takes the last pattern of a name.
-        path('ozon/', include('ozon.urls')),
-        path('sber/', include('sber.urls')),
+        # Former address of the callbacks, kept until kassa has the new one.
+        path('kassa/', include('yandex_kassa.urls')),
         # Callbacks of the integrations
         path('integrations/ozon/', include('ozon.urls')),
         path('integrations/ym/', include('ym.urls')),
         path('integrations/sber/', include('sber.urls')),
         path('integrations/grafana/', grafana.alert),
         path('integrations/grafana/watchdog/', grafana.watchdog),
-        path('kassa/', include('yandex_kassa.urls')),
+        path('integrations/kassa/', include('yandex_kassa.urls')),
 
         path('', include('django_prometheus.urls')),
     ]
