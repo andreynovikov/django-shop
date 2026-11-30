@@ -478,7 +478,7 @@ class YandexMarketNotificationTests(TestCase):
 
     # The default sender is in MARKET_NETWORKS of integrations/ym/views.py, the addresses the market notifies from
     def notify(self, payload, *, token='test-push-token', sender='5.45.207.42', **headers):
-        url = reverse('ym-notification', args=[self.integration.pk], query={'token': token})
+        url = reverse('ym-notifications', args=[self.integration.pk], query={'token': token})
         return self.client.post(url, payload, content_type='application/json', REMOTE_ADDR=sender, **headers)
 
     def assert_contract_response(self, response, status):
@@ -493,8 +493,8 @@ class YandexMarketNotificationTests(TestCase):
 
     def test_ping_returns_the_market_connection_check_response(self):
         now = datetime(2026, 11, 25, 12, tzinfo=UTC)
-        self.assertEqual(reverse('ym-notification', args=[self.integration.pk]),
-                         f'/integrations/ym/{self.integration.pk}/notification')
+        self.assertEqual(reverse('ym-notifications', args=[self.integration.pk]),
+                         f'/integrations/ym/notifications/{self.integration.pk}')
         with patch('integrations.ym.views.timezone.now', return_value=now):
             response = self.notify_valid({'notificationType': 'PING', 'time': NOTIFICATION_TIME})
         self.assertEqual(response.json(), {'version': '1.0', 'name': 'Sewing World', 'time': NOTIFICATION_TIME})

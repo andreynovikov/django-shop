@@ -4,5 +4,5 @@ from . import views
 
 
 urlpatterns = [
-    path('<int:integration_id>/notification', views.notification, name='ym-notification'),
+    path('notifications/<int:integration_id>', views.notifications, name='ym-notifications'),
 ]

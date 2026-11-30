@@ -3,7 +3,7 @@ Yandex.Market FBS orders and stocks.
 
 get_orders polls every Market integration that uses the API: it syncs the open orders and registers the orders
 that wait for packing (PROCESSING/STARTED). An integration with a push_token also takes Market's notifications
-(views.notification), each of which syncs one order. Both hold the integration's ORDER_SYNC_LOCK.
+(views.notifications), each of which syncs one order. Both hold the integration's ORDER_SYNC_LOCK.
 When the admin marks an order collected, notify_order_status sends its boxes and READY_TO_SHIP; a failure
 that a retry can't mend puts the order into the problem status with the reason in delivery_info.
 The tasks record the health of their exchange with Market (shop/health.py). Packing that doesn't match Market's

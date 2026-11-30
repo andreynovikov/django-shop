@@ -31,7 +31,7 @@ def _error(status, error_type, message):
 @csrf_exempt
 @require_POST
 @sensitive_variables()
-def notification(request, integration_id):
+def notifications(request, integration_id):
     received_at = timezone.now()
     try:
         sender = ip_address(request.META.get('REMOTE_ADDR', ''))
