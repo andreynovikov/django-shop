@@ -4,12 +4,12 @@ payment that YooKassa returns, and the fiscal receipt of a paid order. The SDK's
 objects are built from the JSON that YooKassa sends. See settings.py on how to run.
 """
 import json
-from decimal import Decimal
 from types import SimpleNamespace
 from unittest import mock
 
 import requests
 from celery.exceptions import Retry
+from kombu.utils.json import dumps, loads
 from django.contrib.admin.models import LogEntry
 from django.contrib.sites.models import Site
 from django.test import TestCase
@@ -283,14 +283,19 @@ class ReceiptViewTests(Base):
         Order.objects.filter(pk=self.order.pk).update(meta={'yookassa': 'p1'})
         response = self.get()
         self.assertEqual(response.status_code, 200)
-        data = response.json()
-        self.assertEqual(Decimal(data.pop('sum')), 701)  # 2 × 100.40 + 500, rounded
-        self.assertEqual(data, FISCAL_INFO)
+        self.assertEqual(response.json(), {**FISCAL_INFO, 'sum': 701})  # 2 × 100.40 + 500, rounded
         self.receipts.list.assert_called_once_with({'payment_id': 'p1'})
         self.assertEqual(self.account(), ('site-shop', 'site-key'))
+        self.update.delay.assert_called_once_with(self.order.pk, {'meta': {'fiscalInfo': {**FISCAL_INFO, 'sum': 701}}})
+
+    def test_fiscal_data_can_be_saved(self):
+        """ What update_order() gets, as the worker decodes it, fits order.meta: a Decimal would not """
+        Order.objects.filter(pk=self.order.pk).update(meta={'yookassa': 'p1'})
+        self.get()
         [(order_id, update)] = [call.args for call in self.update.delay.call_args_list]
-        self.assertEqual(order_id, self.order.pk)
-        self.assertEqual(update['meta']['fiscalInfo']['fnDocMark'], '2617603921')
+        update = loads(dumps(update))
+        Order.objects.filter(pk=order_id).update(meta={'yookassa': 'p1', **update['meta']})
+        self.assertEqual(Order.objects.get(pk=order_id).meta['fiscalInfo']['sum'], 701)
 
     def test_nothing_without_a_payment_or_receipt(self):
         for meta, listed in ((None, receipts()), ({'other': 1}, receipts()),

@@ -22,7 +22,7 @@ from shop.models import Order, ShopUser
 from shop.tasks.workflow import update_order
 
 from . import configure_yookassa
-from .tasks import get_receipt
+from .tasks import fiscal_info, get_receipt
 
 
 logger = logging.getLogger('yookassa')
@@ -201,20 +201,8 @@ def receipt(request, order_id):
     if not receipts.items:
         return JsonResponse({})
 
-    receipt = receipts.items[0]
-    total = Decimal('0')
-    for item in receipt.items:
-        total = total + item.quantity * item.amount.value
-    fiscalInfo = {
-        'providerId': receipt.fiscal_provider_id,
-        'fnNumber': receipt.fiscal_storage_number,
-        'date': receipt.registered_at,
-        'checkType': receipt.type,
-        'fnDocMark': receipt.fiscal_attribute,
-        'sum': total.quantize(Decimal('1'), rounding=ROUND_HALF_EVEN),
-        'fnDocNumber': receipt.fiscal_document_number,
-        'registration': receipt.receipt_registration
-    }
-    update_order.delay(order.pk, {'meta': {'fiscalInfo': fiscalInfo}})
+    # Unlike get_receipt(), it doesn't wait for the receipt to be registered
+    fiscal = fiscal_info(receipts.items[0])
+    update_order.delay(order.pk, {'meta': {'fiscalInfo': fiscal}})
 
-    return JsonResponse(fiscalInfo)
+    return JsonResponse(fiscal)

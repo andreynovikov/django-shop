@@ -16,6 +16,24 @@ from . import configure_yookassa
 logger = logging.getLogger('yookassa')
 
 
+def fiscal_info(receipt):
+    """
+    The fiscal data of a receipt that YooKassa registered, as order.meta['fiscalInfo'] keeps it: the admin's order list
+    links to the receipt at the fiscal data operator with it. The sum is an integer, as a JSONField can't keep a Decimal.
+    """
+    total = sum((item.quantity * item.amount.value for item in receipt.items), Decimal('0'))
+    return {
+        'providerId': receipt.fiscal_provider_id,
+        'fnNumber': receipt.fiscal_storage_number,
+        'date': receipt.registered_at,
+        'checkType': receipt.type,
+        'fnDocMark': receipt.fiscal_attribute,
+        'sum': int(total.quantize(Decimal('1'), rounding=ROUND_HALF_EVEN)),
+        'fnDocNumber': receipt.fiscal_document_number,
+        'registration': receipt.receipt_registration
+    }
+
+
 @shared_task(bind=True, autoretry_for=(EnvironmentError, DatabaseError), retry_backoff=60, retry_jitter=False)
 def get_receipt(self, order_id, payment_id):
     """ Saves the fiscal data of the payment's receipt in order.meta, once YooKassa has registered it """
@@ -33,21 +51,7 @@ def get_receipt(self, order_id, payment_id):
     if receipt.receipt_registration != 'succeeded':
         raise self.retry(countdown=3600, max_retries=12)  # 1 hour
 
-    total = Decimal('0')
-    for item in receipt.items:
-        total = total + item.quantity * item.amount.value
-
-    fiscalInfo = {
-        'providerId': receipt.fiscal_provider_id,
-        'fnNumber': receipt.fiscal_storage_number,
-        'date': receipt.registered_at,
-        'checkType': receipt.type,
-        'fnDocMark': receipt.fiscal_attribute,
-        'sum': int(total.quantize(Decimal('1'), rounding=ROUND_HALF_EVEN)),
-        'fnDocNumber': receipt.fiscal_document_number,
-        'registration': receipt.receipt_registration
-    }
-    update_order.delay(order.pk, {'meta': {'fiscalInfo': fiscalInfo}})
+    update_order.delay(order.pk, {'meta': {'fiscalInfo': fiscal_info(receipt)}})
     return receipt.fiscal_attribute
 
 
