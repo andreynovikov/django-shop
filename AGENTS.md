@@ -82,6 +82,7 @@ Shared dependencies get this storefront's versions when syncing.
 Each storefront keeps its own versions of the rest:
 - `src/storefront.ts`, which the shared code reads: whether there is a favorites page, whether products have pages (otherwise `ProductLink` renders no link), and the backend filters of the products the site lists (`baseFilters` in `lib/catalog`, e.g. `show_on_sw` here). What the backend knows about the site comes from `useSite()` instead, such as `wholesale` (whole packs in the cart). Orders are filtered by site everywhere.
 - The `components/ui/` helpers the shared components use: `form`, `button`, `alert`, `badge`, `nav`, `widget`, `tooltip`. They have cartzilla's API with the storefront's own classes.
+  - `button`'s `icon-sm` size and its icon's `rowIconClass` (the order list's payment and receipt buttons) are laid out as that storefront's status badge is (`badgeClass({ size: 'sm' })`): an inline block on the baseline with a line of the badge's font size without leading, and the badge's vertical padding less the button's border. So the buttons are as high as the badges and level with them in any font and font size; when a storefront's badge changes, change its `icon-sm` with it.
 - Theme tokens in `styles.css`:
   - `text-h1`–`text-h6`, `text-ms`, `text-md`, `text-heading`, `text-link-hover`;
   - `text-overlap` and `pb-overlap` for content pulled up over an overlapped page header: white and 3rem here, the body color and 1rem where the page header doesn't overlap.
