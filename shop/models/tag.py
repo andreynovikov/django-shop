@@ -1,5 +1,6 @@
 from collections import Counter
 
+from django.db import transaction
 from django.db.models import Count
 
 from django_tagulous.models import TagModel
@@ -42,3 +43,25 @@ class Tag(TagModel):
             counts.update(dict(cls.objects.filter(pk__in=ids).annotate(n=Count(field)).values_list('pk', 'n')))
         tags = [cls(pk=pk, count=counts[pk]) for pk in ids]
         cls.objects.bulk_update(tags, ['count'], batch_size=1000)
+
+    @transaction.atomic
+    def merge_tags(self, tags):
+        """
+        Moves the customers and products of the tags to this one and deletes them, for the admin's merge action.
+        Tagulous's own merge goes object by object, and leaves the tags, as unused ones aren't deleted (protect_all).
+        """
+        merged = list(self._prep_merge_tags(tags).values_list('pk', flat=True))
+        if not merged:
+            return
+        for related in self.get_related_fields():
+            field = related.field
+            through = field.remote_field.through
+            tagged, tag = f'{field.m2m_field_name()}_id', f'{field.m2m_reverse_field_name()}_id'
+            rows = through.objects.filter(**{f'{tag}__in': merged})
+            ids = set(rows.values_list(tagged, flat=True))
+            rows.delete()
+            ids -= set(through.objects.filter(**{tag: self.pk}).values_list(tagged, flat=True))
+            through.objects.bulk_create([through(**{tagged: pk, tag: self.pk}) for pk in ids], batch_size=5000)
+        type(self).objects.filter(pk__in=merged).delete()
+        self.recount([self.pk])
+        self.refresh_from_db(fields=['count'])

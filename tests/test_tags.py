@@ -166,6 +166,20 @@ class AdminTests(Base):
         self.assertEqual(names(untouched), [])
         self.assertEqual(counts()['Janome'], 3)
 
+    def test_merged_tags_are_deleted(self):
+        other = ShopUser.objects.create(phone='+79161234568')
+        target, spelled, reversed_ = Tag.named(['вязальные акс', 'вяз акс', 'акс вяз'])
+        self.user.tags.add(target, spelled)
+        other.tags.add(spelled, reversed_)
+        self.machine.tags.add(spelled)
+        selected = [target.pk, spelled.pk, reversed_.pk]
+        request = self.request({helpers.ACTION_CHECKBOX_NAME: selected, 'merge': '1', 'merge_to': target.pk})
+        response = admin_site._registry[Tag].merge_tags(request, Tag.objects.filter(pk__in=selected))
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual([names(self.user), names(other)], [['вязальные акс'], ['вязальные акс']])
+        self.assertEqual(names(self.machine), ['Janome', 'вязальные акс', 'швейная машина'])
+        self.assertEqual(counts(), {'Janome': 1, 'швейная машина': 1, 'иглы': 1, 'вязальные акс': 3})
+
     def test_customer_list_shows_filters_and_finds_tags(self):
         admin = admin_site._registry[ShopUser]
         self.user.tags.add(*Tag.named(['Janome', 'Новый год']))
