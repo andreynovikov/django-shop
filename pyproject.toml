@@ -35,6 +35,7 @@ dependencies = [
     "django-two-factor-auth>=1.18.1",
     "djangorestframework>=3.18.3",
     "drf-spectacular>=0.30.0",
+    "packaging>=26.4",  # kombu's Redis transport imports it without declaring it (kombu 5.7.0)
     "phonenumbers>=9.0.44",  # for two_factor.plugins.phonenumber, the extra of django-two-factor-auth wants <8.99
     "pillow>=13.0.0",  # ImageField
     "psycopg2-binary>=2.9.13",
