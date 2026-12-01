@@ -82,7 +82,7 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": true,
-                        "expr": "rate(nginx_vts_main_connections{instance=~\"$instance\", status=~\"active|writing|reading\"}[$__rate_interval])",
+                        "expr": "nginx_vts_main_connections{instance=~\"$instance\", status=~\"active|reading|writing|waiting\"}",
                         "format": "time_series",
                         "interval": "",
                         "intervalFactor": 2,
@@ -121,7 +121,7 @@
               },
               "fieldConfig": {
                 "defaults": {
-                  "unit": "reqps",
+                  "unit": "short",
                   "min": 0,
                   "thresholds": {
                     "mode": "absolute",
@@ -171,7 +171,8 @@
                 "overrides": []
               }
             }
-          }
+          },
+          "description": "The connections nginx has open, by state: active, the sum of the others; reading the request; writing the response; waiting for the next request of a keep-alive connection."
         }
       },
       "panel-10": {
