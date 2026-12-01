@@ -145,7 +145,6 @@ export interface Product {
   images: ProductImage[]
   kind?: Array<number>
   categories: Array<CategoryBrief>
-  tags: string
   service_life: number
   warranty: number
   extended_warranty: string
