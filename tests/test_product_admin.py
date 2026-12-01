@@ -1,21 +1,26 @@
 """
-The product admin beyond what Django does: saving a product, the list of products and how categories are
-labelled. See settings.py on how to run.
+The product admin beyond what Django does: saving a product, the list of products, how categories are labelled and
+copying a product. See settings.py on how to run.
 """
 import json
+import shutil
+import tempfile
 from unittest import mock
 
 from django.contrib.admin.sites import site as admin_site
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.contrib.sessions.backends.db import SessionStore
 from django.contrib.sites.models import Site
+from django.core.files.base import ContentFile
+from django.db import connection
 from django.forms.utils import ErrorDict
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import path
 from django.utils import timezone
 
 from shop.admin.forms import ProductAdminForm
-from shop.models import Category, Currency, ImportRun, Integration, Product, ProductSet, ShopUser, Stock, Supplier
+from shop.models import Category, Currency, ImportRun, Integration, Product, ProductImage, ProductSet, ShopUser, Stock, \
+    Supplier
 from shop.tasks.workflow import post_update_product
 
 from .clients import add_storefront_key, count_queries
@@ -161,3 +166,60 @@ class ImportGuardTests(TestCase):
         self.assertEqual(self.clean(), ['Сохранение невозможно во время импорта склада, попробуйте позже.'])
         ImportRun.objects.filter(pk=run.pk).update(started_at=timezone.now() - ImportRun.STALE)
         self.assertEqual(self.clean(), [])  # its worker died
+
+
+@override_settings(ROOT_URLCONF=__name__)
+class CloneTests(TestCase):
+    """ A copy of a product under a new code, made in a popup """
+
+    def setUp(self):
+        add_marketplace_sites()
+        with connection.cursor() as cursor:  # the fixtures give products their ids
+            cursor.execute("SELECT setval(pg_get_serial_sequence('shop_product', 'id'), 100)")
+        media = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, media)
+        patcher = override_settings(MEDIA_ROOT=media)
+        patcher.enable()
+        self.addCleanup(patcher.disable)
+        self.product = add_product(1, title='Janome')
+        self.staff = ShopUser.objects.create(phone='+79990000000', is_staff=True, is_superuser=True)
+
+    def clone(self, code='copy'):
+        request = RequestFactory().post('/', {'product_code': code})
+        request.user = self.staff
+        request.user.is_verified = lambda: True  # passed the second factor, as OTPMiddleware tells the admin site
+        request._dont_enforce_csrf_checks = True
+        request.session = SessionStore()
+        request._messages = FallbackStorage(request)
+        response = admin_site._registry[Product].clone_form(request, self.product.pk)
+        return response.render() if hasattr(response, 'render') else response
+
+    def test_product_without_images(self):
+        self.assertIn(b'dismissPopupAndReload', self.clone().content)
+        copy = Product.objects.get(code='copy')
+        self.assertEqual((copy.title, copy.image.name, copy.big_image.name), ('Janome', '', ''))
+
+    def test_images_are_copied_and_missing_files_skipped(self):
+        self.product.image.save('janome.png', ContentFile(b'image'))
+        self.product.big_image.save('janome-big.png', ContentFile(b'big'))
+        ProductImage(product=self.product, order=1).image.save('side.png', ContentFile(b'side'))
+        gone = ProductImage(product=self.product, order=2)
+        gone.image.save('gone.png', ContentFile(b'gone'))
+        gone.image.storage.delete(gone.image.name)
+        self.assertIn(b'dismissPopupAndReload', self.clone().content)
+        copy = Product.objects.get(code='copy')
+        self.assertEqual((copy.image.read(), copy.big_image.read()), (b'image', b'big'))
+        self.assertNotEqual(copy.image.name, self.product.image.name)
+        self.assertEqual([image.image.read() for image in copy.images.order_by('order')], [b'side'])
+
+    def test_failed_copy_leaves_nothing(self):
+        ProductImage(product=self.product, order=1).image.save('side.png', ContentFile(b'side'))
+        # fails once the copy is saved, at its gallery
+        with mock.patch('shop.admin.product.ProductImage', side_effect=RuntimeError('broken')):
+            response = self.clone()
+        self.assertIn('broken', response.content.decode())
+        self.assertFalse(Product.objects.filter(code='copy').exists())
+
+    def test_code_taken(self):
+        self.assertIn('Товар с таким кодом уже существует', self.clone(self.product.code).content.decode())
+        self.assertEqual(Product.objects.count(), 1)

@@ -4,6 +4,7 @@ import os
 from urllib.parse import quote
 
 from django.forms import TextInput
+from django.db import transaction
 from django.db.models import PositiveSmallIntegerField, PositiveIntegerField, \
     DecimalField, FloatField, ImageField, Prefetch, Q
 from django.conf import settings
@@ -568,6 +569,44 @@ class ProductAdmin(TaggedBaseModelAdminMixin, ImportExportMixin, SortableAdminBa
         }
         return TemplateResponse(request, 'admin/shop/product/stock_correction.html', context)
 
+    @staticmethod
+    def clone_product(product, code):
+        """ Makes the product a copy of itself under the code, with its relations, tags and the images it has """
+        # remember relations
+        old_kind = product.kind.all()
+        old_categories = product.categories.all()
+        old_sales_actions = product.sales_actions.all()
+        old_related = product.related.all()
+        old_constituents = product.constituents.all()
+        # not product.tags: tagulous keeps that manager, bound to this product, for the copy
+        old_tags = list(Tag.objects.filter(products=product))
+        old_image = product.image
+        old_big_image = product.big_image
+        old_images = list(product.images.all())
+        # clone object
+        product.image = None
+        product.big_image = None
+        product.pk = None
+        product._state.adding = True
+        product.code = code
+        product.save()
+        product.kind.set(old_kind)
+        product.categories.set(old_categories)
+        product.sales_actions.set(old_sales_actions)
+        product.related.set(old_related)
+        product.constituents.set(old_constituents)
+        product.tags.add(*old_tags)
+        # copy the images there are: a field may be empty, or name a file that is gone
+        for field, old in (('image', old_image), ('big_image', old_big_image)):
+            if old and old.storage.exists(old.name):
+                getattr(product, field).save(os.path.basename(old.name), old)
+        for image in old_images:
+            if image.image and image.image.storage.exists(image.image.name):
+                product_image = ProductImage(product=product, order=image.order)
+                product_image.image.save(os.path.basename(image.image.name), image.image)
+                product_image.save()
+        return product
+
     def clone_form(self, request, id):
         product = permitted_object(self, request, id)
         if not self.has_add_permission(request):
@@ -586,37 +625,10 @@ class ProductAdmin(TaggedBaseModelAdminMixin, ImportExportMixin, SortableAdminBa
                     if other_product:
                         form.add_error('product_code', "Товар с таким кодом уже существует")
                     else:
-                        # remember relations
-                        old_kind = product.kind.all()
-                        old_categories = product.categories.all()
-                        old_sales_actions = product.sales_actions.all()
-                        old_related = product.related.all()
-                        old_constituents = product.constituents.all()
-                        # not product.tags: tagulous keeps that manager, bound to this product, for the copy
-                        old_tags = list(Tag.objects.filter(products=product))
-                        old_image = product.image
-                        old_big_image = product.big_image
-                        old_images = list(product.images.all())
-                        # clone object
-                        product.image = None
-                        product.big_image = None
-                        product.pk = None
-                        product._state.adding = True
-                        product.code = product_code
-                        product.save()
-                        product.kind.set(old_kind)
-                        product.categories.set(old_categories)
-                        product.sales_actions.set(old_sales_actions)
-                        product.related.set(old_related)
-                        product.constituents.set(old_constituents)
-                        product.tags.add(*old_tags)
-                        # copy images
-                        product.image.save(os.path.basename(old_image.path), old_image)
-                        product.big_image.save(os.path.basename(old_big_image.path), old_big_image)
-                        for image in old_images:
-                            product_image = ProductImage(product=product, order=image.order)
-                            product_image.image.save(os.path.basename(image.image.path), image.image)
-                            product_image.save()
+                        # The copy is whole or not made at all. Image files it saved before a failure stay, for
+                        # cleanup_product_images to delete.
+                        with transaction.atomic():
+                            self.clone_product(product, product_code)
 
                         return HttpResponse('<!DOCTYPE html><html><head><title></title></head><body>'
                                             '<script type="text/javascript">opener.dismissPopupAndReload(window);</script>'
