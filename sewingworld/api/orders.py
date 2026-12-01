@@ -22,12 +22,14 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema, extend_schema_view, inline_serializer, OpenApiParameter, OpenApiResponse, \
     PolymorphicProxySerializer
 
+from integrations.yookassa.tasks import find_receipt
 from integrations.yookassa.views import payment as yookassa_payment
 
 from constance import config
 
-from shop.models import Basket, Contractor, Order, OrderItem, ShopUser, Serial
+from shop.models import Basket, Contractor, Order, OrderItem, PosTerminal, ShopUser, Serial
 from shop.tasks.user_interaction import notify_user_order_new_sms, notify_user_order_new_mail
+from shop.tasks.workflow import update_order
 
 from sewingworld.serializers.common import validation_error_serializer
 from sewingworld.serializers.orders import OrderListSerializer, OrderSerializer, OrderActionSerializer, \
@@ -176,11 +178,15 @@ class OrderViewSet(viewsets.ModelViewSet):
             excludes['status__in'] = [Order.STATUS_DONE, Order.STATUS_FINISHED, Order.STATUS_CANCELED]
         queryset = Order.objects.order_by('-id').filter(**filters).exclude(**excludes)
         # the totals and prices of items look up the order's site profile, and the prices of the products
-        if self.action == 'list' or self.reads_all():  # the full order has ids of related objects
+        if self.reads_all():  # the full order has ids of related objects
             queryset = queryset.select_related('site__profile').prefetch_related('items')
+        elif self.action == 'list':  # the receipt link looks up the terminals, see PosTerminal.order_receipt_url()
+            queryset = queryset.select_related('site__profile', 'seller', 'courier__pos_terminal').prefetch_related(
+                'items', 'seller__posterminal_set')
         elif self.action == 'retrieve':
-            queryset = queryset.select_related('site__profile', 'store__city__country').prefetch_related(
-                Prefetch('items', queryset=OrderItem.objects.select_related('product').prefetch_related('product__site_prices'))
+            queryset = queryset.select_related('site__profile', 'store__city__country', 'seller', 'courier__pos_terminal').prefetch_related(
+                Prefetch('items', queryset=OrderItem.objects.select_related('product').prefetch_related('product__site_prices')),
+                'seller__posterminal_set'
             )
         return queryset
 
@@ -333,6 +339,36 @@ class OrderViewSet(viewsets.ModelViewSet):
             'images': bill_images(seller),
         })
         return Response(html)
+
+    @extend_schema(
+        description='The receipt of a paid order of the caller\'s at the fiscal data operator, as its `receipt_url`. '
+                    'When the order doesn\'t have it yet, it is looked up at YooKassa, and kept once registered.',
+        responses={
+            200: OpenApiResponse(
+                response={
+                    'type': 'object',
+                    'properties': {
+                        'url': {'type': 'string', 'nullable': True},
+                    },
+                    'required': ['url'],
+                }
+            ),
+            403: FORBIDDEN,
+            404: NOT_FOUND,
+        },
+    )
+    @action(detail=True, methods=['get'])
+    def receipt(self, request, pk=None):
+        order = self.get_object()
+        url = PosTerminal.order_receipt_url(order)
+        if url is None and order.paid:
+            # as integrations.yookassa.views.receipt, for the receipt that get_receipt() still waits for: nothing to
+            # look up without a YooKassa payment
+            fiscal = find_receipt(order)
+            if fiscal is not None and fiscal['registration'] == 'succeeded':
+                update_order.delay(order.pk, {'meta': {'fiscalInfo': fiscal}})
+                url = PosTerminal.order_receipt_url(order, fiscal)
+        return Response({'url': url})
 
     @extend_schema(
         request=None,

@@ -19,10 +19,11 @@ from yookassa.domain.exceptions.bad_request_error import BadRequestError
 from yookassa.domain.response import PaymentResponse, ReceiptListResponse
 
 from sewingworld.models import SiteProfile
-from shop.models import Contractor, Order, ShopUser
+from shop.models import Contractor, Order, PosTerminal, ShopUser
 from integrations.yookassa import configure_yookassa, views
 from integrations.yookassa.tasks import get_receipt
 
+from .clients import StorefrontClient, add_storefront_key, signed_in
 from .fixtures import add_marketplace_sites, add_product
 
 PREFIX = '/integrations/yookassa/'
@@ -270,6 +271,7 @@ FISCAL_INFO = {
     'providerId': 'provider', 'fnNumber': '9288000100115785', 'date': '2026-11-30T10:00:00.000Z', 'checkType': 'payment',
     'fnDocMark': '2617603921', 'fnDocNumber': '3986', 'registration': 'succeeded',
 }
+TAXCOM_URL = 'https://receipt.taxcom.ru/v01/show?fp=2617603921&s=701'
 
 
 class ReceiptViewTests(Base):
@@ -277,7 +279,7 @@ class ReceiptViewTests(Base):
 
     def setUp(self):
         super().setUp()
-        self.receipts = self.enterContext(mock.patch('integrations.yookassa.views.Receipt'))
+        self.receipts = self.enterContext(mock.patch('integrations.yookassa.tasks.Receipt'))
         self.receipts.list.return_value = receipts()
         self.update = self.enterContext(mock.patch('integrations.yookassa.views.update_order'))
 
@@ -312,6 +314,14 @@ class ReceiptViewTests(Base):
                 self.assertEqual((response.status_code, response.json()), (200, {}))
         self.update.delay.assert_not_called()
 
+    def test_receipt_not_registered_yet_is_not_kept(self):
+        """ The order's receipt link is made of the kept data: get_receipt() keeps it once registered """
+        Order.objects.filter(pk=self.order.pk).update(meta={'yookassa': 'p1'})
+        self.receipts.list.return_value = receipts('pending')
+        response = self.get()
+        self.assertEqual(response.json()['registration'], 'pending')
+        self.update.delay.assert_not_called()
+
     def test_order_of_another_user(self):
         other = Order.objects.create(user=ShopUser.objects.create(phone='+79160000000'), site=self.site, seller=self.seller,
                                      meta={'yookassa': 'p1'})
@@ -322,6 +332,62 @@ class ReceiptViewTests(Base):
         self.client.logout()
         self.assertEqual(self.get().status_code, 302)
         self.receipts.list.assert_not_called()
+
+
+class ReceiptApiTests(Base):
+    """ The order page's link to the receipt, looked up at YooKassa while the order doesn't keep it """
+
+    def setUp(self):
+        super().setUp()
+        add_storefront_key()
+        self.client = signed_in(self.user)
+        self.receipts = self.enterContext(mock.patch('integrations.yookassa.tasks.Receipt'))
+        self.receipts.list.return_value = receipts()
+        self.update = self.enterContext(mock.patch('sewingworld.api.orders.update_order'))
+        PosTerminal.objects.create(id='online', seller=self.seller, fiscal_operator=PosTerminal.OPERATOR_TAXCOM)
+
+    def get(self, order=None, **meta):
+        order = order or self.order
+        Order.objects.filter(pk=order.pk).update(paid=meta.pop('paid', True), meta=meta or None)
+        return self.client.get(f'/api/v0/orders/{order.pk}/receipt/')
+
+    def test_kept_receipt(self):
+        response = self.get(fiscalInfo={**FISCAL_INFO, 'sum': 701}, yookassa='p1')
+        self.assertEqual(response.json(), {'url': TAXCOM_URL})
+        self.receipts.list.assert_not_called()
+        self.update.delay.assert_not_called()
+
+    def test_looked_up_and_kept(self):
+        response = self.get(yookassa='p1')
+        self.assertEqual(response.json(), {'url': TAXCOM_URL})
+        self.receipts.list.assert_called_once_with({'payment_id': 'p1'})
+        self.assertEqual(self.account(), ('site-shop', 'site-key'))
+        self.update.delay.assert_called_once_with(self.order.pk, {'meta': {'fiscalInfo': {**FISCAL_INFO, 'sum': 701}}})
+
+    def test_none_yet(self):
+        for name, meta, listed in (
+            ('not registered', {'yookassa': 'p1'}, receipts('pending')),
+            ('no receipt', {'yookassa': 'p1'}, ReceiptListResponse({'type': 'list', 'items': []})),
+        ):
+            with self.subTest(name):
+                self.receipts.list.return_value = listed
+                self.assertEqual(self.get(**meta).json(), {'url': None})
+        self.update.delay.assert_not_called()
+
+    def test_nothing_to_look_up(self):
+        for name, meta in (('no payment', {}), ('unpaid', {'yookassa': 'p1', 'paid': False})):
+            with self.subTest(name):
+                self.assertEqual(self.get(**meta).json(), {'url': None})
+        self.receipts.list.assert_not_called()
+
+    def test_order_of_another_user(self):
+        other = Order.objects.create(user=ShopUser.objects.create(phone='+79160000000'), site=self.site, seller=self.seller)
+        self.assertEqual(self.get(other, yookassa='p1').status_code, 404)
+        self.receipts.list.assert_not_called()
+
+    def test_anonymous(self):
+        response = StorefrontClient().get(f'/api/v0/orders/{self.order.pk}/receipt/')
+        self.assertEqual(response.status_code, 403)
 
 
 class ReceiptTaskTests(Base):

@@ -15,7 +15,14 @@ from django.test import TestCase
 from shop.models import Contractor, Courier, Order, PosTerminal, ShopUser
 from shop.tasks.integrations import ModulPOSError, delete_modulpos_order
 
-RECEIPT = {'fnNumber': '7380440903283577', 'fnDocNumber': '2018'}
+# The fiscal data of a cash document as ModulPOS gives it (the values are made up): order.meta['fiscalInfo'] keeps it as
+# it is, see test_receipt_url.py for what receipt links need of it
+RECEIPT = {
+    'checkNumber': 12, 'checkType': 'SALE', 'date': '2026-11-30T12:00:00+03:00', 'fnDocMark': 3921617603,
+    'fnDocNumber': 2018, 'fnNumber': '7380440903283577', 'kktNumber': '0001234567012345',
+    'physicalAddress': 'Москва', 'qr': 't=20261130T1200&s=20500.00&fn=7380440903283577&i=2018&fp=3921617603&n=1',
+    'shiftNumber': 34, 'sum': 20500.0,
+}
 
 
 def answer(data):

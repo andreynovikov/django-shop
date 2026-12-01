@@ -26,7 +26,7 @@ from more_admin_filters import ChoicesDropdownFilter, RelatedDropdownFilter
 from constance import config
 
 from shop import order_lock
-from shop.models import ShopUserManager, ShopUser, Supplier, Order, OrderItem, Box, Contractor
+from shop.models import ShopUserManager, ShopUser, Supplier, Order, OrderItem, Box, Contractor, PosTerminal
 from shop.tasks.user_interaction import send_message
 
 from .forms import WarrantyCardPrintForm, OrderAdminForm, OrderCombineForm, \
@@ -195,16 +195,10 @@ class OrderAdmin(admin.ModelAdmin):
     def combined_payment(self, obj):
         style = ''
         checkmark = ''
-        if obj.paid and obj.has_fiscal:
+        receipt_url = PosTerminal.order_receipt_url(obj)
+        if receipt_url:
             style = '--c: green'
-            fiscal = obj.meta['fiscalInfo']
-            # receipts of the later orders are at 1-OFD, of the earlier ones at Taxcom
-            if obj.id > 152982:  # TODO: move to order.seller
-                checkmark = format_html('<a href="https://consumer.1-ofd.ru/ticket?s={}&fn={}&i={}&fp={}&n=1" target="_blank" class="sw-c" style="--c: green"><i class="ti ti-receipt"></i></a>',
-                                        fiscal['sum'], fiscal['fnNumber'], fiscal['fnDocNumber'], fiscal['fnDocMark'])
-            else:
-                checkmark = format_html('<a href="https://receipt.taxcom.ru/v01/show?fp={}&s={}" target="_blank" class="sw-c" style="--c: green"><i class="ti ti-receipt"></i></a>',
-                                        fiscal['fnDocMark'], fiscal['sum'])
+            checkmark = format_html('<a href="{}" target="_blank" class="sw-c" style="--c: green"><i class="ti ti-receipt"></i></a>', receipt_url)
         elif obj.paid:
             style = '--c: green'
             checkmark = mark_safe('<span class="sw-c" style="--c: green"><i class="ti ti-check"></i></span>')
@@ -287,8 +281,9 @@ class OrderAdmin(admin.ModelAdmin):
 
     list_display = ['order_name', 'name_and_phone', 'city', 'total_cost', 'combined_payment', 'combined_delivery',
                     'colored_status', 'status1c', 'combined_comments']
-    # what the columns read of each order, the site's profile and the integration for its title; the items for its total are prefetched
-    list_select_related = ['site__profile', 'user', 'manager', 'owner', 'integration', 'courier']
+    # what the columns read of each order, the site's profile and the integration for its title, the terminals for its receipt;
+    # the items for its total and the seller's terminals are prefetched
+    list_select_related = ['site__profile', 'user', 'manager', 'owner', 'integration', 'courier__pos_terminal', 'seller']
     readonly_fields = ['id', 'shop_name', 'credit_notice', 'total', 'delivery_barcode', 'products_price', 'created', 'link_to_user', 'link_to_orders', 'user_bonuses', 'pos_status',
                        'delivery_size_length', 'delivery_size_width', 'delivery_size_height']  # these fields are disabled for massadmin
     list_filter = [OrderStatusListFilter, ('site', RelatedDropdownFilter), ('integration', OrderIntegrationFilter), ('created', PastDateRangeFilter),
@@ -360,7 +355,7 @@ class OrderAdmin(admin.ModelAdmin):
 
     def get_queryset(self, request):
         # the items make the total of the list and the documents of the actions; each one's order is the one prefetched
-        qs = super().get_queryset(request).prefetch_related('items')
+        qs = super().get_queryset(request).prefetch_related('items', 'seller__posterminal_set')
         # staff with the St Petersburg permission see the orders of its sites only
         if not request.user.is_superuser and request.user.has_perm('shop.change_order_spb'):
             qs = qs.filter(site__in=[6, 14])

@@ -34,6 +34,21 @@ def fiscal_info(receipt):
     }
 
 
+def find_receipt(order):
+    """
+    The fiscal data of the receipt of the order's YooKassa payment (order.meta['yookassa']), registered or not, or None
+    when it has no payment or YooKassa no receipt of it
+    """
+    payment_id = (order.meta or {}).get('yookassa')
+    if not payment_id:
+        return None
+    configure_yookassa(order)
+    receipts = Receipt.list({'payment_id': payment_id})
+    if not receipts.items:
+        return None
+    return fiscal_info(receipts.items[0])
+
+
 @shared_task(bind=True, autoretry_for=(EnvironmentError, DatabaseError), retry_backoff=60, retry_jitter=False)
 def get_receipt(self, order_id, payment_id):
     """ Saves the fiscal data of the payment's receipt in order.meta, once YooKassa has registered it """

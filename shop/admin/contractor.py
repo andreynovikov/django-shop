@@ -14,6 +14,6 @@ class ContractorAdmin(admin.ModelAdmin):
 
 @admin.register(PosTerminal)
 class PosTerminalAdmin(admin.ModelAdmin):
-    list_display = ['id', 'seller']
+    list_display = ['id', 'seller', 'fiscal_operator']
     ordering = ['id']
     form = PosTerminalAdminForm

@@ -12,7 +12,7 @@ from django.views.decorators.http import require_POST
 from django.views.decorators.csrf import csrf_exempt
 from django.shortcuts import get_object_or_404
 
-from yookassa import Payment, Receipt
+from yookassa import Payment
 from yookassa.domain.exceptions.api_error import ApiError
 from yookassa.domain.notification import WebhookNotification
 
@@ -22,7 +22,7 @@ from shop.models import Order, ShopUser
 from shop.tasks.workflow import update_order
 
 from . import configure_yookassa
-from .tasks import fiscal_info, get_receipt
+from .tasks import find_receipt, get_receipt
 
 
 logger = logging.getLogger('yookassa')
@@ -190,22 +190,12 @@ def receipt(request, order_id):
         """ This is not the user's order, someone tries to hack us """
         return HttpResponseForbidden()
 
-    if not order.meta:
+    fiscal = find_receipt(order)
+    if fiscal is None:
         return JsonResponse({})
-
-    payment_id = order.meta.get('yookassa')
-    if not payment_id:
-        return JsonResponse({})
-
-    configure_yookassa(order)
-
-    receipts = Receipt.list({'payment_id': payment_id})
-
-    if not receipts.items:
-        return JsonResponse({})
-
-    # Unlike get_receipt(), it doesn't wait for the receipt to be registered
-    fiscal = fiscal_info(receipts.items[0])
-    update_order.delay(order.pk, {'meta': {'fiscalInfo': fiscal}})
+    # Unlike get_receipt(), it doesn't wait for the receipt to be registered; only a registered one is kept, as the
+    # order's receipt link is made of it
+    if fiscal['registration'] == 'succeeded':
+        update_order.delay(order.pk, {'meta': {'fiscalInfo': fiscal}})
 
     return JsonResponse(fiscal)

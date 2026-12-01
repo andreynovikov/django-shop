@@ -17,12 +17,15 @@ from rest_framework.authtoken.models import Token
 from yookassa import Configuration
 
 from sewingworld.models import SiteProfile
-from shop.models import Basket, Contractor, Integration, Order, Product, ProductSet, Serial, ShopUser
+from shop.models import Basket, Contractor, Courier, Integration, Order, PosTerminal, Product, ProductSet, Serial, ShopUser
 
 from .clients import StorefrontClient, add_storefront_key, api_reader, count_queries, signed_in, token_client
 from .fixtures import add_marketplace_sites, add_product
 
 PHONE = '+79161234567'
+# the fiscal data of a ModulPOS cash document (no registration status), and its receipt at Taxcom
+FISCAL_INFO = {'sum': 20500.0, 'fnNumber': '7380440903283577', 'fnDocNumber': 2018, 'fnDocMark': 3921617603}
+TAXCOM_URL = 'https://receipt.taxcom.ru/v01/show?fp=3921617603&s=20500.0'
 
 
 class Shop:
@@ -86,10 +89,18 @@ class ListTests(Base):
         self.assertEqual(StorefrontClient().get('/api/v0/orders/').status_code, 403)
 
     def test_queries_do_not_grow_with_the_orders(self):
+        # paid with receipts of a courier's terminal and of the seller's, which the receipt links look up
+        courier = Courier.objects.create(name='Курьер', pos_terminal=PosTerminal.objects.create(
+            id='courier', seller=Contractor.objects.create(code='courier', name='ИП Курьер'),
+            fiscal_operator=PosTerminal.OPERATOR_TAXCOM))
+        PosTerminal.objects.create(id='online', seller=self.seller, fiscal_operator=PosTerminal.OPERATOR_1OFD)
+
         def add_order():
-            order = self.order()
+            order = self.order(courier=courier)
             order.items.create(product=self.machine, product_price=20000)
             order.items.create(product=self.needles, product_price=300, quantity=2)
+            fiscal = {**FISCAL_INFO, 'registration': 'succeeded'} if order.id % 2 else FISCAL_INFO
+            Order.objects.filter(pk=order.pk).update(paid=True, meta={'fiscalInfo': fiscal})
             return order
 
         def queries():
@@ -102,7 +113,19 @@ class ListTests(Base):
             add_order()
         order.items.create(product=add_product(3), product_price=100)
         self.assertEqual(queries(), few)
-        self.assertEqual(self.client.get('/api/v0/orders/').json()['results'][-1]['total'], 20700)
+        results = self.client.get('/api/v0/orders/').json()['results']
+        self.assertEqual(results[-1]['total'], 20700)
+        self.assertEqual({result['receipt_url'].split('?')[0] for result in results},
+                         {'https://consumer.1-ofd.ru/ticket', 'https://receipt.taxcom.ru/v01/show'})
+
+    def test_receipt_link(self):
+        PosTerminal.objects.create(id='online', seller=self.seller, fiscal_operator=PosTerminal.OPERATOR_TAXCOM)
+        paid, unpaid = self.order(), self.order()
+        Order.objects.filter(pk__in=[paid.pk, unpaid.pk]).update(meta={'fiscalInfo': FISCAL_INFO})
+        Order.objects.filter(pk=paid.pk).update(paid=True)
+        results = self.client.get('/api/v0/orders/').json()['results']
+        self.assertEqual([(result['id'], result['receipt_url']) for result in results],
+                         [(unpaid.id, None), (paid.id, TAXCOM_URL)])
 
 
 class RetrieveTests(Base):
@@ -112,6 +135,13 @@ class RetrieveTests(Base):
         data = self.client.get(f'/api/v0/orders/{order.id}/').json()
         self.assertEqual((data['total'], data['status_text'], data['payment_text']), (40500, 'новый заказ', 'банковская карта'))
         self.assertEqual([(item['product']['id'], item['quantity'], item['price']) for item in data['items']], [(1, 2, 40000)])
+
+    def test_receipt_link(self):
+        order = self.order()
+        self.assertIsNone(self.client.get(f'/api/v0/orders/{order.id}/').json()['receipt_url'])
+        PosTerminal.objects.create(id='online', seller=self.seller, fiscal_operator=PosTerminal.OPERATOR_TAXCOM)
+        Order.objects.filter(pk=order.pk).update(paid=True, meta={'fiscalInfo': FISCAL_INFO})
+        self.assertEqual(self.client.get(f'/api/v0/orders/{order.id}/').json()['receipt_url'], TAXCOM_URL)
 
     def test_order_of_another_user(self):
         order = self.order(user=ShopUser.objects.create(phone='+79160000000'))
