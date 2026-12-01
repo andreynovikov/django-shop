@@ -6,6 +6,7 @@ from django import forms
 from django.db import transaction
 from django.db.models import TextField, PositiveSmallIntegerField, PositiveIntegerField, DecimalField
 from django.contrib import admin, messages
+from django.contrib.admin.utils import display_for_value
 from django.http import HttpResponse, HttpResponseNotAllowed, HttpResponseRedirect, JsonResponse
 from django.template.loader import get_template
 from django.template.response import TemplateResponse
@@ -335,7 +336,22 @@ class OrderAdmin(admin.ModelAdmin):
             if obj is None or obj.is_firm:
                 fieldsets[2][1]['fields'].extend(('firm_address', 'firm_details'))
             fieldsets[2][1]['fields'].append('user_tags')
+        if self.paid_with_receipt(obj):
+            fieldsets[0][1]['fields'][0][fieldsets[0][1]['fields'][0].index('paid')] = 'paid_receipt'
         return fieldsets
+
+    @staticmethod
+    def paid_with_receipt(obj):
+        """ A paid order with fiscal data: its payment can't be undone, the form shows paid_receipt in place of paid """
+        return bool(obj and obj.paid and obj.has_fiscal)
+
+    @admin.display(description='оплачен')
+    def paid_receipt(self, obj):
+        """ The receipt, as the list's payment column links to it, or the check mark while it has no link """
+        receipt_url = PosTerminal.order_receipt_url(obj)
+        if receipt_url:
+            return format_html('<a href="{}" target="_blank" class="sw-c" style="--c: green" title="Кассовый чек"><i class="ti ti-receipt"></i></a>', receipt_url)
+        return display_for_value(obj.paid, '', boolean=True)
 
     def get_formsets_with_inlines(self, request, obj=None):
         for inline in self.get_inline_instances(request, obj):
@@ -367,8 +383,8 @@ class OrderAdmin(admin.ModelAdmin):
             readonly_fields += ['site']
         # if obj and obj.integration and obj.integration.uses_api:
         #     readonly_fields += ['delivery_handing_date']
-        if obj and obj.paid and obj.meta and 'fiscalInfo' in obj.meta:
-            readonly_fields += ['paid']
+        if self.paid_with_receipt(obj):
+            readonly_fields += ['paid', 'paid_receipt']
         return readonly_fields
 
     def changelist_view(self, request, extra_context=None):

@@ -125,8 +125,4 @@ class PosTerminal(models.Model):
         if terminal is None and order.seller_id:
             terminals = sorted((t for t in order.seller.posterminal_set.all() if t.fiscal_operator), key=lambda t: t.id)
             terminal = terminals[0] if terminals else None
-        if terminal is not None:
-            return terminal.receipt_url(fiscal)
-        # TODO: remove once the terminals' operators are set in the admin: the receipts of the later orders are at 1-OFD,
-        # of the earlier ones at Taxcom
-        return cls.operator_receipt_url(cls.OPERATOR_1OFD if order.id > 152982 else cls.OPERATOR_TAXCOM, fiscal)
+        return terminal.receipt_url(fiscal) if terminal is not None else None

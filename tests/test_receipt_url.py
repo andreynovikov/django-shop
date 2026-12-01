@@ -36,7 +36,8 @@ class Base(TestCase):
         self.courier = Courier.objects.create(name='Курьер', pos_terminal=terminal)
 
     def order(self, fiscal=YOOKASSA, paid=True, **fields):
-        order = Order.objects.create(user=self.user, site=Site.objects.get_current(), seller=self.seller, **fields)
+        fields.setdefault('seller', self.seller)
+        order = Order.objects.create(user=self.user, site=Site.objects.get_current(), **fields)
         Order.objects.filter(pk=order.pk).update(paid=paid, meta={'fiscalInfo': fiscal} if fiscal else None)
         return Order.objects.get(pk=order.pk)
 
@@ -74,18 +75,14 @@ class ReceiptUrlTests(Base):
         PosTerminal.objects.create(id='online', seller=self.seller, fiscal_operator=PosTerminal.OPERATOR_1OFD)
         self.assertEqual(self.url(self.order(fiscal=None), YOOKASSA), OFD.format(**YOOKASSA))
 
-    def test_without_operators_the_order_number_decides(self):
-        # TODO: remove with the fallback in PosTerminal.order_receipt_url()
-        order = self.order()
-        for order_id, expected in ((152983, OFD), (152982, TAXCOM)):
-            with self.subTest(order_id=order_id):
-                order.id = order_id
-                self.assertEqual(self.url(order), expected.format(**YOOKASSA))
-
     def test_no_receipt(self):
-        PosTerminal.objects.create(id='online', seller=self.seller, fiscal_operator=PosTerminal.OPERATOR_1OFD)
+        terminal = PosTerminal.objects.create(id='online', seller=self.seller)
+        self.assertIsNone(self.url(self.order()), 'no operator')
+        terminal.fiscal_operator = PosTerminal.OPERATOR_1OFD
+        terminal.save()
         missing = {key: value for key, value in YOOKASSA.items() if key != 'fnDocMark'}
         for name, order in (
+            ('no seller', self.order(seller=None)),
             ('unpaid', self.order(paid=False)),
             ('no fiscal data', self.order(fiscal=None)),
             ('not registered yet', self.order({**YOOKASSA, 'registration': 'pending'})),
@@ -139,10 +136,14 @@ class FiscalContractTests(ModulPOSBase):
 class AdminTests(Base):
     """ The payment column of the admin's order list links to the receipt """
 
+    def setUp(self):
+        super().setUp()
+        self.model_admin = admin.site._registry[Order]
+        self.request = RequestFactory().get('/admin/shop/order/')
+        self.request.user = ShopUser.objects.create(phone='+79160000000', is_staff=True, is_superuser=True)
+
     def column(self, order):
-        model_admin = admin.site._registry[Order]
-        request = RequestFactory().get('/admin/shop/order/')
-        request.user = ShopUser.objects.create(phone='+79160000000', is_staff=True, is_superuser=True)
+        model_admin, request = self.model_admin, self.request
         # as the list reads it, with the related objects it selects
         queryset = model_admin.get_queryset(request).select_related(*model_admin.list_select_related)
         order = queryset.get(pk=order.pk)  # with its items and the seller's terminals prefetched
@@ -158,3 +159,34 @@ class AdminTests(Base):
         html = self.column(self.order({**YOOKASSA, 'registration': 'pending'}))
         self.assertIn('ti-check', html)
         self.assertNotIn('ti-receipt', html)
+
+    def form_fields(self, order):
+        """ The first row of the order form, and the fields of the form itself, which it builds of the rest """
+        fieldsets = self.model_admin.get_fieldsets(self.request, order)
+        form = self.model_admin.get_form(self.request, order)
+        return fieldsets[0][1]['fields'][0], set(form.base_fields)
+
+    def test_form_shows_the_receipt_in_place_of_paid(self):
+        PosTerminal.objects.create(id='online', seller=self.seller, fiscal_operator=PosTerminal.OPERATOR_TAXCOM)
+        order = self.order()
+        row, fields = self.form_fields(order)
+        self.assertIn('paid_receipt', row)
+        self.assertNotIn('paid', row)
+        self.assertNotIn('paid', fields)  # it can't be undone
+        url = TAXCOM.format(**YOOKASSA).replace('&', '&amp;')
+        self.assertIn(f'<a href="{url}" target="_blank"', self.model_admin.paid_receipt(order))
+
+    def test_form_check_mark_without_a_receipt_link(self):
+        order = self.order({**YOOKASSA, 'registration': 'pending'})
+        self.assertIn('paid_receipt', self.form_fields(order)[0])
+        html = self.model_admin.paid_receipt(order)
+        self.assertNotIn('ti-receipt', html)
+        self.assertIn('icon-yes', html)
+
+    def test_form_paid_checkbox_without_fiscal_data(self):
+        for order in (self.order(fiscal=None), self.order(fiscal=None, paid=False)):
+            with self.subTest(paid=order.paid):
+                row, fields = self.form_fields(order)
+                self.assertIn('paid', row)
+                self.assertNotIn('paid_receipt', row)
+                self.assertIn('paid', fields)
