@@ -62,7 +62,8 @@ class CleanupProductImagesTests(TestCase):
             ('products/test/p1/p1_1.jpg', 1), ('products/test/p1/p1_2.jpg', 2), ('products/test/p1/p1_10.jpg', 10),
         ])
         self.assertEqual(self.run_command()[-1], '0 files to link to 0 fields of 0 products, 0 unused, 0 kept for products '
-                                                 'whose linked files are missing. Run with --apply to link and delete them.')
+                                                 'whose linked files are missing, 0 files that products link to missing. '
+                                                 'Run with --apply to link and delete them.')
 
     def test_deletes_files_of_products_with_other_images(self):
         self.write('products/test/p2_AbCdEfG.jpg')  # an older upload, the name taken
@@ -121,9 +122,22 @@ class CleanupProductImagesTests(TestCase):
         self.write('products/test/p2.jpg')
         lines = self.run_command('--apply')
         self.assertIn('keep   products/test/p2.jpg: the image of p2 is missing: products/test/p2_lost.jpg', lines)
+        self.assertIn('missing products/test/p2_lost.jpg: image of p2', lines)
         self.assertIn('products/test/p2.jpg', self.files())
         self.pictured.refresh_from_db()
         self.assertEqual(self.pictured.image.name, 'products/test/p2_lost.jpg')
+
+    def test_lists_missing_files(self):
+        os.remove(os.path.join(self.media, 'products/test/p2/p2_1.jpg'))
+        os.remove(os.path.join(self.media, 'products/test/p2.b.jpg'))
+        Product.objects.filter(pk=1).update(big_image='products/test/p2.b.jpg')  # shares the file
+        lines = self.run_command('--apply')
+        self.assertEqual([line for line in lines if line.startswith('missing')], [
+            'missing products/test/p2.b.jpg: big image of p1, big image of p2',
+            'missing products/test/p2/p2_1.jpg: additional image of p2',
+        ])
+        self.assertTrue(lines[-1].endswith(', 2 files that products link to missing: linked and deleted.'), lines[-1])
+        self.assertEqual(self.pictured.images.count(), 1)  # left for the admin
 
     def test_refuses_to_apply_during_the_import(self):
         ImportRun.start('stocks.xml')

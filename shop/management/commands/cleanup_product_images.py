@@ -9,7 +9,8 @@ of the manufacturer it has then (see shop/models/product.py):
 A file of such a name is linked to the product of the code, in whichever manufacturer's folder: an image or a big
 image when the product has none, additional images, in the order of <n>, when it has none at all. Of several files
 for one field, the one in the folder of the product's manufacturer, then a .jpg, wins. A field that names a file
-missing from the disk counts as set, but the files that could replace it are kept.
+missing from the disk counts as set, but the files that could replace it are kept. Such missing files of the
+products' images are listed as well, for the products to get new ones in the admin.
 
 The other files are unused: of no product, of a product that has another image, or of no such name. A file stays
 when any file field links to it or any text does, as the file manager's "where used" finds them: '/products/...',
@@ -109,6 +110,19 @@ class Command(BaseCommand):
         for product_id, name in ProductImage.objects.values_list('product_id', 'image'):
             extras[product_id].append(name)
 
+        missing = defaultdict(list)  # {name: the images of products that it is}, of the files missing from the disk
+        codes = {}
+        for product in products.values():
+            codes[product.pk] = product.code
+            for field, what in (('image', 'image'), ('big_image', 'big image')):
+                name = getattr(product, field).name
+                if name and not exists(name):
+                    missing[name].append(f'{what} of {product.code}')
+        for product_id, images in extras.items():
+            for name in images:
+                if not exists(name):
+                    missing[name].append(f'additional image of {codes[product_id]}')
+
         candidates = defaultdict(list)  # {(product, field): [(folder, order, name)]}
         unused = {}  # {name: why}
         kept = {}  # {name: why}, of the files that would be unused
@@ -126,7 +140,7 @@ class Command(BaseCommand):
                 continue
             if field == 'images':
                 current = extras.get(product.pk, [])
-                if current and any(exists(other) for other in current):
+                if current and any(other not in missing for other in current):
                     unused[name] = f'{code} has other additional images'
                     continue
                 if current:
@@ -134,7 +148,7 @@ class Command(BaseCommand):
                     continue
             else:
                 current = getattr(product, field).name
-                if current and exists(current):
+                if current and current not in missing:
                     unused[name] = f'{code} has another {"big image" if field == "big_image" else "image"}, {current}'
                     continue
                 if current:
@@ -166,10 +180,13 @@ class Command(BaseCommand):
             self.stdout.write(f'keep   {name}: {why}')
         for name, why in sorted(unused.items()):
             self.stdout.write(f'unused {name}: {why}')
+        for name, images in sorted(missing.items()):
+            self.stdout.write(f'missing {name}: {", ".join(images)}')
 
         summary = (f'{sum(len(files) for _, _, files in links)} files to link to {len(links)} fields of '
                    f'{len({product.pk for product, _, _ in links})} products, {len(unused)} unused, '
-                   f'{len(kept)} kept for products whose linked files are missing')
+                   f'{len(kept)} kept for products whose linked files are missing, {len(missing)} files that products '
+                   f'link to missing')
         if not apply:
             self.stdout.write(f'{summary}. Run with --apply to link and delete them.')
             return
