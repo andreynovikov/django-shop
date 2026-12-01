@@ -81,24 +81,24 @@ def postpone_mail(task, order, since):
     return True
 
 
-@shared_task(name='shop.tasks.send_message', queue="priority", autoretry_for=(Exception,), default_retry_delay=60, retry_backoff=True)
+@shared_task(name='shop.tasks.send_message', autoretry_for=(Exception,), default_retry_delay=60, retry_backoff=True)
 def send_message(phone, message):
     return send_sms(phone, message)
 
 
-@shared_task(name='shop.tasks.send_password', queue="priority", autoretry_for=(Exception,), default_retry_delay=15, retry_backoff=True)
+@shared_task(name='shop.tasks.send_password', autoretry_for=(Exception,), default_retry_delay=15, retry_backoff=True)
 @sensitive_variables()  # the code is in the SMS text down the stack
 def send_password(phone, password):
     return send_sms(phone, "Код для доступа на сайт: %s" % password)
 
 
-@shared_task(name='shop.tasks.send_phone_code', queue="priority", autoretry_for=(Exception,), default_retry_delay=15, retry_backoff=True)
+@shared_task(name='shop.tasks.send_phone_code', autoretry_for=(Exception,), default_retry_delay=15, retry_backoff=True)
 @sensitive_variables()  # the code is in the SMS text down the stack
 def send_phone_code(phone, code):
     return send_sms(phone, "Код подтверждения телефона: %s" % code)
 
 
-@shared_task(name='shop.tasks.send_email_confirmation', queue="priority", autoretry_for=(Exception,), default_retry_delay=60, retry_backoff=True)
+@shared_task(name='shop.tasks.send_email_confirmation', autoretry_for=(Exception,), default_retry_delay=60, retry_backoff=True)
 def send_email_confirmation(user_id, email, site_id):
     """ The only mail to an address that is not confirmed yet: it carries just the link that confirms it """
     user = ShopUser.objects.filter(id=user_id).first()
@@ -120,7 +120,7 @@ def send_email_confirmation(user_id, email, site_id):
     )
 
 
-@shared_task(name='shop.tasks.notify_user_order_new_sms', queue="priority", autoretry_for=(Exception,), default_retry_delay=60, retry_backoff=True)
+@shared_task(name='shop.tasks.notify_user_order_new_sms', autoretry_for=(Exception,), default_retry_delay=60, retry_backoff=True)
 def notify_user_order_new_sms(order_id, password=None):
     order = Order.objects.get(id=order_id)
     site = get_site_for_order(order)

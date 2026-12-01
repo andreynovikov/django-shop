@@ -391,7 +391,7 @@ def get_integration_orders(self, account, target_site_id=None):
         lock.release()
 
 
-@shared_task(bind=True, queue='integrations', autoretry_for=(OSError, django.db.Error), retry_backoff=30, retry_backoff_max=300)
+@shared_task(bind=True, autoretry_for=(OSError, django.db.Error), retry_backoff=30, retry_backoff_max=300)
 @sensitive_variables()
 def sync_integration_order(self, integration_id, campaign_id, order_id):
     integration = Integration.objects.filter(pk=integration_id, enabled=True, uses_api=True).first()

@@ -18,6 +18,7 @@ from django.db.backends.utils import CursorWrapper
 from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
+from sewingworld.celery import app
 from sewingworld.telegram import MAX_LENGTH, TelegramError, send_html, send_message
 from shop import health
 from shop.models import HealthCheck, ImportRun, Order, ShopUser, Stock, Supplier
@@ -355,7 +356,7 @@ class ImportNoticeTests(TestCase):
 
     def test_import_runs_on_the_import_worker(self):
         """ Also when the admin queues it, as the deploy lets only that worker finish its task """
-        self.assertEqual(stocks.import1c.queue, stocks.IMPORT_QUEUE)
+        self.assertEqual(app.amqp.router.route({}, stocks.import1c.name)['queue'].name, stocks.IMPORT_QUEUE)
         self.assertGreaterEqual(ImportRun.STALE, ImportRun.TIME_LIMIT)
         self.assertLessEqual(ImportRun.STALE, timedelta(hours=1))
 

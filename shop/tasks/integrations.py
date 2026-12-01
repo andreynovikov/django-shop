@@ -187,7 +187,7 @@ def update_cbrf_currencies(self):
     return rate
 
 
-@shared_task(name='shop.tasks.create_modulpos_order', queue="integrations", bind=True, autoretry_for=(EnvironmentError, DatabaseError), retry_backoff=60, retry_jitter=False)
+@shared_task(name='shop.tasks.create_modulpos_order', bind=True, autoretry_for=(EnvironmentError, DatabaseError), retry_backoff=60, retry_jitter=False)
 def create_modulpos_order(self, order_id):
     """
     Puts the order on the ModulPOS terminal of its courier and keeps the document id in hidden_tracking_number.
@@ -274,7 +274,7 @@ def create_modulpos_order(self, order_id):
         raise self.retry(countdown=60 * 10, max_retries=12, exc=e)  # 10 minutes
 
 
-@shared_task(name='shop.tasks.delete_modulpos_order', queue="integrations", bind=True, autoretry_for=(EnvironmentError, DatabaseError), retry_backoff=60, retry_jitter=False)
+@shared_task(name='shop.tasks.delete_modulpos_order', bind=True, autoretry_for=(EnvironmentError, DatabaseError), retry_backoff=60, retry_jitter=False)
 def delete_modulpos_order(self, order_id):
     """
     Takes the order off its courier's ModulPOS terminal, keeping the fiscal receipt of a sale made on it in the

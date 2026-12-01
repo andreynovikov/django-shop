@@ -246,7 +246,7 @@ def get_integration_unfulfilled_orders(self, account, target_site_id=None):
             data['cursor'] = cursor
 
 
-@shared_task(bind=True, queue='integrations', autoretry_for=RETRYABLE_ERRORS, retry_backoff=30, retry_backoff_max=300)
+@shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, retry_backoff=30, retry_backoff_max=300)
 @sensitive_variables()
 def sync_integration_posting(self, integration_id, posting_number):
     integration = Integration.objects.filter(pk=integration_id, source_site__domain='ozon.ru', enabled=True).first()

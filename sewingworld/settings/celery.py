@@ -1,4 +1,49 @@
 CELERY_TASK_DEFAULT_QUEUE = 'default'
+# The queues of tasks that don't go to the default one, by task name: the workers' queues are shop.health.QUEUES. A
+# queue given when a task is sent wins over its route: the queue of a beat schedule entry (django_celery_beat's
+# PeriodicTask.queue, which is best left empty for the tasks listed here), the heartbeats of shop/health.py, and
+# import1c, which goes to the queue of the update_1c_stocks that downloaded its file.
+_TASK_QUEUES = {
+    'priority': [
+        'shop.tasks.notify_alerts',
+        'shop.tasks.notify_health',
+        'shop.tasks.notify_manager',
+        'shop.tasks.notify_manager_sms',
+        'shop.tasks.notify_manager_telegram',
+        'shop.tasks.notify_staff',
+        'shop.tasks.notify_user_order_new_sms',
+        'shop.tasks.post_update_products',
+        'shop.tasks.send_email_confirmation',
+        'shop.tasks.send_message',
+        'shop.tasks.send_password',
+        'shop.tasks.send_phone_code',
+        'shop.tasks.update_order',
+    ],
+    'integrations': [
+        'integrations.ozon.tasks.get_unfulfilled_orders',
+        'integrations.ozon.tasks.sync_integration_posting',
+        'integrations.wb.tasks.get_detached_orders',
+        'integrations.wb.tasks.get_new_orders',
+        'integrations.wb.tasks.get_order_statuses',
+        'integrations.wb.tasks.notify_integration_stocks',
+        'integrations.ym.tasks.get_orders',
+        'integrations.ym.tasks.notify_integration_stocks',
+        'integrations.ym.tasks.sync_integration_order',
+        'shop.tasks.create_modulpos_order',
+        'shop.tasks.delete_modulpos_order',
+    ],
+    'revalidation': [
+        'shop.tasks.post_update_product',
+        'shop.tasks.revalidate_nextjs',
+    ],
+    # Its worker finishes its task before a deploy restarts it, see "The import worker" in deploy/README.md
+    'import': [
+        'shop.tasks.count_stocks',
+        'shop.tasks.import1c',
+        'shop.tasks.update_1c_stocks',
+    ],
+}
+CELERY_TASK_ROUTES = {task: {'queue': queue} for queue, tasks in _TASK_QUEUES.items() for task in tasks}
 CELERY_ACCEPT_CONTENT = ['json']
 CELERY_TASK_SERIALIZER = 'json'
 CELERY_RESULT_SERIALIZER = 'json'

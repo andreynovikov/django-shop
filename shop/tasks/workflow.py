@@ -27,7 +27,7 @@ from shop.revalidation import revalidate_products
 log = logging.getLogger('shop')
 
 
-@shared_task(name='shop.tasks.update_order', bind=True, queue="priority", autoretry_for=(DatabaseError,), max_retries=12, retry_backoff=300, retry_jitter=False)
+@shared_task(name='shop.tasks.update_order', bind=True, autoretry_for=(DatabaseError,), max_retries=12, retry_backoff=300, retry_jitter=False)
 def update_order(self, order_id, data, append=None):
     """
     Sets order fields from data, {field: value}, for integrations and other tasks, and adds the lines of append,
@@ -131,7 +131,7 @@ class StorefrontUnavailable(Exception):
     pass
 
 
-@shared_task(name='shop.tasks.revalidate_nextjs', queue="revalidation", autoretry_for=(requests.RequestException, StorefrontUnavailable),
+@shared_task(name='shop.tasks.revalidate_nextjs', autoretry_for=(requests.RequestException, StorefrontUnavailable),
              max_retries=6, retry_backoff=60, retry_jitter=True)
 def revalidate_nextjs(domain, token, payload):
     """
@@ -151,14 +151,14 @@ def revalidate_nextjs(domain, token, payload):
     return result
 
 
-@shared_task(name='shop.tasks.post_update_product', queue="revalidation")
+@shared_task(name='shop.tasks.post_update_product')
 def post_update_product(product_id, origin):
     """ Saved in the admin: the search vector. The admin revalidates the product's pages itself, see save_model() """
     if origin == 'admin':
         Product.objects.get(pk=product_id).update_fts_vector()
 
 
-@shared_task(name='shop.tasks.post_update_products', queue="priority")
+@shared_task(name='shop.tasks.post_update_products')
 def post_update_products(product_ids):
     """ Products whose prices an import changed: their pages and lists show the new prices at once """
     revalidate_products(product_ids)

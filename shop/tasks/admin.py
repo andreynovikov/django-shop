@@ -24,7 +24,7 @@ from .common import get_default_site
 log = logging.getLogger('shop')
 
 
-@shared_task(name='shop.tasks.notify_manager', queue="priority", autoretry_for=(Exception,), default_retry_delay=60, retry_backoff=True)
+@shared_task(name='shop.tasks.notify_manager', autoretry_for=(Exception,), default_retry_delay=60, retry_backoff=True)
 def notify_manager(order_id):
     """ Mails the new order to the managers of its site, or of the main site when it has none """
     order = Order.objects.get(id=order_id)
@@ -55,7 +55,7 @@ def notify_manager(order_id):
 TELEGRAM_RETRY_FOR = timedelta(days=2)
 TELEGRAM_BACKOFF = 60  # seconds before the first retry, doubled for each next one
 TELEGRAM_BACKOFF_MAX = 1800  # seconds between retries at most
-TELEGRAM_TASK = {'bind': True, 'queue': 'priority', 'max_retries': None,
+TELEGRAM_TASK = {'bind': True, 'max_retries': None,
                  'expires': int(TELEGRAM_RETRY_FOR.total_seconds())}
 # Grafana's alerts are outdated sooner: the next one, or the state on its dashboards, tells more by then
 ALERTS_RETRY_FOR = timedelta(hours=6)
@@ -90,7 +90,7 @@ def notify_staff(self, text):
     return post_to_staff(self, text)
 
 
-@shared_task(name='shop.tasks.notify_alerts', bind=True, queue='priority', max_retries=None,
+@shared_task(name='shop.tasks.notify_alerts', bind=True, max_retries=None,
              expires=int(ALERTS_RETRY_FOR.total_seconds()))
 def notify_alerts(self, text, received=None):
     """
@@ -109,7 +109,7 @@ def notify_alerts(self, text, received=None):
     return post_to_staff(self, text, settings.TELEGRAM_ALERTS_CHAT, ALERTS_RETRY_FOR, parse_html=True)
 
 
-@shared_task(name='shop.tasks.notify_health', queue='priority', autoretry_for=(Exception,),
+@shared_task(name='shop.tasks.notify_health', autoretry_for=(Exception,),
              default_retry_delay=60, retry_backoff=True)
 def notify_health(notices, raised):
     """
@@ -136,7 +136,7 @@ def notify_manager_telegram(self, order_id):
     return post_to_staff(self, text)
 
 
-@shared_task(name='shop.tasks.notify_manager_sms', queue="priority", autoretry_for=(Exception,), default_retry_delay=60, retry_backoff=True)
+@shared_task(name='shop.tasks.notify_manager_sms', autoretry_for=(Exception,), default_retry_delay=60, retry_backoff=True)
 def notify_manager_sms(order_id, phone):
     return send_sms(phone, "Новый заказ №%s" % order_id)
 
