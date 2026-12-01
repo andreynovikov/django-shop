@@ -15,12 +15,17 @@ const nextConfig: NextConfig = {
   trailingSlash: true,
   output: 'standalone',
   images: {
+    // Media URLs end in ?v=<hash of the file>, so that caches fetch a replaced file again. A pattern made from
+    // a URL allows no query string, one without search allows any.
     remotePatterns: [
-      new URL('https://api.sewing-world.ru/media/**'),
-      new URL('https://www.sewing-world.ru/media/**'),
+      'https://api.sewing-world.ru',
+      'https://www.sewing-world.ru',
       // Media URLs are built from the backend host, e.g. a local Django in development
-      ...(process.env.API_SERVER ? [new URL(`${process.env.API_SERVER}/media/**`)] : []),
-    ],
+      ...(process.env.API_SERVER ? [process.env.API_SERVER] : []),
+    ].map(origin => {
+      const { protocol, hostname, port } = new URL(origin)
+      return { protocol: protocol.replace(/:$/, '') as 'http' | 'https', hostname, port, pathname: '/media/**' }
+    }),
   },
   async headers() {
     return [
