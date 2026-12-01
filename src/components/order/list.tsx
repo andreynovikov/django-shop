@@ -8,6 +8,7 @@ import { parseAsInteger, parseAsString, useQueryStates } from 'nuqs'
 
 import UserTopbar from '@/components/user/topbar'
 import OrderPaymentButton from '@/components/order/payment-button'
+import OrderReceiptLink from '@/components/order/receipt-link'
 import OrderStatusBadge from '@/components/order/status-badge'
 import PageSelector from '@/components/page-selector'
 import { PageLoading } from '@/components/loading'
@@ -131,6 +132,11 @@ export default function OrderList() {
                       {(order.status === STATUS_COLLECTED && !order.paid && (order.payment === PAYMENT_CARD || order.payment === PAYMENT_CREDIT)) && (
                         <span className="ps-2">
                           <OrderPaymentButton orderId={order.id} iconOnly />
+                        </span>
+                      )}
+                      {order.receipt_url && (
+                        <span className="ps-2">
+                          <OrderReceiptLink url={order.receipt_url} iconOnly />
                         </span>
                       )}
                     </td>

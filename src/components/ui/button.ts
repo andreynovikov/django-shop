@@ -1,7 +1,7 @@
 // Tailwind classes of Cartzilla's buttons, also for a link or a span that looks like one.
 // Classes added next to these must not set what they set: display, padding, font size, border, colors and shadow.
 
-const base = 'items-center border align-middle leading-normal whitespace-nowrap no-underline select-none transition-[color,background-color,border-color,box-shadow] duration-200 hover:no-underline focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-primary/25 disabled:pointer-events-none disabled:opacity-65'
+const base = 'items-center border whitespace-nowrap no-underline select-none transition-[color,background-color,border-color,box-shadow] duration-200 hover:no-underline focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-primary/25 disabled:pointer-events-none disabled:opacity-65'
 
 const variants = {
   'primary': 'border-primary bg-primary text-white hover:border-primary-hover hover:bg-primary-hover hover:text-white',
@@ -33,9 +33,14 @@ const sizes = {
   wide: 'rounded-md px-12 py-2.5 text-md', // a short label, e.g. - and + of a quantity
   lg: 'rounded-lg px-6 py-3 text-[1.0625rem]',
   icon: 'rounded-md p-2.5 text-md', // a square button with an icon only
-  'icon-sm': 'rounded-sm px-1 py-0 text-ms', // a small one in a table row
+  'icon-sm': 'rounded-sm px-1.5 py-[calc(.25em-1px)] text-sm', // an icon only button in a table row, see rowIconClass
   flush: 'rounded-md px-0 py-2.5 text-md', // a link button without side padding
 }
+
+// The icon of an icon-sm button. That button is laid out as the status badges in its row are (badgeClass with size 'sm'):
+// a line of text-sm without leading on the baseline, with their padding less its border, so that it is as high as they
+// are and level with them in any font and font size. The icon is in that line, over its padding as much as it is higher.
+export const rowIconClass = 'inline-block size-4 -my-[calc((1rem-1em)/2)] align-top'
 
 export type ButtonVariant = keyof typeof variants
 export type ButtonSize = keyof typeof sizes
@@ -48,5 +53,6 @@ export function buttonClass({ variant = 'primary', size = 'md', block = false, s
   shadow?: boolean,
   start?: boolean,
 } = {}) {
-  return `${block ? 'flex w-full' : 'inline-flex'} ${start ? 'justify-start text-start' : 'justify-center text-center'} ${base} ${variants[variant]} ${sizes[size]} ${shadow ? shadows[variant] ?? '' : ''}`
+  const layout = size === 'icon-sm' ? 'inline-block align-baseline leading-none' : `${block ? 'flex w-full' : 'inline-flex'} align-middle leading-normal`
+  return `${layout} ${start ? 'justify-start text-start' : 'justify-center text-center'} ${base} ${variants[variant]} ${sizes[size]} ${shadow ? shadows[variant] ?? '' : ''}`
 }
