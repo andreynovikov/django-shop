@@ -30,6 +30,8 @@ uv run --no-sync python manage.py test tests errors filemanager --settings=tests
 git ls-files -z '*.py' | xargs -0 uv run --no-sync flake8   # avoids local untracked clones
 ```
 
+`make test` (sync and tests) and `make lint` are shortcuts for these; keep the `Makefile` in step with them.
+
 Other commands (prefix with `uv run --no-sync`):
 
 ```bash
