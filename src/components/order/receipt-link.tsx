@@ -6,7 +6,7 @@ import { Order } from '@/lib/types'
 
 import { IconReceipt } from '@tabler/icons-react'
 
-import { buttonClass } from '@/components/ui/button'
+import { buttonClass, rowIconClass } from '@/components/ui/button'
 import Tooltip from '@/components/ui/tooltip'
 
 const label = 'Кассовый чек'
@@ -24,7 +24,7 @@ export default function OrderReceiptLink({ url, iconOnly = false }: { url: strin
       className={buttonClass({ variant: 'success', size: iconOnly ? 'icon-sm' : 'sm' })}
       onClick={handleClick}
       aria-label={iconOnly ? label : undefined}>
-      <IconReceipt size={iconOnly ? 16 : 18} className={iconOnly ? 'size-4' : 'size-4.5'} stroke={1.5} />
+      <IconReceipt size={iconOnly ? 16 : 18} className={iconOnly ? rowIconClass : 'size-4.5'} stroke={1.5} />
       {!iconOnly && <span className="ms-2">Посмотреть кассовый чек</span>}
     </a>
   )
