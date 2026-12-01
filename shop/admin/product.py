@@ -24,13 +24,12 @@ from django_better_admin_arrayfield.admin.mixins import DynamicArrayMixin
 from more_admin_filters import DropdownFilter, RelatedDropdownFilter, SimpleDropdownFilter
 from reviews.admin import ReviewAdmin, ReviewAdminForm, REVIEW_ADMIN_LINK_SYMBOL
 
-from django_tagulous.admin import TaggedBaseModelAdminMixin
-from import_export import fields, resources, widgets
+from import_export import resources
 from import_export.admin import ImportExportMixin
 
 
 from shop.models import Category, Product, ProductImage, ProductPrice, ProductRelation, ProductSet, ProductKind, \
-    ProductReview, Stock, Integration, Order, ImportRun, Tag
+    ProductReview, Stock, Integration, Order, ImportRun
 from shop.revalidation import product_tag, revalidate_products
 from shop.tasks.workflow import post_update_product
 from .forms import ProductImportForm, ProductConfirmImportForm, ProductExportForm, \
@@ -136,18 +135,7 @@ class ProductRelationInline(admin.TabularInline):
     classes = ['collapse']
 
 
-class TagStringWidget(widgets.Widget):
-    """ Tags as the string the admin shows: tag, "tag of several words" """
-    def clean(self, value, row=None, **kwargs):
-        return value or ''
-
-    def render(self, value, obj=None, **kwargs):
-        return value.get_tag_string() if value is not None else ''
-
-
 class ProductResource(resources.ModelResource):
-    tags = fields.Field(attribute='tags', column_name='tags', widget=TagStringWidget())
-
     def __init__(self, **kwargs):
         super().__init__()
         self.id_field = kwargs.get('id_field', 'id')
@@ -158,8 +146,6 @@ class ProductResource(resources.ModelResource):
 
     def export(self, queryset=None, **kwargs):
         kwargs.update(export_fields=self.product_fields)
-        if queryset is not None and (not self.product_fields or 'tags' in self.product_fields):
-            queryset = queryset.prefetch_related('tags')
         return super().export(queryset, **kwargs)
 
     def after_save_instance(self, instance, row, **kwargs):
@@ -245,7 +231,7 @@ class ProductChangeList(ChangeList):
 
 
 @admin.register(Product)
-class ProductAdmin(TaggedBaseModelAdminMixin, ImportExportMixin, SortableAdminBase, admin.ModelAdmin, DynamicArrayMixin):
+class ProductAdmin(ImportExportMixin, SortableAdminBase, admin.ModelAdmin, DynamicArrayMixin):
     @admin.display(description='Ид/1С/PN', ordering='code')
     def product_codes(self, obj):
         return join_html([obj.code or '--', obj.article or '--', obj.partnumber or '--'], '<br/>')
@@ -299,8 +285,8 @@ class ProductAdmin(TaggedBaseModelAdminMixin, ImportExportMixin, SortableAdminBa
                    ('categories', CategoryDropdownFilter), ('manufacturer', RelatedDropdownFilter)]
     list_per_page = 50
     list_select_related = ['cur_code']
-    search_fields = ['code', 'article', 'partnumber', 'title', 'gtin', 'gtins', 'tags__name']
-    search_help_text = 'Ид, код 1С, PN, название, GTIN или теги товара'
+    search_fields = ['code', 'article', 'partnumber', 'title', 'gtin', 'gtins']
+    search_help_text = 'Ид, код 1С, PN, название или GTIN товара'
     readonly_fields = ['price', 'ws_price', 'sp_price']
     ordering = ('-id',)
     save_on_top = True
@@ -331,7 +317,7 @@ class ProductAdmin(TaggedBaseModelAdminMixin, ImportExportMixin, SortableAdminBa
         ('Маркетинг', {
             'classes': ('collapse',),
             'fields': (('enabled', 'show_on_sw', 'firstpage'), 'market', ('preorder', 'isnew', 'recomended', 'gift'), 'credit_allowed', 'deshevle',
-                       'sales_notes', 'present', 'delivery', 'sales_actions', 'tags')
+                       'sales_notes', 'present', 'delivery', 'sales_actions')
         }),
         ('Размеры', {
             'classes': ('collapse',),
@@ -571,15 +557,13 @@ class ProductAdmin(TaggedBaseModelAdminMixin, ImportExportMixin, SortableAdminBa
 
     @staticmethod
     def clone_product(product, code):
-        """ Makes the product a copy of itself under the code, with its relations, tags and the images it has """
+        """ Makes the product a copy of itself under the code, with its relations and the images it has """
         # remember relations
         old_kind = product.kind.all()
         old_categories = product.categories.all()
         old_sales_actions = product.sales_actions.all()
         old_related = product.related.all()
         old_constituents = product.constituents.all()
-        # not product.tags: tagulous keeps that manager, bound to this product, for the copy
-        old_tags = list(Tag.objects.filter(products=product))
         old_image = product.image
         old_big_image = product.big_image
         old_images = list(product.images.all())
@@ -595,7 +579,6 @@ class ProductAdmin(TaggedBaseModelAdminMixin, ImportExportMixin, SortableAdminBa
         product.sales_actions.set(old_sales_actions)
         product.related.set(old_related)
         product.constituents.set(old_constituents)
-        product.tags.add(*old_tags)
         # copy the images there are: a field may be empty, or name a file that is gone
         for field, old in (('image', old_image), ('big_image', old_big_image)):
             if old and old.storage.exists(old.name):

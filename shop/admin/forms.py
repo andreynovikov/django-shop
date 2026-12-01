@@ -11,13 +11,12 @@ from django.contrib.sites.models import Site
 from mptt.forms import TreeNodeMultipleChoiceField
 from import_export.forms import ImportForm, ConfirmImportForm, ExportForm
 from model_field_list import ModelFieldListFormField
-from django_tagulous.forms import AdminTagWidget, TagField
 
 from filemanager.widgets import HTMLTextarea
 
 from sewingworld.widgets import AutosizedTextarea, JsonAutosizedTextarea
 
-from shop.models import Category, Supplier, Product, Order, OrderItem, Box, ActOrder, Integration, Contractor, ImportRun, Tag
+from shop.models import Category, Supplier, Product, Order, OrderItem, Box, ActOrder, Integration, Contractor, ImportRun
 from shop.tasks.stocks import import1c
 from shop.tidy import tidy_html5
 
@@ -113,16 +112,6 @@ class SendSmsForm(forms.Form):
         self.fields['message'].widget = ListTextWidget(data_list=_message_list, attrs={'style': 'width: 100%'})
 
 
-def tag_form_field(**kwargs):
-    """ A form field of shop tags (Tag), with all of them to choose from """
-    return TagField(tag_options=Tag.tag_options, autocomplete_tags=Tag.objects.all(), widget=AdminTagWidget,
-                    help_text='через запятую', **kwargs)
-
-
-class SelectTagForm(forms.Form):
-    tags = tag_form_field(label='Теги')
-
-
 class SelectSupplierForm(forms.Form):
     supplier = forms.ModelChoiceField(label='Поставщик', queryset=Supplier.objects.order_by('order'), required=True, empty_label=None)
     aux_supplier = forms.ModelChoiceField(label='Дополнительный поставщик', queryset=Supplier.objects.order_by('order'), required=False)
@@ -166,11 +155,6 @@ class ProductConfirmImportForm(ConfirmImportForm):
 
 class ProductExportForm(ExportForm):
     product_fields = ModelFieldListFormField(source_model=Product, label='Поля для экспорта', widget=FilteredSelectMultiple('свойства товара', False))
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        # The columns of products, and their tags (ProductResource.tags)
-        self.fields['product_fields'].choices = [*self.fields['product_fields'].choices, ('tags', 'Теги')]
 
 
 class ProductAdminForm(forms.ModelForm):
@@ -360,7 +344,6 @@ class BoxInlineAdminForm(forms.ModelForm):
 
 
 class OrderAdminForm(ChangedFieldsFormMixin, forms.ModelForm):
-    user_tags = tag_form_field(label='Теги покупателя', required=False)
     lock_error = None
 
     def __init__(self, *args, **kwargs):
@@ -371,7 +354,6 @@ class OrderAdminForm(ChangedFieldsFormMixin, forms.ModelForm):
             instance = kwargs['instance']
             self.fields['buyer'].queryset = Contractor.objects.filter(is_seller=False)
             self.fields['seller'].queryset = Contractor.objects.filter(is_seller=True)
-            self.fields['user_tags'].initial = instance.user.tags.get_tag_string()
 
             if instance.integration and instance.integration.uses_api and instance.integration.settings:
                 utm_source = instance.integration.utm_source
@@ -399,12 +381,6 @@ class OrderAdminForm(ChangedFieldsFormMixin, forms.ModelForm):
         if self.lock_error:
             raise forms.ValidationError(self.lock_error)
         return cleaned_data
-
-    def save(self, commit=True):
-        if 'user_tags' in self.changed_data:  # massadmin does not have it
-            self.instance.user.tags = self.cleaned_data['user_tags']
-            self.instance.user.tags.save()
-        return super(OrderAdminForm, self).save(commit=commit)
 
     class Meta:
         model = Order

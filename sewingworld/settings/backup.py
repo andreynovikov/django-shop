@@ -9,7 +9,7 @@ DB_BACKUP = {
     # A full dump is also made when the last one is older than this, or the migrations changed since.
     'FULL_MAX_AGE_HOURS': 25,
     # Hot dumps hold only these models' rows, their auto-created many-to-many tables included.
-    'HOT_MODELS': ['shop.Order', 'shop.OrderItem', 'shop.Box', 'shop.ShopUser', 'shop.Tag', 'shop.Serial', 'shop.Favorites'],
+    'HOT_MODELS': ['shop.Order', 'shop.OrderItem', 'shop.Box', 'shop.ShopUser', 'shop.Serial', 'shop.Favorites'],
     # Full dumps keep the schema of these apps but skip their rows.
     'EXCLUDE_DATA_APPS': ['errors', 'django_celery_results'],
     # pg_dump patterns for tables outside the Django registry whose rows are skipped too.

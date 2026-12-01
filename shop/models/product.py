@@ -20,14 +20,12 @@ from mptt.models import TreeManyToManyField
 from qrcode import QRCode
 from qrcode.image.svg import SvgPathImage
 
-from django_tagulous.models import TagField
-
 from reviews.models import UserReviewAbstractModel, REVIEW_MAX_LENGTH
 
 from django_better_admin_arrayfield.models.fields import ArrayField
 from model_field_list import ModelFieldListField
 
-from . import Category, Country, Currency, Manufacturer, SalesAction, Supplier, Tag
+from . import Category, Country, Currency, Manufacturer, SalesAction, Supplier
 
 __all__ = [
     'Product', 'ProductImage', 'ProductPrice', 'ProductRelation', 'ProductSet', 'ProductKind', 'ProductReview', 'Stock'
@@ -81,7 +79,6 @@ class Product(models.Model):
     kind = models.ManyToManyField('shop.ProductKind', verbose_name='тип', related_name='products', related_query_name='product', blank=True)
     categories = TreeManyToManyField('shop.Category', related_name='products', related_query_name='product', verbose_name='категории', blank=True)
     sites = models.ManyToManyField(Site, verbose_name='сайты', related_name='products', related_query_name='product', blank=True)
-    tags = TagField(Tag, verbose_name='теги', related_name='products', blank=True, help_text='через запятую')
     forbid_price_import = models.BooleanField('не импортировать цену', default=False)
     forbid_ws_price_import = models.BooleanField('не импортировать опт. цену', default=False)
     service_life = models.PositiveSmallIntegerField('срок службы, мес', default=60)

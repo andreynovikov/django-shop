@@ -14,7 +14,7 @@ from constance import config
 from model_utils import FieldTracker
 from colorfield.fields import ColorField
 
-from . import Product, ProductSet, Store, ShopUser, Integration, Contractor, PosTerminal, Supplier, Tag
+from . import Product, ProductSet, Store, ShopUser, Integration, Contractor, PosTerminal, Supplier
 
 __all__ = [
     'Manager', 'Courier', 'Order', 'OrderItem', 'Box'
@@ -397,15 +397,6 @@ class Order(models.Model):
                         i.product_price = item_price
                         i.save()
         return order
-
-    def append_user_tags(self, tags):
-        """ Adds Tag objects to those of the buyer """
-        if tags:
-            self.user.tags.add(*tags)
-
-    def append_product_tags(self):
-        """ The buyer gets the tags of the ordered products """
-        self.append_user_tags(list(Tag.objects.filter(products__in=self.items.values('product')).distinct()))
 
     def __str__(self):
         return "%s от %s" % (self.id, date_format(timezone.localtime(self.created), "DATETIME_FORMAT"))

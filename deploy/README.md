@@ -1161,8 +1161,7 @@ There are three kinds of snapshots, with settings in `sewingworld/settings/backu
 - **full**: once a day at 03:00, or on the first run after it, and after migrations. It holds the whole database with
   its schema, but not the rows of the `errors` and `django_celery_results` tables. Kept 14 days, 8 weeks and
   12 months.
-- **hot**: every other hour. It holds only the rows of orders, order items, boxes, users with their tags, serials
-  and favorites.
+- **hot**: every other hour. It holds only the rows of orders, order items, boxes, users, serials and favorites.
   Kept 48 hours.
 - **config**: `.env` and `.env.admin`, saved with each full snapshot.
   Kept 14 days and 12 months.

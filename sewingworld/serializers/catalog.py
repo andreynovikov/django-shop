@@ -275,7 +275,6 @@ class ProductSerializer(NonNullModelSerializer):
     stitches = serializers.SerializerMethodField()
     instock = serializers.ReadOnlyField()
     discount = serializers.ReadOnlyField()
-    tags = serializers.CharField(source='tags.get_tag_string', read_only=True, help_text='Comma-separated tags')
 
     class Meta:
         model = Product

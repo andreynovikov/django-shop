@@ -33,7 +33,7 @@ class ListTests(Base):
         self.assertEqual([user['phone'] for user in data['results']], [PHONE, '+79160000001', reader.phone])
         # first_name and last_name are aliases of name
         self.assertEqual(set(data['results'][0]),
-                         {field.name for field in ShopUser._meta.concrete_fields} - {'password', 'first_name', 'last_name'} | {'tags'})
+                         {field.name for field in ShopUser._meta.concrete_fields} - {'password', 'first_name', 'last_name'})
         self.assertNotIn(self.user.password, response.content.decode())  # the hash
 
     def test_reader_through_a_group(self):

@@ -132,12 +132,6 @@
         $("#items-group").after("<div style=\"text-align:right; margin-bottom:0\" class=\"lead\">Всего: " + Products_Price + "</div>");
         $("#items-group").after("<div style=\"text-align:right; margin-bottom:0"+ WeightStyle + "\" class=\"lead\"" + WeightTitle + ">Общий вес: " + Weight.toFixed(3) + "</div>");
         $("#content h1").append(' <b>' + Number + '</b> ' + DateTime);
-
-        $("select#id_status").on('change', function() {
-            if (this.value == 1) {
-                alert("Не забудь проставить теги!");
-            }
-        });
     });
 
     var documentBoxLink = document.getElementById("documentboxlink");

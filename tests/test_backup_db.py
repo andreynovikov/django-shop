@@ -45,7 +45,7 @@ def snapshot(moment, schema='schema:abc'):
 class TablesTests(SimpleTestCase):
     def test_hot_tables_add_auto_created_many_to_many(self):
         tables = hot_tables(['shop.ShopUser'])
-        self.assertEqual(tables, ['shop_shopuser', 'shop_shopuser_groups', 'shop_shopuser_user_permissions', 'shop_shopuser_tags'])
+        self.assertEqual(tables, ['shop_shopuser', 'shop_shopuser_groups', 'shop_shopuser_user_permissions'])
 
     def test_hot_tables_skip_explicit_through_models(self):
         tables = hot_tables(['shop.Product'])

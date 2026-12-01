@@ -3,16 +3,13 @@ from django.contrib import admin
 from django.contrib.auth import password_validation
 from django.contrib.auth.admin import UserAdmin
 from django.contrib.auth.forms import ReadOnlyPasswordHashField
-from django.contrib.admin.views.main import ChangeList
-from django.db.models import prefetch_related_objects
 from django.utils.translation import gettext_lazy as _
 
-from django_tagulous.admin import TaggedBaseModelAdminMixin
 from import_export import resources
 from import_export.admin import ExportMixin
-from more_admin_filters import DropdownFilter, SimpleDropdownFilter
+from more_admin_filters import DropdownFilter
 
-from shop.models import ShopUser, Tag
+from shop.models import ShopUser
 
 
 class UserCreationForm(forms.ModelForm):
@@ -86,38 +83,14 @@ class UserChangeForm(forms.ModelForm):
         return cleaned_data
 
 
-class TagListFilter(SimpleDropdownFilter):
-    """
-    Customers with a tag, of those that customers have, sorted by name
-    """
-    title = 'тег'
-    parameter_name = 'tag'
-
-    def lookups(self, request, model_admin):
-        return [(name, name) for name in Tag.objects.filter(users__isnull=False).distinct().values_list('name', flat=True)]
-
-    def queryset(self, request, queryset):
-        if self.value() is not None:
-            return queryset.filter(tags__name__iexact=self.value())
-        return queryset
-
-
-class TaggedChangeList(ChangeList):
-    """ Fetches the tags of a page's customers in one query """
-    def get_results(self, request):
-        super().get_results(request)
-        self.result_list = list(self.result_list)
-        prefetch_related_objects(self.result_list, 'tags')
-
-
 class ShopUserResource(resources.ModelResource):
     class Meta:
         model = ShopUser
         import_id_fields = ['phone']
-        exclude = ('id', 'password', 'groups', 'is_active', 'is_staff', 'is_superuser', 'tags')
+        exclude = ('id', 'password', 'groups', 'is_active', 'is_staff', 'is_superuser')
 
 
-class ShopUserAdmin(TaggedBaseModelAdminMixin, ExportMixin, UserAdmin):
+class ShopUserAdmin(ExportMixin, UserAdmin):
     # The forms to add and change user instances
     form = UserChangeForm
     add_form = UserCreationForm
@@ -125,8 +98,8 @@ class ShopUserAdmin(TaggedBaseModelAdminMixin, ExportMixin, UserAdmin):
     # The fields to be used in displaying the User model.
     # These override the definitions on the base UserAdmin
     # that reference specific fields on auth.User.
-    list_display = ('phone', 'name', 'email', 'discount', 'bonuses', 'tag_list', 'is_staff', 'is_superuser')
-    list_filter = (('discount', DropdownFilter), TagListFilter, 'groups', 'is_staff', 'is_superuser', 'phone_verified', 'email_verified')
+    list_display = ('phone', 'name', 'email', 'discount', 'bonuses', 'is_staff', 'is_superuser')
+    list_filter = (('discount', DropdownFilter), 'groups', 'is_staff', 'is_superuser', 'phone_verified', 'email_verified')
     # add_fieldsets is not a standard ModelAdmin attribute. UserAdmin
     # overrides get_fieldsets to use this attribute when creating a user.
     add_fieldsets = (
@@ -134,7 +107,7 @@ class ShopUserAdmin(TaggedBaseModelAdminMixin, ExportMixin, UserAdmin):
             'fields': ('phone', 'name', 'password1', 'password2')
         }),
     )
-    search_fields = ('phone', 'name', 'email', 'tags__name')
+    search_fields = ('phone', 'name', 'email')
     ordering = ('phone', 'name')
     filter_horizontal = ('groups', 'user_permissions')
     # change_list_template = 'admin/change_list_filter_sidebar.html'
@@ -142,20 +115,13 @@ class ShopUserAdmin(TaggedBaseModelAdminMixin, ExportMixin, UserAdmin):
     resource_class = ShopUserResource
     change_form_template = 'loginas/change_form.html'
 
-    def get_changelist(self, request, **kwargs):
-        return TaggedChangeList
-
-    @admin.display(description='теги')
-    def tag_list(self, obj):
-        return obj.tags.get_tag_string()
-
     def get_fieldsets(self, request, obj=None):
         if not obj:
             return super().get_fieldsets(request, obj)
         fieldsets = [
             (None, {'fields': (('phone', 'phone_verified'), 'password', 'permanent_password')}),
             ('Personal info', {'fields': ('name', 'username', ('email', 'email_verified'), 'postcode', 'city', 'address')}),
-            ('Marketing', {'fields': ('discount', 'bonuses', 'tags')}),
+            ('Marketing', {'fields': ('discount', 'bonuses')}),
             ('Important dates', {'fields': ('last_login',)}),
         ]
         # if obj is None or obj.is_firm:

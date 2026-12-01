@@ -26,11 +26,11 @@ from more_admin_filters import ChoicesDropdownFilter, RelatedDropdownFilter
 from constance import config
 
 from shop import order_lock
-from shop.models import ShopUserManager, ShopUser, Supplier, Order, OrderItem, Box, Contractor, PosTerminal, Tag
+from shop.models import ShopUserManager, ShopUser, Supplier, Order, OrderItem, Box, Contractor, PosTerminal
 from shop.tasks.user_interaction import send_message
 
 from .forms import WarrantyCardPrintForm, OrderAdminForm, OrderCombineForm, \
-    OrderDiscountForm, SendSmsForm, SelectTagForm, SelectSupplierForm, \
+    OrderDiscountForm, SendSmsForm, SelectSupplierForm, \
     OrderItemInlineAdminForm, BoxInlineAdminForm, ChangedFieldsInlineFormSet
 from .order_editing import apply_discount, combine_orders, confirm_buyer_email
 from .order_filters import OrderStatusListFilter, OrderDeliveryListFilter, BooleanDropdownFilter, OrderOwnerFilter, \
@@ -304,7 +304,7 @@ class OrderAdmin(admin.ModelAdmin):
         DecimalField: {'widget': forms.TextInput(attrs={'style': 'width: 6em'})},
     }
     actions = ['order_product_list_action', 'order_1c_action', 'order_stock_action',
-               'order_products_action', 'order_ym_action', 'order_set_user_tag_action', 'ym_labels', 'order_act_action']
+               'order_products_action', 'order_ym_action', 'ym_labels', 'order_act_action']
     save_as = True
     save_on_top = True
     list_per_page = 50
@@ -334,7 +334,6 @@ class OrderAdmin(admin.ModelAdmin):
                 fieldsets[0][1]['fields'][1].append('pos_status')
             if obj is None or obj.is_firm:
                 fieldsets[2][1]['fields'].extend(('firm_address', 'firm_details'))
-            fieldsets[2][1]['fields'].append('user_tags')
         if self.paid_with_receipt(obj):
             fieldsets[0][1]['fields'][0][fieldsets[0][1]['fields'][0].index('paid')] = 'paid_receipt'
         return fieldsets
@@ -734,20 +733,6 @@ class OrderAdmin(admin.ModelAdmin):
     @admin.action(description="Список заказов Яндекс Маркета", permissions=['view'])
     def order_ym_action(self, request, queryset):
         return TemplateResponse(request, 'admin/shop/order/ym.html', {'orders': queryset})
-
-    @admin.action(description="Добавить тег покупателю", permissions=['change'])
-    def order_set_user_tag_action(self, request, queryset):
-        form = SelectTagForm(request.POST if 'set_user_tag' in request.POST else None)
-        if form.is_valid():
-            tags = Tag.named(form.cleaned_data['tags'])
-            users = ShopUser.objects.filter(orders__in=queryset).distinct()
-            for user in users:
-                user.tags.add(*tags)
-            self.message_user(request, f"Теги {', '.join(map(str, tags))} добавлены покупателям: {len(users)}")
-            return HttpResponseRedirect(request.get_full_path())
-
-        return self.action_form_page(request, form, "Укажите один или несколько тегов", "Добавить", queryset=queryset,
-                                     is_popup=0, messages=None, action='order_set_user_tag_action', action_name='set_user_tag')
 
     @admin.action(description="Сформировать акт", permissions=['change'])
     def order_act_action(self, request, queryset):

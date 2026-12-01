@@ -37,7 +37,6 @@ class UserFullSerializer(serializers.ModelSerializer):
     """ Any account as a whole, for the holder of the api_read_users permission: all but the password and access rights """
     # a read-only field loses allow_blank, which lets the schema have a blank address
     email = serializers.EmailField(read_only=True, allow_blank=True)
-    tags = serializers.CharField(source='tags.get_tag_string', read_only=True, help_text='Comma-separated tags')
 
     class Meta:
         model = ShopUser
@@ -71,7 +70,7 @@ class UserSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ShopUser
-        exclude = ('groups', 'user_permissions', 'password', 'tags', 'is_superuser', 'is_active', 'first_name', 'last_name')
+        exclude = ('groups', 'user_permissions', 'password', 'is_superuser', 'is_active', 'first_name', 'last_name')
         # is_staff lets the storefront revalidate a page for staff, see its /api/revalidate
         read_only_fields = ('email_verified', 'phone_verified', 'is_staff')
 

@@ -10,10 +10,6 @@ from django.db import models, transaction
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare, salted_hmac
 
-from django_tagulous.models import TagField
-
-from .tag import Tag
-
 __all__ = [
     'ShopUserManager', 'ShopUser', 'LoginCode', 'PhoneCode'
 ]
@@ -121,7 +117,6 @@ class ShopUser(AbstractBaseUser, PermissionsMixin):
     # The user has set a password; otherwise logging in takes a code sent by SMS, and an SMS login clears this
     permanent_password = models.BooleanField('постоянный пароль', default=False)
     date_joined = models.DateTimeField('дата регистрации', default=timezone.now)
-    tags = TagField(Tag, verbose_name='теги', related_name='users', blank=True, help_text='через запятую')
     # Both read the name column, for code that expects the first_name and last_name of Django's user
     first_name = AliasField(db_column='name', blank=True)
     last_name = AliasField(db_column='name', blank=True)
