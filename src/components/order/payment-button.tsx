@@ -44,10 +44,10 @@ export default function OrderPaymentButton({ orderId, iconOnly = false }: { orde
   const button = (
     <button
       type="button"
-      className={buttonClass({ variant: iconOnly ? 'outline-success' : 'success', size: iconOnly ? 'icon-sm' : 'sm' })}
+      className={buttonClass({ variant: 'success', size: iconOnly ? 'icon-sm' : 'sm' })}
       onClick={handlePayment}
       aria-label={iconOnly ? label : undefined}>
-      <Icon size={iconOnly ? 14 : 18} stroke={1.5} />
+      <Icon size={iconOnly ? 16 : 18} className={iconOnly ? 'size-4' : 'size-4.5'} stroke={1.5} />
       {!iconOnly && <span className="ms-2">{label}</span>}
     </button>
   )

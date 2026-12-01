@@ -21,10 +21,10 @@ export default function OrderReceiptLink({ url, iconOnly = false }: { url: strin
       href={url}
       target="_blank"
       rel="noopener noreferrer"
-      className={buttonClass({ variant: iconOnly ? 'outline-success' : 'success', size: iconOnly ? 'icon-sm' : 'sm' })}
+      className={buttonClass({ variant: 'success', size: iconOnly ? 'icon-sm' : 'sm' })}
       onClick={handleClick}
       aria-label={iconOnly ? label : undefined}>
-      <IconReceipt size={iconOnly ? 14 : 18} stroke={1.5} />
+      <IconReceipt size={iconOnly ? 16 : 18} className={iconOnly ? 'size-4' : 'size-4.5'} stroke={1.5} />
       {!iconOnly && <span className="ms-2">Посмотреть кассовый чек</span>}
     </a>
   )

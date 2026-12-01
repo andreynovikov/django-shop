@@ -1,7 +1,7 @@
 // Tailwind classes of Cartzilla's buttons, also for a link or a span that looks like one.
 // Classes added next to these must not set what they set: display, padding, font size, border, colors and shadow.
 
-const base = 'items-center border align-middle leading-normal whitespace-nowrap no-underline select-none transition-[color,background-color,border-color,box-shadow] duration-200 hover:no-underline focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-primary/25 disabled:pointer-events-none disabled:opacity-65'
+const base = 'items-center border leading-normal whitespace-nowrap no-underline select-none transition-[color,background-color,border-color,box-shadow] duration-200 hover:no-underline focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-primary/25 disabled:pointer-events-none disabled:opacity-65'
 
 const variants = {
   'primary': 'border-primary bg-primary text-white hover:border-primary-hover hover:bg-primary-hover hover:text-white',
@@ -33,7 +33,7 @@ const sizes = {
   wide: 'rounded-md px-12 py-2.5 text-md', // a short label, e.g. - and + of a quantity
   lg: 'rounded-lg px-6 py-3 text-[1.0625rem]',
   icon: 'rounded-md p-2.5 text-md', // a square button with an icon only
-  'icon-sm': 'rounded-sm px-1 py-0 text-ms', // a small one in a table row
+  'icon-sm': 'h-[1.3125rem] rounded-sm px-1.5 py-0 text-ms', // a small one in a table row, as high as a badge
   flush: 'rounded-md px-0 py-2.5 text-md', // a link button without side padding
 }
 
@@ -48,5 +48,7 @@ export function buttonClass({ variant = 'primary', size = 'md', block = false, s
   shadow?: boolean,
   start?: boolean,
 } = {}) {
-  return `${block ? 'flex w-full' : 'inline-flex'} ${start ? 'justify-start text-start' : 'justify-center text-center'} ${base} ${variants[variant]} ${sizes[size]} ${shadow ? shadows[variant] ?? '' : ''}`
+  // a table row's icon button sits on the bottom of the line, level with the badges there, and leaves the row's height
+  const align = size === 'icon-sm' ? 'align-bottom' : 'align-middle'
+  return `${block ? 'flex w-full' : 'inline-flex'} ${start ? 'justify-start text-start' : 'justify-center text-center'} ${align} ${base} ${variants[variant]} ${sizes[size]} ${shadow ? shadows[variant] ?? '' : ''}`
 }
