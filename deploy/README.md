@@ -351,8 +351,10 @@ Content admins upload the files that HTML text links to (images, videos, documen
 - All storefronts, including stage, serve build assets from `.docker/static/` and cache successful
   `/_next/image` responses in `next_image` for up to 30 days. `/_next/image` answers 400 to an image URL with a
   fragment or a query other than `?v=` and 16 lowercase hex digits (`$next_image_url_allowed` in `nginx.conf`).
-  The format doesn't bound the versions a client can make up, each of which Next.js optimizes anew. Stage HTTPS
-  responses carry `X-Robots-Tag: noindex`.
+  Made-up versions of that format would each be optimized anew, so cache misses go through a loopback server in
+  `nginx.conf` (`127.0.0.1:8099`) that limits them per client address: 10 a second, a burst of 200 with the second
+  half delayed, then 429 (`limit_req_zone next_image_misses`). Cache hits don't count. Stage HTTPS responses carry
+  `X-Robots-Tag: noindex`.
 
 # TLS certificates
 
