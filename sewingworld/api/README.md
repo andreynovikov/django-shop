@@ -1,0 +1,59 @@
+# The storefront API
+
+Rules for work on `/api/v0/`: the views here, `sewingworld/serializers/`, `sewingworld/filters.py`, site selection and
+product queries. The storefronts are the branches `sworld`, `family`, `janome`, `singer` and `dortak`; their contract
+tests check this API's schema.
+
+## Sites
+
+- `SiteProfile` extends `django.contrib.sites`. API code must use `request.site`. `settings.SITE_ID` (the main site,
+  whose in-progress orders reserve stock, see `Product.get_stocks()`) is distinct from request-site selection.
+- `FrontendKeyMiddleware` (`/api/v0/`) and `SiteDetectionMiddleware` are documented in `sewingworld/middleware.py`;
+  the latter is not a replacement for the key. Keyless writes require token authentication. Preserve browser `Origin`
+  forwarding for CSRF checks. `SECURE_SSL_REDIRECT` stays off (nginx redirects).
+- For site-specific tests, use the existing local `SiteProfile.frontend_key` and restore any key changed. Default-site
+  reads can look correct even when a key is rejected.
+
+## Product lists and filters
+
+- Declare product-list parameters in `ProductFilterSet` and OpenAPI: the backend ignores unknown ones, but storefront
+  contract tests reject them. Coordinate with storefront `src/lib/search-params.ts` (`productSearchParams`).
+- Preserve range syntax (`price=a-b`, `cost=a-b`), `variations=` meaning no variations, and `ta=1` returning title
+  strings; `text` with `ta` keeps relevance order, and empty `ordering=` must not discard it.
+- `price` is list price, `cost` includes site discounts. Keep `Product.site_cost()` and SQL `Product.with_site_cost()`
+  consistent for filtering, facets and ordering; keep `price` compatibility and price bounds in sitemap/XML feeds.
+- `Category.filters` selects visible filters. Their metadata: `id`, `label`, `unit`, `choices`,
+  `attrs.step/min_value/max_value`, `class`, `widget`. Preserve the strings `NullBooleanField`, `ChoiceField`,
+  `MultipleChoiceField`, `ShopRangeWidget` and `ShopSliderWidget`, though the Django widgets are gone. Facets reflect
+  the other active filters.
+
+## Serializers
+
+- `NonNullModelSerializer` omits null, empty-string and empty-list fields; account for it in types and consumers.
+- Use `NumberReadOnlyField`/`IntegerReadOnlyField` for numeric properties and return annotations on serializer methods.
+- Explicit schema response mappings must keep the success responses alongside the errors.
+
+## Performance
+
+- Apply product serializers' `prefetch()` before serialization to select only the needed columns and relations of the
+  wide product rows. Reuse prefetched `site_prices`, batch stock, avoid wide-row `DISTINCT` through many-to-many joins,
+  and keep `pk` as an ordering tie-breaker.
+- Use `count_queries` in `tests/clients.py` so query counts don't grow with result size. psycopg 3, pooling and extra
+  general indexes measured no gain: look at query counts and Python work first, unless new evidence says otherwise. A
+  driver migration must also handle psycopg2 `cursor.copy_from` in the stock import.
+- Benchmarks: measure cold and warm stock, roll back incidental writes, set the frontend key and allowed host, and clear
+  `connection.queries_log` before capture (it stops at 9,000 queries).
+
+## Verifying with the storefronts
+
+- Run local Django and set the storefront's `API_SERVER=http://127.0.0.1:8000`: its `.env` may point at production.
+  Reuse the user's running server; restart your own `--noreload` server after backend changes and stop it only by its
+  PID.
+- The storefront Playwright tests live in `~/Workspace/cartzilla`. Tests that write must use its `backend` fixture, with
+  `blockApiWrites` enabled. The local database holds real integration and SMS configuration, so local writes are not
+  harmless.
+- Schema for the storefronts' contract tests:
+  `uv run --no-sync python manage.py spectacular --settings=tests.settings --format openapi-json --file /tmp/django-shop-schema.json`,
+  then set `API_SCHEMA` to that path. Refresh the storefront's `tests/.cache/openapi.json` after backend changes.
+- Rule out backend latency, a stale server or schema and PostgreSQL connection exhaustion (threaded runserver with
+  persistent connections) before blaming a Playwright timeout on the storefront.

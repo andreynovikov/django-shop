@@ -48,21 +48,12 @@ python manage.py postman_spec /tmp/spec.json  # OpenAPI spec of the Postman coll
 - Tests are unittest/Django cases in `tests/` with explicit labels. Only `errors` and `filemanager` dependency tests belong in the suite.
 - CI uses PostgreSQL 16; report any major-version difference. If the local role cannot create databases, use a private cluster on TCP `127.0.0.1`. Review generated migrations for unrelated model drift.
 - Backup/restore checks need matching PostgreSQL client tools, `jq`, restic >= 0.17 and `restic-rest-server`. A skipped prerequisite check is not verification.
-- API/storefront verification: local Django with frontend `API_SERVER=http://127.0.0.1:8000` (its `.env` may point at production). Reuse the user's running server; restart your own `--noreload` server after backend changes and stop it only by its PID. Storefront Playwright tests live in `~/Workspace/cartzilla`; writing tests must use its `backend` fixture with `blockApiWrites` enabled. The local database holds real integration/SMS configuration, so local writes are not harmless.
-- Schema for frontend contract tests: `manage.py spectacular --settings=tests.settings --format openapi-json --file /tmp/django-shop-schema.json`, set `API_SCHEMA` to it, and refresh frontend `tests/.cache/openapi.json` after backend changes.
-- Rule out backend latency, stale servers/schema and PostgreSQL connection exhaustion (threaded runserver) before blaming Playwright timeouts on the frontend.
 - Report changes, verification and unresolved issues. Check normal runtime settings too when changing deployment/environment configuration.
 
-## Sites and API contracts
+## API
 
-- `SiteProfile` extends `django.contrib.sites`. API code must use `request.site`. `settings.SITE_ID` (the main site, whose in-progress orders reserve stock) is distinct from request-site selection.
-- `FrontendKeyMiddleware` (`/api/v0/`) and `SiteDetectionMiddleware` are documented in `sewingworld/middleware.py`; the latter is not a replacement for the key. Keyless writes require token authentication. Preserve browser `Origin` forwarding for CSRF checks. `SECURE_SSL_REDIRECT` stays off (nginx redirects).
-- For site-specific tests, use the existing local `SiteProfile.frontend_key` and restore any key changed. Default-site reads can look correct even when a key is rejected.
-- Declare product-list parameters in `ProductFilterSet` and OpenAPI: storefront contract tests reject unknown ones. Coordinate with storefront `src/lib/search-params.ts`.
-- Preserve range syntax (`price=a-b`, `cost=a-b`), `variations=` meaning no variations, `ta=1` returning title strings; `text` with `ta` keeps relevance order, and empty `ordering=` must not discard it.
-- `price` is list price, `cost` includes site discounts. Keep `Product.site_cost()` and SQL `Product.with_site_cost()` consistent; keep `price` compatibility and price bounds in sitemap/XML feeds.
-- `Category.filters` metadata: `id`, `label`, `unit`, `choices`, `attrs.step/min_value/max_value`, `class`, `widget`. Preserve the strings `NullBooleanField`, `ChoiceField`, `MultipleChoiceField`, `ShopRangeWidget`, `ShopSliderWidget`. Facets reflect other active filters.
-- `NonNullModelSerializer` omits null, empty-string and empty-list fields. Use `NumberReadOnlyField`/`IntegerReadOnlyField` for numeric properties and return annotations on serializer methods. Explicit schema response mappings must keep success responses alongside errors.
+- Before work on `/api/v0/`, its serializers, product filters, site selection or product query performance, or verification against the storefronts, read `sewingworld/api/README.md`.
+- API code must use `request.site`. Product-list parameters are declared in `ProductFilterSet` and OpenAPI, and the storefronts' contract tests check the schema.
 
 ## Accounts and communication
 
@@ -83,12 +74,9 @@ python manage.py postman_spec /tmp/spec.json  # OpenAPI spec of the Postman coll
 - The 1C import runs as an `ImportRun` on the `import` queue (`shop/models/import_run.py`, "The import worker" in `deploy/README.md`); products can't be saved while it runs.
 - `product.num = -1` means recount; keep `Product.save_stock()` so post-save receivers run. Count marketplace/feed stock in bulk with `Product.get_stocks()`; clamp computed stock at zero so it never becomes a perpetual recount marker.
 
-## Revalidation and performance
+## Revalidation
 
 - Keep `shop/revalidation.py` tags aligned with storefront `lib/queries/cache-tags.ts`. A new model shown on a static page needs change receivers here and tags on frontend requests. Bulk updates collect IDs and call `revalidate_products()` once. Update `shop/signals.py`'s `REMEMBERED` when old slugs, URLs or relationships matter.
-- Apply product serializers' `prefetch()` before serialization; reuse prefetched `site_prices`, batch stock, avoid wide-row `DISTINCT` through many-to-many joins, keep `pk` as an ordering tie-breaker.
-- Use `count_queries` in `tests/clients.py` so query counts don't grow with result size. psycopg 3, pooling and extra indexes measured no gain: look at query counts and Python work first. A driver migration must also handle psycopg2 `cursor.copy_from` in the stock import.
-- Benchmarks: measure cold/warm stock, roll back incidental writes, set the frontend key and allowed host, and clear `connection.queries_log` (9,000-query cap).
 
 ## Admin HTML and independent packages
 
