@@ -149,6 +149,8 @@ export class FakeBackend {
   private orders: FakeOrder[] = []
   // orders made at checkout by the basket id, which useCreateOrder sends as the Idempotency-Key
   private checkoutOrders = new Map<string, number>()
+  // receipts that YooKassa has for orders without their receipt_url yet, by the order id, see setReceiptLookup()
+  private receiptLookups = new Map<number, string>()
   private loseOrderResponse = false
   // answers delivered late, see holdNextResponse()
   private heldResponses: { method: string, path: string, released: Promise<void> }[] = []
@@ -219,6 +221,11 @@ export class FakeBackend {
       this.products.set(product.id, toBasketProduct(product))
   }
 
+  // The receipt that OrderViewSet.receipt finds at YooKassa for a paid order that has no receipt_url yet
+  setReceiptLookup(orderId: number, url: string) {
+    this.receiptLookups.set(orderId, url)
+  }
+
   // Seeds an order of the given user, the signed in one by default
   addOrder(order: Partial<Omit<Order, 'items'>> & { items?: { product: ProductInfo | BasketItemProduct, quantity?: number }[] } = {}, user = this.user) {
     if (user === undefined)
@@ -253,6 +260,7 @@ export class FakeBackend {
       firm_address: '',
       firm_details: '',
       comment: '',
+      receipt_url: null,
       ...fields,
       items: items.map(({ product, quantity = 1 }) => this.orderItem(toBasketProduct(product), quantity)),
       user: user.id,
@@ -739,6 +747,15 @@ export class FakeBackend {
       }
       return ok(this.orderJson(order))
     }
+    // follows OrderViewSet.receipt: a paid order's receipt_url, or what YooKassa has
+    if (method === 'GET' && /^\d+$/.test(id ?? '') && action === 'receipt') {
+      if (!user)
+        return notAuthenticated()
+      const order = orders.find(order => order.id === +id)
+      if (order === undefined)
+        return notFound()
+      return ok({ url: order.paid ? order.receipt_url ?? this.receiptLookups.get(order.id) ?? null : null })
+    }
     // preorders and payments are not faked
     return undefined
   }
@@ -779,8 +796,8 @@ export class FakeBackend {
       totalPages: Math.max(Math.ceil(filtered.length / PAGE_SIZE), 1),
       currentPage: page,
       pageSize: PAGE_SIZE,
-      results: results.map(({ id, total, created, status, status_text, payment, paid }) =>
-        ({ id, total, created, status, status_text, payment, paid })),
+      results: results.map(({ id, total, created, status, status_text, payment, paid, receipt_url }) =>
+        ({ id, total, created, status, status_text, payment, paid, receipt_url })),
     }
   }
 

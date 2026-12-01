@@ -389,6 +389,7 @@ export interface OrderInfo {
   status_text: string
   payment: number
   paid: boolean
+  receipt_url: string | null // the receipt at the fiscal data operator, once the paid order has it
 }
 
 export interface OrderItem {
@@ -430,6 +431,7 @@ export interface Order {
   firm_details: string
   comment: string
   items: OrderItem[]
+  receipt_url: string | null
 }
 
 export interface Manufacturer {

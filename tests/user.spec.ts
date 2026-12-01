@@ -134,6 +134,48 @@ test('collected bank-transfer order links to its bill', async ({ page, backend }
     .toHaveAttribute('href', `/api/v0/orders/${transfer.id}/bill/`)
 })
 
+const RECEIPT_URL = 'https://consumer.1-ofd.ru/ticket?s=25000&fn=7380440903283577&i=2018&fp=3921617603&n=1'
+
+test('orders list links to the receipt of a paid order', async ({ page, backend, isMobile }) => {
+  test.skip(isMobile, 'The sum column is hidden on small screens')
+  const paid = backend.addOrder({ payment: PAYMENT_CARD, paid: true, total: 25000, receipt_url: RECEIPT_URL })
+  await page.goto('/user/orders/')
+  await waitForPayment(page)
+  const receipt = page.locator('tbody tr', { hasText: paid.id.toString() }).getByRole('link', { name: 'Кассовый чек' })
+  await expect(receipt).toHaveAttribute('href', RECEIPT_URL)
+  await expect(receipt).toHaveAttribute('target', '_blank')
+  // only the paid order has one
+  await expect(page.getByRole('link', { name: 'Кассовый чек' })).toHaveCount(1)
+
+  await receipt.hover()
+  await expect(page.getByRole('tooltip')).toHaveText('Кассовый чек')
+})
+
+test('order page links to the receipt under the payment status', async ({ page, backend }) => {
+  const paid = backend.addOrder({ payment: PAYMENT_CARD, paid: true, total: 25000, receipt_url: RECEIPT_URL })
+  await page.goto(`/user/orders/${paid.id}/`)
+  await expect(page.getByText('Статус: оплачен')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Посмотреть кассовый чек' })).toHaveAttribute('href', RECEIPT_URL)
+})
+
+test('order page looks up the receipt the order has no link to yet', async ({ page, backend }) => {
+  const paid = backend.addOrder({ payment: PAYMENT_CARD, paid: true, total: 25000 })
+  const unregistered = backend.addOrder({ payment: PAYMENT_CARD, paid: true, total: 25000 })
+  backend.setReceiptLookup(paid.id, RECEIPT_URL)
+
+  const lookup = page.waitForResponse(`**/api/v0/orders/${paid.id}/receipt/`)
+  await page.goto(`/user/orders/${paid.id}/`)
+  await lookup
+  await expect(page.getByRole('link', { name: 'Посмотреть кассовый чек' })).toHaveAttribute('href', RECEIPT_URL)
+
+  // nothing to show until YooKassa has it
+  const none = page.waitForResponse(`**/api/v0/orders/${unregistered.id}/receipt/`)
+  await page.goto(`/user/orders/${unregistered.id}/`)
+  await none
+  await expect(page.getByText('Статус: оплачен')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Посмотреть кассовый чек' })).toHaveCount(0)
+})
+
 test('order page shows date, status and total once on any screen', async ({ page }) => {
   await page.goto(`/user/orders/${order.id}/`)
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(`Заказ №${order.id}`)

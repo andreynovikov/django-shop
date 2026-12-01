@@ -74,7 +74,7 @@ The storefronts are copies, not a shared package. janome.club, singer.ru and dor
 - the container files `startup.sh`, `container-entrypoint.sh` and `src/instrumentation.ts`, the `Dockerfile` apart from its `entity`, and `.dockerignore` (familysew.ru too);
 - the user-flow components (familysew.ru has no login and doesn't have them):
   - `components/user/`: login, registration, update and confirm-email forms, `phone-code-input`, `profile`, `sidebar`, `topbar`, `avatar`;
-  - `components/order/`: `confirmation`, `details`, `list`, `payment-button`, `status-badge`;
+  - `components/order/`: `confirmation`, `details`, `list`, `payment-button`, `receipt-link`, `status-badge`;
   - `components/cart/contents.tsx` and `item.tsx`, `components/countdown.tsx`, `components/product/product-link.tsx`.
 
 Shared dependencies get this storefront's versions when syncing.

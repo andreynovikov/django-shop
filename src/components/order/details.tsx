@@ -14,6 +14,7 @@ import NoImage from '@/components/product/no-image'
 import ProductLink from '@/components/product/product-link'
 import UserTopbar from '@/components/user/topbar'
 import OrderPaymentButton from '@/components/order/payment-button'
+import { OrderReceiptItem } from '@/components/order/receipt-link'
 import OrderStatusBadge from '@/components/order/status-badge'
 import Tooltip from '@/components/ui/tooltip'
 import { Alert } from '@/components/ui/alert'
@@ -232,7 +233,10 @@ export default function OrderDetails({ id }: { id: number }) {
                 <>
                   <li><span className="text-muted">Способ оплаты:</span> {order.payment_text}</li>
                   {order.paid ? (
-                    <li><span className="text-muted">Статус:</span> оплачен</li>
+                    <>
+                      <li><span className="text-muted">Статус:</span> оплачен</li>
+                      <OrderReceiptItem order={order} />
+                    </>
                   ) : (
                     order.status === STATUS_COLLECTED ? (
                       order.payment === PAYMENT_CARD || order.payment === PAYMENT_CREDIT ? (
