@@ -21,6 +21,7 @@ import redis.asyncio
 from asgiref.sync import sync_to_async
 from django.contrib import admin
 from django.core.handlers.asgi import ASGIRequest
+from django.db import connections
 from django.http import HttpResponse, HttpResponseBadRequest, HttpResponseForbidden, StreamingHttpResponse
 
 from . import notifications
@@ -59,6 +60,17 @@ def permitted_user(request, order_id):
 def sees_status(request):
     """ Whether the staff member may see an indicator of the top bar, and so its stream """
     return any(request.user.has_perm(permission) for permission in notifications.STATUS_PERMISSIONS)
+
+
+def release_connections():
+    """
+    Closes the request thread's database connections once the checks are done, as the stream needs none: they would
+    stay open, idle, for as long as the page keeps its stream (see CONN_MAX_AGE in sewingworld/asgi.py). One inside a
+    transaction, a test's, is left to its owner.
+    """
+    for connection in connections.all(initialized_only=True):
+        if not connection.in_atomic_block:
+            connection.close()
 
 
 def positions(last_event_id, count):
@@ -109,6 +121,7 @@ async def events(request):
         streams.append(notifications.order_stream(order_id))
     if await sync_to_async(sees_status)(request):
         streams.append(notifications.STATUS_STREAM)
+    await sync_to_async(release_connections)()
     response = StreamingHttpResponse(stream(streams, positions(request.headers.get('Last-Event-ID'), len(streams))),
                                      content_type='text/event-stream')
     response['Cache-Control'] = 'no-cache'

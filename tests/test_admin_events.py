@@ -11,7 +11,8 @@ import redis
 from asgiref.sync import sync_to_async
 from django.contrib.auth.models import AnonymousUser, Permission
 from django.contrib.sites.models import Site
-from django.test import AsyncRequestFactory, RequestFactory, SimpleTestCase, TestCase, override_settings
+from django.db import connection
+from django.test import AsyncRequestFactory, RequestFactory, SimpleTestCase, TestCase, TransactionTestCase, override_settings
 
 from sewingworld import notifications
 from sewingworld.admin_events import events, positions, stream
@@ -163,6 +164,23 @@ class ViewTests(TestCase):
             with self.subTest(permissions=permissions), mock.patch('sewingworld.admin_events.stream') as fake:
                 self.assertEqual((await events(self.request(user))).status_code, 200)
                 self.assertEqual('sw:admin:status' in fake.call_args.args[0], status)
+
+
+@override_settings(ADMIN_EVENTS_REDIS_URL=REDIS)
+class ConnectionTests(TransactionTestCase):
+    """ A stream holds no database connection: outside a test's transaction the view closes the one of its checks """
+    # Its flush leaves the data of migrations to the next TransactionTestCase, which reloads it as this one does
+    serialized_rollback = True
+
+    async def test_stream_holds_no_connection(self):
+        staff = await ShopUser.objects.acreate(phone='+79990000000', is_staff=True, is_superuser=True)
+        request = AsyncRequestFactory().get('/admin/events/')
+        request.user = staff
+        staff.is_verified = lambda: True
+        with mock.patch('sewingworld.admin_events.stream'):
+            self.assertEqual((await events(request)).status_code, 200)
+        # The checks ran in this thread, as sync_to_async does in tests
+        self.assertIsNone(await sync_to_async(lambda: connection.connection)())
 
 
 class StatusTests(SimpleTestCase):

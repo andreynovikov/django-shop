@@ -14,5 +14,9 @@ os.environ.setdefault("DJANGO_SETTINGS_MODULE", "sewingworld.settings")
 # leave a worker without one, and Prometheus would scrape this process in its place.
 settings.PROMETHEUS_METRICS_EXPORT_PORT = None
 settings.PROMETHEUS_METRICS_EXPORT_PORT_RANGE = None
+# Django runs the sync code of each ASGI request in a thread of its own, and a thread's connection kept for reuse
+# (CONN_MAX_AGE) is never reused: it stays open, idle, until the garbage collector finds it. Admin pages open streams
+# often enough that such connections took the database server's last slots.
+settings.DATABASES['default']['CONN_MAX_AGE'] = 0
 
 application = get_asgi_application()

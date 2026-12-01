@@ -1,4 +1,5 @@
 import os
+import sys
 
 import environ
 
@@ -37,6 +38,36 @@ DATABASES = {
 # Each connection sets its own, after any options of DATABASE_URL. backup_db passes it to pg_dump as PGOPTIONS.
 _db_options = DATABASES['default'].setdefault('OPTIONS', {})
 _db_options['options'] = ' '.join(filter(None, [_db_options.get('options'), '-c lock_timeout=5s']))
+
+
+def _application_name(argv):
+    """
+    The name pg_stat_activity shows for the process's connections, so that a count by it tells what holds the server's
+    slots: uwsgi, uvicorn, "manage.py <command>" or "celery worker <node>", with "admin" for the admin's settings.
+    """
+    try:
+        import uwsgi  # noqa F401, exists only inside uWSGI
+        words = ['uwsgi']
+    except ImportError:
+        program = os.path.basename(argv[0]) if argv else ''
+        if program == '__main__.py':  # python -m celery, as celery multi starts workers
+            program = os.path.basename(os.path.dirname(argv[0]))
+        words = [program or 'python']
+        if program == 'manage.py':
+            words += argv[1:2]
+        elif program == 'celery':
+            words += [command for command in ('worker', 'beat') if command in argv][:1]
+            for index, arg in enumerate(argv):
+                if arg in ('-n', '--hostname') and index + 1 < len(argv):
+                    words.append(argv[index + 1].split('@')[0])
+                elif arg.startswith('--hostname='):
+                    words.append(arg.partition('=')[2].split('@')[0])
+    if IS_ADMIN_SITE:
+        words.append('admin')
+    return ' '.join(words)[:63]  # longer names are cut by the server anyway
+
+
+_db_options.setdefault('application_name', _application_name(sys.argv))
 
 # python manage.py shell -c "from django.db import connection; c = connection.cursor(); c.execute('SHOW lock_timeout'); print(c.fetchone())"
 
