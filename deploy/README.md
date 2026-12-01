@@ -343,13 +343,16 @@ Content admins upload the files that HTML text links to (images, videos, documen
 
 - The bundled admin site sets `client_max_body_size 10M`. For larger uploads, adjust the limit in its site file
   and apply the `nginx` tag.
-- The main and API sites set `expires 14d` on `/media/`. This works for files with unique URLs. If a file is
-  replaced at the same URL, clients can keep using a cached copy. Stage and the other storefronts cache
+- The main and API sites set `expires 14d` on `/media/`. The API's media URLs end in `?v=<hash of the file>`, so a
+  replaced file gets a new URL there; links to a file in HTML text don't, and clients can keep using a cached copy
+  of a file replaced at the same URL. Stage and the other storefronts cache
   `/media/` and `/images/` for one hour because some filenames are reused. The media and Django static
   locations cache file metadata and open descriptors per worker, with checks every 30 seconds on access.
 - All storefronts, including stage, serve build assets from `.docker/static/` and cache successful
-  `/_next/image` responses in `next_image` for up to 30 days. Stage HTTPS responses carry
-  `X-Robots-Tag: noindex`.
+  `/_next/image` responses in `next_image` for up to 30 days. `/_next/image` answers 400 to an image URL with a
+  fragment or a query other than `?v=` and 16 lowercase hex digits (`$next_image_url_allowed` in `nginx.conf`).
+  The format doesn't bound the versions a client can make up, each of which Next.js optimizes anew. Stage HTTPS
+  responses carry `X-Robots-Tag: noindex`.
 
 # TLS certificates
 
