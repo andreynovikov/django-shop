@@ -20,6 +20,7 @@ from django.contrib.sites.models import Site
 from django.core import mail
 from django.core.exceptions import PermissionDenied
 from django.core.management import CommandError, call_command
+from django.db import connection
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import path
 from django.utils import timezone
@@ -439,6 +440,78 @@ class QueuesGroupTests(TestCase):
         self.assertIn(health.MONITOR, created)
         # Queues added since are the command's to create
         self.assertLessEqual(created, set(health.operations(health.QUEUES_GROUP)))
+
+
+class ConnectionTests(HealthTestCase):
+    """ The database server's connections near its limit, check_connections() """
+
+    def setUp(self):
+        super().setUp()
+        main = Site.objects.get_current()
+        SiteProfile.objects.create(site=main, manager_emails='main@shop.test')
+        self.enterContext(patch('shop.tasks.common.get_default_site', return_value=main))
+
+    def holding(self, uwsgi, uvicorn=0):
+        holders = [('', '', 'uwsgi', uwsgi), ('', '', 'uvicorn admin', uvicorn), ('other', 'other', 'psql', 1)]
+        return patch('shop.health.connection_usage', return_value=(100, [holder for holder in holders if holder[-1]]))
+
+    def run_check(self):
+        with patch('sewingworld.telegram.send_message') as post:
+            call_command('check_health', stdout=StringIO())
+        return post
+
+    def check(self):
+        return HealthCheck.objects.get(integration=None, operation=health.DB_CONNECTIONS)
+
+    def test_counts_the_server_connections_by_name(self):
+        limit, holders = health.connection_usage()
+        self.assertGreater(limit, 0)
+        # The test's own connection, named by the settings and in the app's database and role
+        self.assertIn(('', '', 'manage.py test'), [holder[:3] for holder in holders])
+
+    def test_text_names_other_databases_and_roles_and_sums_the_rest(self):
+        holders = [('', '', 'uwsgi', 20), ('shop2', 'other', 'psql', 3)] + [('', '', f'app {n}', 1) for n in range(10)]
+        self.assertEqual(health.connections_text(100, holders).splitlines(), [
+            'Занято 33 из 100 подключений к серверу базы данных', 'uwsgi: 20', 'psql (shop2, other): 3',
+            *[f'app {n}: 1' for n in range(8)], 'остальные: 2'])
+
+    def test_near_the_limit_is_raised_with_its_holders_and_the_end_told(self):
+        with self.holding(50):
+            self.run_check()
+        self.assertEqual(health.level(self.check(), timezone.now()), health.OK)
+
+        with self.holding(50, uvicorn=24):  # 75 of 100: a warning, no notice
+            post = self.run_check()
+        self.assertNotIn('подключения к базе данных', post.call_args.args[0] if post.called else '')
+        self.assertEqual(health.level(self.check(), timezone.now()), health.WARNING)
+
+        with self.holding(50, uvicorn=34):
+            post = self.run_check()
+        self.assertIn('Занято 85 из 100', post.call_args.args[0])
+        self.assertIn('uvicorn admin: 34', post.call_args.args[0])
+        self.assertEqual(mail.outbox[-1].subject, 'Сбой: подключения к базе данных')
+        self.assertEqual(health.summary(health.QUEUES_GROUP)['problems'][0]['error'],
+                         'Занято 85 из 100 подключений к серверу базы данных')
+
+        with self.holding(50, uvicorn=24):  # still raised, with who holds them now, and told once
+            self.run_check()
+        self.assertIsNotNone(self.check().raised_at)
+        self.assertIn('uvicorn admin: 24', self.check().error)
+        self.assertEqual(len(mail.outbox), 1)
+
+        with self.holding(50, uvicorn=5):
+            post = self.run_check()
+        self.assertTrue(post.call_args.args[0].startswith('Восстановлено'))
+        self.assertEqual(health.level(self.check(), timezone.now()), health.OK)
+
+    def test_a_refused_count_leaves_the_other_checks_alone(self):
+        def refused():
+            with connection.cursor() as cursor:
+                cursor.execute('SELECT 1 / 0')
+
+        with patch('shop.health.connection_usage', side_effect=refused), self.assertLogs('shop', 'ERROR'):
+            self.assertEqual(health.check_connections(), ([], []))
+        self.assertEqual(HealthCheck.objects.count(), 0)  # the transaction it ran in is still usable
 
 
 class SmsTests(HealthTestCase):

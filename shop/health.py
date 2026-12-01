@@ -1,6 +1,7 @@
 """
 Health of what the shop depends on, a HealthCheck per operation: the integrations' exchange with the marketplaces'
-APIs and the SMS provider ("Интеграции" in the admin's top bar), and Celery's queues, broker and beat ("Очереди").
+APIs and the SMS provider ("Интеграции" in the admin's top bar), and Celery's queues, broker and beat, with the
+database server's connections ("Очереди").
 
 A task wraps its exchange in monitor(integration, self.name), or monitor(None, operation) for one without an
 integration, such as sending an SMS. An exception counts a failure, with a description such as the body of the API's
@@ -31,7 +32,7 @@ from urllib.error import HTTPError, URLError
 from django.conf import settings
 from django.contrib.sites.models import Site
 from django.core.mail import send_mail
-from django.db import transaction
+from django.db import DatabaseError, connection, transaction
 from django.db.models import Q
 from django.template.loader import render_to_string
 from django.utils import timezone
@@ -68,6 +69,12 @@ MONITOR = 'monitor'
 # means Grafana or the Prometheus it reads stopped, and with them every alert about the server. Watched from the first
 # beat, so that a server without Grafana raises nothing.
 GRAFANA = 'grafana.watchdog'
+# The database server refuses connections once its slots for ordinary roles are taken, and those are counted across
+# all its databases. Shares of them: from the first a problem is raised, below the second it ends, in between a warning.
+DB_CONNECTIONS = 'db.connections'
+CONNECTIONS_PROBLEM = 0.8
+CONNECTIONS_CLEAR = 0.7
+CONNECTIONS_LISTED = 10  # holders the text names, most connections first
 DOWNLOAD = 'shop.tasks.update_1c_stocks'
 IMPORT = 'shop.tasks.import1c'
 IMPORT_FRESH = 'import1c.fresh'
@@ -116,6 +123,7 @@ OPERATIONS = {
     BEAT: Operation('запуск задач по расписанию (beat)', group=QUEUES_GROUP),
     MONITOR: Operation('проверка состояния (check_health)', timedelta(minutes=10), QUEUES_GROUP),
     GRAFANA: Operation('оповещения Grafana', timedelta(minutes=15), QUEUES_GROUP),
+    DB_CONNECTIONS: Operation('подключения к базе данных', group=QUEUES_GROUP),
     **{f'celery.{queue}': Operation(f'очередь {queue}', max_age, QUEUES_GROUP) for queue, max_age in QUEUES.items()},
 }
 
@@ -471,6 +479,67 @@ def check_beat(now=None):
         notice = raise_problem(None, BEAT, f'Задачи по расписанию не запускались с {when}: celery_beat остановлен', notify=False)
         return [notice] if notice else [], []
     notice = record_success(None, BEAT, notify=False)
+    return [], [notice] if notice else []
+
+
+def connection_usage():
+    """
+    The database server's connection slots that ordinary roles may use, and its client connections by holder:
+    (database, role, application_name, count), most first, with '' for the app's own database and role. An ordinary
+    role sees these columns of every session, but not the backend_type of others', so a session it can't classify
+    counts when it has a database and a role, as background processes have not both. See application_name in
+    sewingworld/settings/__init__.py.
+    """
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT current_setting('max_connections')::int"
+                       " - current_setting('superuser_reserved_connections')::int"
+                       " - coalesce(current_setting('reserved_connections', true)::int, 0)")  # PostgreSQL 16
+        limit = cursor.fetchone()[0]
+        cursor.execute("SELECT CASE WHEN datname = current_database() THEN '' ELSE coalesce(datname, '') END,"
+                       " CASE WHEN usename = current_user THEN '' ELSE coalesce(usename, '') END,"
+                       " coalesce(application_name, ''), count(*)"
+                       " FROM pg_stat_activity"
+                       " WHERE backend_type = 'client backend'"
+                       " OR (backend_type IS NULL AND datname IS NOT NULL AND usename IS NOT NULL)"
+                       " GROUP BY 1, 2, 3 ORDER BY 4 DESC, 1, 2, 3")
+        return limit, cursor.fetchall()
+
+
+def connections_text(limit, holders):
+    """ How many slots are taken, then who holds them, other databases and roles named """
+    used = sum(holder[-1] for holder in holders)
+    lines = [f'Занято {used} из {limit} подключений к серверу базы данных']
+    for database, role, application, count in holders[:CONNECTIONS_LISTED]:
+        whose = ', '.join(filter(None, (database, role)))
+        lines.append(f"{application or 'без имени'}{f' ({whose})' if whose else ''}: {count}")
+    if len(holders) > CONNECTIONS_LISTED:
+        lines.append(f'остальные: {sum(holder[-1] for holder in holders[CONNECTIONS_LISTED:])}')
+    return '\n'.join(lines)
+
+
+def check_connections(now=None):
+    """
+    Raises a problem when the connections take CONNECTIONS_PROBLEM of the slots, see connection_usage(), and tells who
+    holds them; returns (raised, restored) as above
+    """
+    try:
+        with transaction.atomic():  # a refused query leaves the command's transaction usable
+            limit, holders = connection_usage()
+    except DatabaseError:
+        logger.exception('Could not count the database connections')
+        return [], []
+    used = sum(holder[-1] for holder in holders)
+    text = connections_text(limit, holders)
+    if used >= limit * CONNECTIONS_PROBLEM:
+        notice = raise_problem(None, DB_CONNECTIONS, text, notify=False)
+        return [notice] if notice else [], []
+    if used >= limit * CONNECTIONS_CLEAR:
+        if HealthCheck.objects.filter(integration=None, operation=DB_CONNECTIONS, raised_at__isnull=False).exists():
+            raise_problem(None, DB_CONNECTIONS, text, notify=False)  # still raised, with who holds them now
+        else:
+            warn(None, DB_CONNECTIONS, text)
+        return [], []
+    notice = record_success(None, DB_CONNECTIONS, notify=False)
     return [], [notice] if notice else []
 
 

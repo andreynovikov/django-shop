@@ -4,6 +4,7 @@ Check what the tasks can't report themselves, see shop/health.py:
 * sends a heartbeat through each Celery queue, and raises a problem when the broker doesn't take it;
 * raises the queues and the scheduled operations of the integrations that stopped succeeding;
 * raises a problem when beat hasn't run a periodic task for a while, or no 1C import succeeded in time;
+* raises a problem when the database server's connections near its limit, naming what holds them;
 * warns before a Wildberries API token expires.
 
 Raised problems are mailed to the managers and posted to the staff channel, and so are the end of a broker, beat or
@@ -23,7 +24,8 @@ class Command(BaseCommand):
     help = 'Checks Celery and the integrations, raises what stopped working, and tells the managers'
 
     def add_arguments(self, parser):
-        parser.add_argument('--dry-run', action='store_true', help='report the state only, send and change nothing')
+        parser.add_argument('--dry-run', action='store_true',
+                            help='report the state and the database connections only, send and change nothing')
 
     def handle(self, *args, dry_run=False, **options):
         now = timezone.now()
@@ -38,7 +40,7 @@ class Command(BaseCommand):
         with transaction.atomic():
             raised, restored = health.send_heartbeats()
             raised += health.raise_stale(now)
-            for check in (health.check_beat, health.check_import, health.check_tokens):
+            for check in (health.check_beat, health.check_import, health.check_tokens, health.check_connections):
                 more_raised, more_restored = check(now)
                 raised += more_raised
                 restored += more_restored
@@ -61,3 +63,4 @@ class Command(BaseCommand):
             expiry = health.token_expiry((integration.settings or {}).get('api_key', ''))
             if expiry is not None:
                 self.stdout.write(f'{integration}: token expires {timezone.localtime(expiry):%Y-%m-%d %H:%M}')
+        self.stdout.write(health.connections_text(*health.connection_usage()))

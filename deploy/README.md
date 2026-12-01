@@ -698,11 +698,14 @@ minutes. The command:
 - raises beat when no periodic task has run for 15 minutes;
 - raises the scheduled marketplace operations that have gone without a success for too long, and Wildberries tokens
   about to expire;
-- raises Grafana when its watchdog stopped beating, see [Grafana alerts](#grafana-alerts).
+- raises Grafana when its watchdog stopped beating, see [Grafana alerts](#grafana-alerts);
+- raises the database server's connections at 80% of the slots ordinary roles may use (a warning from 70%), counted
+  across all its databases, with what holds them by `application_name` (set per process in
+  [sewingworld/settings/\_\_init\_\_.py](../sewingworld/settings/__init__.py)). It ends below 70%.
 
 It mails the managers and posts to the staff channel directly, so it still works when Celery, Redis or beat is down.
 The admin's top bar shows the integrations and the queues apart, and shows when this check itself stops running.
-`--dry-run` only reports.
+`--dry-run` only reports, the connections' holders included.
 
 `/etc/systemd/system/health_check@.service`:
 
