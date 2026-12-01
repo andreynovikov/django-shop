@@ -938,7 +938,7 @@
               },
               "fieldConfig": {
                 "defaults": {
-                  "unit": "short",
+                  "unit": "suffix: res/s",
                   "min": 0,
                   "thresholds": {
                     "mode": "absolute",
