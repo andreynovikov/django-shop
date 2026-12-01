@@ -15,7 +15,7 @@ from shop.models import Category, Product, ProductRelation, ProductKind, Manufac
 
 from sewingworld.filters import category_filters
 
-from .common import NumberReadOnlyField, NonNullModelSerializer, DynamicFieldsModelSerializer
+from .common import NumberReadOnlyField, NonNullModelSerializer, DynamicFieldsModelSerializer, versioned_url
 from .content import CountrySerializer, SalesActionSerializer
 
 
@@ -153,7 +153,7 @@ class ProductImagesSerializer(serializers.BaseSerializer):  # BaseSerializer is 
         images = []
         for product_image in obj.all():
             images.append({
-                'src': request.build_absolute_uri(product_image.image.url),
+                'src': versioned_url(request.build_absolute_uri(product_image.image.url), product_image.image.name, product_image.image.storage),
             })
         return images
 
@@ -355,7 +355,7 @@ class ProductSerializer(NonNullModelSerializer):
         if default_storage.exists(filepath):
             request = self.context.get('request')
             img = '<div><img class="img-fluid" src="{src}" alt="Строчки швейной машины {title}" /></div>'.format(
-                src=request.build_absolute_uri(settings.MEDIA_URL + filepath),
+                src=versioned_url(request.build_absolute_uri(settings.MEDIA_URL + filepath), filepath),
                 title=obj.title
             )
             if obj.stitches:

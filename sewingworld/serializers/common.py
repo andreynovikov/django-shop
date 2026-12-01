@@ -1,6 +1,15 @@
+import hashlib
+import os
 from collections import OrderedDict
+from functools import lru_cache
+
+from django.core.cache import cache
+from django.core.exceptions import SuspiciousFileOperation
+from django.core.files.storage import default_storage
+from django.db import models
 
 from rest_framework import serializers
+from rest_framework.settings import api_settings
 
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field, inline_serializer
@@ -36,7 +45,70 @@ def validation_error_serializer(serializer_class):
     )
 
 
-class NonNullModelSerializer(serializers.ModelSerializer):
+@lru_cache(maxsize=50000)
+def _content_version(path, size, mtime_ns):
+    # Kept by each process as well as in the shared cache: a page of products would otherwise ask the cache for
+    # each image.
+    key = f'media-version:{hashlib.sha256(f"{path}:{size}:{mtime_ns}".encode()).hexdigest()}'
+    version = cache.get(key)
+    if version is None:
+        with open(path, 'rb') as content:
+            version = hashlib.file_digest(content, 'sha256').hexdigest()[:16]
+        cache.set(key, version, 60 * 60 * 24 * 30)  # memcached's longest relative expiry
+    return version
+
+
+def media_version(name, storage=default_storage):
+    """
+    The version of a media file for its URL, the start of its content's SHA-256, or None when the storage has no
+    such file. Feed consumers and the storefronts' image caches fetch a file again only when its URL changes, while
+    files can be replaced under the same name. A version is cached by the file's path, size and modification time,
+    so only new and changed files are read.
+    """
+    if not name:
+        return None
+    try:
+        path = storage.path(name)
+        stat = os.stat(path)
+        return _content_version(path, stat.st_size, stat.st_mtime_ns)
+    except (OSError, NotImplementedError, SuspiciousFileOperation):
+        return None
+
+
+def versioned_url(url, name, storage=default_storage):
+    """ The URL of a media file with ?v=<version>, see media_version() """
+    version = media_version(name, storage)
+    if not url or version is None:
+        return url
+    return f'{url}{"&" if "?" in url else "?"}v={version}'
+
+
+class VersionedFileMixin:
+    def to_representation(self, value):
+        url = super().to_representation(value)
+        if not url or not getattr(self, 'use_url', api_settings.UPLOADED_FILES_USE_URL):  # as FileField decides
+            return url
+        return versioned_url(url, value.name, value.storage)
+
+
+class VersionedFileField(VersionedFileMixin, serializers.FileField):
+    """ The URL of the file with ?v=<version>, see media_version() """
+
+
+class VersionedImageField(VersionedFileMixin, serializers.ImageField):
+    """ The URL of the image with ?v=<version>, see media_version() """
+
+
+class MediaModelSerializer(serializers.ModelSerializer):
+    # File URLs change with the files' content, see media_version(). A comment: the API schema shows docstrings.
+    serializer_field_mapping = {
+        **serializers.ModelSerializer.serializer_field_mapping,
+        models.FileField: VersionedFileField,
+        models.ImageField: VersionedImageField,
+    }
+
+
+class NonNullModelSerializer(MediaModelSerializer):
     def to_representation(self, instance):
         # The API omits empty fields. Zero and False are meaningful values for storefronts.
         def keep(value):

@@ -32,9 +32,9 @@ tests check this API's schema.
 - `NonNullModelSerializer` omits null, empty-string and empty-list fields; account for it in types and consumers.
 - Use `NumberReadOnlyField`/`IntegerReadOnlyField` for numeric properties and return annotations on serializer methods.
 - Explicit schema response mappings must keep the success responses alongside the errors.
-- Feed product images (`for_xml=true`, integration products) carry `?v=<content hash>`, as feed consumers fetch an
-  image again only for a new URL. Keep it off other image URLs: the storefronts' `next/image` remote patterns
-  reject query strings.
+- Media URLs carry `?v=<content hash>` (`media_version()` in `common.py`): feed consumers and the storefronts' image
+  caches fetch a file again only for a new URL. Model serializers with file fields derive from `MediaModelSerializer`;
+  URLs built by hand go through `versioned_url()`. The storefronts' `next/image` remote patterns must allow the query.
 
 ## Performance
 

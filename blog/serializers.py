@@ -1,4 +1,3 @@
-from collections import OrderedDict
 
 from rest_framework import serializers
 
@@ -6,18 +5,10 @@ from drf_spectacular.utils import extend_schema_field, extend_schema_serializer
 
 from django_tagulous.contrib.drf import TagRelatedManagerField
 
+from sewingworld.serializers.common import NonNullModelSerializer
 from sewingworld.serializers.users import UserListSerializer
 
 from .models import Entry, Category
-
-
-class NonNullModelSerializer(serializers.ModelSerializer):
-    def to_representation(self, instance):
-        def keep(value):
-            return not (value is None or (isinstance(value, str) and len(value) == 0) or (hasattr(value, '__len__') and len(value) == 0))
-
-        result = super().to_representation(instance)
-        return OrderedDict([(key, result[key]) for key in result if keep(result[key])])
 
 
 class EntryUrlsSerializer(serializers.Serializer):

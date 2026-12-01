@@ -6,7 +6,7 @@ from sewingworld.models import SiteProfile
 
 from shop.models import Country, City, Store, StoreImage, ServiceCenter, News, Advert, SalesAction
 
-from .common import NonNullModelSerializer
+from .common import MediaModelSerializer, NonNullModelSerializer
 
 
 class CountrySerializer(NonNullModelSerializer):
@@ -23,7 +23,7 @@ class CitySerializer(NonNullModelSerializer):
         fields = '__all__'  # TODO refactor
 
 
-class StoreImageSerializer(serializers.ModelSerializer):
+class StoreImageSerializer(MediaModelSerializer):
     class Meta:
         model = StoreImage
         exclude = ('id', 'store')
@@ -76,13 +76,13 @@ class FlatPageSerializer(serializers.ModelSerializer):
         exclude = ('sites',)
 
 
-class NewsSerializer(serializers.ModelSerializer):
+class NewsSerializer(MediaModelSerializer):
     class Meta:
         model = News
         exclude = ('sites', 'active')
 
 
-class AdvertSerializer(serializers.ModelSerializer):
+class AdvertSerializer(MediaModelSerializer):
     class Meta:
         model = Advert
         exclude = ('sites', 'active')
