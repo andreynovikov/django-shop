@@ -221,14 +221,6 @@ def configure_admin():
     admin.site.unregister(Site)
     admin.site.register(Site, SWSiteAdmin)
 
-    """
-    from tagging.admin import TagAdmin
-    from tagging.models import Tag
-    SWTagAdmin = type('SWTagAdmin', (TagAdmin,), {'search_fields': ['name'], 'ordering': ['name']})
-    admin.site.unregister(Tag)
-    admin.site.register(Tag, SWTagAdmin)
-    """
-
     from django.contrib.flatpages.admin import FlatPageAdmin
     from django.contrib.flatpages.models import FlatPage
 

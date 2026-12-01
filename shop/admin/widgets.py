@@ -1,6 +1,5 @@
 import uuid
 
-import json
 from urllib.parse import quote
 
 from django import forms
@@ -11,9 +10,7 @@ from django.forms.widgets import Widget, TextInput
 from django.urls import reverse
 from django.utils.safestring import mark_safe
 from django.utils.encoding import force_str
-from django.utils.html import conditional_escape, escapejs, format_html, format_html_join
-
-# from tagging.models import Tag
+from django.utils.html import conditional_escape, format_html, format_html_join
 
 SHOP_INFO = getattr(settings, 'SHOP_INFO', {})
 
@@ -123,110 +120,6 @@ class DeliveryTrackingNumberWidget(TextInput):
             output = [super(DeliveryTrackingNumberWidget, self).render(name, value, attrs, renderer)]
 
         return mark_safe(''.join(output))
-
-
-class TagAutoComplete(widgets.AdminTextInputWidget):
-    """
-    Tag widget with autocompletion based on select2.
-    """
-    def __init__(self, *args, **kwargs):
-        self.model = kwargs.pop('model', None)
-        super().__init__(*args, **kwargs)
-
-    def get_tags(self):
-        """
-        Returns the list of tags to auto-complete.
-        """
-        """
-        if self.model is None:
-            return [tag.name for tag in Tag.objects.all()]
-        else:
-            return [tag.name for tag in Tag.objects.usage_for_model(self.model)]
-        """
-        return []
-
-    def format_value(self, value):
-        value = super(TagAutoComplete, self).format_value(value)
-        if value and value.startswith('"') and value.endswith('"'):  # this is not generally correct but we do not use commas and quotes in tags
-            value = value[1:-1]
-        return value
-
-    def value_from_datadict(self, data, files, name):
-        value = data.get(name)
-        if value is not None and ',' not in value and ' ' in value:
-            value = '"' + value + '"'
-        return value
-
-    def render(self, name, value, attrs=None, renderer=None):
-        """
-        Render the default widget and initialize select2.
-        https://jsfiddle.net/lingceng/h5baz3bo/13/
-        """
-        output = [super(TagAutoComplete, self).render(name, value, attrs, renderer)]
-        output.append('''
-            <script type="text/javascript">
-            (function($) {{
-                function select2InputTags(queryStr) {{
-                    var $input = $(queryStr);
-                    var $select = $('<select multiple="multiple"></select>').attr('class', $input.attr('class'));
-                    if ($input.val() != "") {{
-                        $input.val().split(',').forEach(function(item) {{
-                            $select.append($('<option selected="selected"></option>').val(item).text(item));
-                        }});
-                    }}
-                    $select.insertAfter($input);
-                    $input.hide();
-                    $select.change(function() {{
-                        $input.val($select.val().join(","));
-                    }});
-                    return $select;
-                }}
-
-                $(document).ready(function() {{
-                    select2InputTags("#id_{0}").select2({{
-                        width: "element",
-                        maximumInputLength: {1},
-                        tokenSeparators: [",", "|"],
-                        multiple: "multiple",
-                        tags: true,
-                        data: {2}
-                    }});
-                }});
-            }}(django.jQuery));
-            </script>'''.format(escapejs(name), int(self.attrs.get('maxlength', 50)),
-                                json.dumps(self.get_tags()).replace('<', '\\u003c')))
-        return mark_safe('\n'.join(output))
-
-    @property
-    def media(self):
-        extra = '' if settings.DEBUG else '.min'
-        return forms.Media(
-            js=(
-                'admin/js/vendor/jquery/jquery%s.js' % extra,
-                'admin/js/vendor/select2/select2.full%s.js' % extra,
-            ),
-            css={
-                'screen': (
-                    'admin/css/vendor/select2/select2%s.css' % extra,
-                    # 'admin/css/autocomplete.css',
-                ),
-            },
-        )
-
-    """
-    @property
-    def media(self):
-        def static(path):
-            return staticfiles_storage.url('zinnia/admin/select2/%s' % path)
-
-        return forms.Media(
-            css = {'all': (static('css/select2.css'),)},
-            js = (
-                'admin/js/jquery.init.js',
-                static('js/select2.js'),
-                )
-        )
-    """
 
 
 class ImageWidget(widgets.AdminFileWidget):

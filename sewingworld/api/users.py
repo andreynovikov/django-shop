@@ -165,6 +165,11 @@ class UserViewSet(viewsets.ModelViewSet):
             self.permission_classes = [ReadsAllUsers]
         return super().get_permissions()
 
+    def get_queryset(self):
+        if self.action == 'list':  # UserFullSerializer has the tags of each
+            return super().get_queryset().prefetch_related('tags')
+        return super().get_queryset()
+
     def get_object(self):
         key = self.kwargs.get(self.lookup_field)
 

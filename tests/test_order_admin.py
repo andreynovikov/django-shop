@@ -26,7 +26,7 @@ from django.urls import path, resolve, reverse
 from django.utils import timezone
 
 from shop.models import Act, ActOrder, Box, Contractor, Courier, Integration, Manager, Order, OrderItem, ShopUser, \
-    Stock, Supplier
+    Stock, Supplier, Tag
 from sewingworld.models import SiteProfile
 
 from .clients import count_queries
@@ -656,6 +656,17 @@ class LockTests(Base):
         self.assertEqual((self.order_.manager_comment, self.order_.delivery_info), ('Перезвонить', 'Трек 123'))
         item = self.order_.items.get(product=self.needles)
         self.assertEqual((item.quantity, item.product_price), (5, 777))
+
+    def test_buyer_tags_on_the_page(self):
+        self.user.tags.add(*Tag.named(['Janome', 'Новый год']))
+        _, data = self.open()
+        self.assertEqual(data['user_tags'], ['"Новый год", Janome'])
+        self.assertEqual(self.post(data).status_code, 302)
+        self.assertEqual([tag.name for tag in self.user.tags.all()], ['Janome', 'Новый год'])
+        _, data = self.open()
+        self.assertEqual(self.post(data, user_tags='Новый год, оверлок 4 нити').status_code, 302)
+        self.assertEqual([tag.name for tag in self.user.tags.all()], ['Новый год', 'оверлок 4 нити'])
+        self.assertEqual(Tag.objects.get(name='Janome').count, 0)  # kept for staff to remove
 
     def test_save_and_release(self):
         _, data = self.open()

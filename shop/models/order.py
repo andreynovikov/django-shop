@@ -13,9 +13,8 @@ from django.utils.formats import date_format
 from constance import config
 from model_utils import FieldTracker
 from colorfield.fields import ColorField
-# from tagging.utils import parse_tag_input
 
-from . import Product, ProductSet, Store, ShopUser, Integration, Contractor, PosTerminal, Supplier
+from . import Product, ProductSet, Store, ShopUser, Integration, Contractor, PosTerminal, Supplier, Tag
 
 __all__ = [
     'Manager', 'Courier', 'Order', 'OrderItem', 'Box'
@@ -400,16 +399,13 @@ class Order(models.Model):
         return order
 
     def append_user_tags(self, tags):
-        """
-        user_tags = parse_tag_input(self.user.tags)
-        print(user_tags)
-        print(tags)
-        merged = list(set(tags + user_tags))
-        print(merged)
-        self.user.tags = ','.join(merged)
-        self.user.save()
-        """
-        pass
+        """ Adds Tag objects to those of the buyer """
+        if tags:
+            self.user.tags.add(*tags)
+
+    def append_product_tags(self):
+        """ The buyer gets the tags of the ordered products """
+        self.append_user_tags(list(Tag.objects.filter(products__in=self.items.values('product')).distinct()))
 
     def __str__(self):
         return "%s от %s" % (self.id, date_format(timezone.localtime(self.created), "DATETIME_FORMAT"))

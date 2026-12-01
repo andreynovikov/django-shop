@@ -22,12 +22,11 @@ from django.utils.safestring import mark_safe
 
 from daterangefilter.filters import FutureDateRangeFilter, PastDateRangeFilter
 from more_admin_filters import ChoicesDropdownFilter, RelatedDropdownFilter
-# from tagging.utils import parse_tag_input
 
 from constance import config
 
 from shop import order_lock
-from shop.models import ShopUserManager, ShopUser, Supplier, Order, OrderItem, Box, Contractor, PosTerminal
+from shop.models import ShopUserManager, ShopUser, Supplier, Order, OrderItem, Box, Contractor, PosTerminal, Tag
 from shop.tasks.user_interaction import send_message
 
 from .forms import WarrantyCardPrintForm, OrderAdminForm, OrderCombineForm, \
@@ -738,15 +737,15 @@ class OrderAdmin(admin.ModelAdmin):
 
     @admin.action(description="Добавить тег покупателю", permissions=['change'])
     def order_set_user_tag_action(self, request, queryset):
-        # Tagging users is switched off: the action adds nothing and says so
-        if 'set_user_tag' in request.POST:
-            # tags = parse_tag_input(request.POST.get('tags'))
-            # for order in queryset:
-            #     order.append_user_tags(tags)
-            self.message_user(request, "НЕ(!!!)добавлен тег {} пользователям".format(queryset.count()))
+        form = SelectTagForm(request.POST if 'set_user_tag' in request.POST else None)
+        if form.is_valid():
+            tags = Tag.named(form.cleaned_data['tags'])
+            users = ShopUser.objects.filter(orders__in=queryset).distinct()
+            for user in users:
+                user.tags.add(*tags)
+            self.message_user(request, f"Теги {', '.join(map(str, tags))} добавлены покупателям: {len(users)}")
             return HttpResponseRedirect(request.get_full_path())
 
-        form = SelectTagForm(model=ShopUser)
         return self.action_form_page(request, form, "Укажите один или несколько тегов", "Добавить", queryset=queryset,
                                      is_popup=0, messages=None, action='order_set_user_tag_action', action_name='set_user_tag')
 

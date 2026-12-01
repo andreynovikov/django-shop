@@ -17,4 +17,5 @@ from .serial import SerialAdmin  # NOQA
 from .service_center import ServiceCenterAdmin  # NOQA
 from .store import StoreAdmin  # NOQA
 from .supplier import SupplierAdmin  # NOQA
+from .tag import TagAdmin  # NOQA
 from .user import ShopUserAdmin  # NOQA

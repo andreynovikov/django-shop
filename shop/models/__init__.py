@@ -1,3 +1,5 @@
+from .tag import *  # NOQA
+from .tag import __all__ as tag_all
 from .user import *  # NOQA
 from .user import __all__ as user_all
 from .bonus import *  # NOQA
@@ -40,6 +42,7 @@ from .serial import *  # NOQA
 from .serial import __all__ as serial_all
 
 __all__ = [
+    *tag_all,
     *user_all,
     *bonus_all,
     *category_all,

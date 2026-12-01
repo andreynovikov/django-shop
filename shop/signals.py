@@ -1,12 +1,11 @@
 from datetime import timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
+from django.db import transaction
 from django.db.models import Q
 from django.db.models.signals import m2m_changed, post_delete, post_save, pre_delete, pre_save
 from django.dispatch import receiver
 from django.utils import timezone
-
-# from tagging.utils import parse_tag_input
 
 from django.contrib.flatpages.models import FlatPage
 
@@ -72,14 +71,9 @@ def order_saved(sender, **kwargs):
         if not order.integration and order.meta and 'clientID' in order.meta:
             ym_upload_order.apply_async_on_commit((order.id,), countdown=360)  # let user data be uploaded before order data for new order
 
+        # Once committed, as the admin saves the items after the order
         if order.status == Order.STATUS_ACCEPTED:
-            for item in order.items.all():
-                if item.product.tags:
-                    """
-                    tags = parse_tag_input(item.product.tags)
-                    order.append_user_tags(tags)
-                    """
-                    pass
+            transaction.on_commit(order.append_product_tags, robust=True)
 
         # An order on its way with a courier who has a ModulPOS terminal is on that terminal until its status changes
         if order.status == Order.STATUS_SENT:

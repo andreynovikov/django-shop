@@ -23,12 +23,13 @@ from django_better_admin_arrayfield.admin.mixins import DynamicArrayMixin
 from more_admin_filters import DropdownFilter, RelatedDropdownFilter, SimpleDropdownFilter
 from reviews.admin import ReviewAdmin, ReviewAdminForm, REVIEW_ADMIN_LINK_SYMBOL
 
-from import_export import resources
+from django_tagulous.admin import TaggedBaseModelAdminMixin
+from import_export import fields, resources, widgets
 from import_export.admin import ImportExportMixin
 
 
 from shop.models import Category, Product, ProductImage, ProductPrice, ProductRelation, ProductSet, ProductKind, \
-    ProductReview, Stock, Integration, Order, ImportRun
+    ProductReview, Stock, Integration, Order, ImportRun, Tag
 from shop.revalidation import product_tag, revalidate_products
 from shop.tasks.workflow import post_update_product
 from .forms import ProductImportForm, ProductConfirmImportForm, ProductExportForm, \
@@ -134,7 +135,18 @@ class ProductRelationInline(admin.TabularInline):
     classes = ['collapse']
 
 
+class TagStringWidget(widgets.Widget):
+    """ Tags as the string the admin shows: tag, "tag of several words" """
+    def clean(self, value, row=None, **kwargs):
+        return value or ''
+
+    def render(self, value, obj=None, **kwargs):
+        return value.get_tag_string() if value is not None else ''
+
+
 class ProductResource(resources.ModelResource):
+    tags = fields.Field(attribute='tags', column_name='tags', widget=TagStringWidget())
+
     def __init__(self, **kwargs):
         super().__init__()
         self.id_field = kwargs.get('id_field', 'id')
@@ -145,6 +157,8 @@ class ProductResource(resources.ModelResource):
 
     def export(self, queryset=None, **kwargs):
         kwargs.update(export_fields=self.product_fields)
+        if queryset is not None and (not self.product_fields or 'tags' in self.product_fields):
+            queryset = queryset.prefetch_related('tags')
         return super().export(queryset, **kwargs)
 
     def after_save_instance(self, instance, row, **kwargs):
@@ -230,7 +244,7 @@ class ProductChangeList(ChangeList):
 
 
 @admin.register(Product)
-class ProductAdmin(ImportExportMixin, SortableAdminBase, admin.ModelAdmin, DynamicArrayMixin):
+class ProductAdmin(TaggedBaseModelAdminMixin, ImportExportMixin, SortableAdminBase, admin.ModelAdmin, DynamicArrayMixin):
     @admin.display(description='Ид/1С/PN', ordering='code')
     def product_codes(self, obj):
         return join_html([obj.code or '--', obj.article or '--', obj.partnumber or '--'], '<br/>')
@@ -284,7 +298,7 @@ class ProductAdmin(ImportExportMixin, SortableAdminBase, admin.ModelAdmin, Dynam
                    ('categories', CategoryDropdownFilter), ('manufacturer', RelatedDropdownFilter)]
     list_per_page = 50
     list_select_related = ['cur_code']
-    search_fields = ['code', 'article', 'partnumber', 'title', 'gtin', 'gtins', 'tags']
+    search_fields = ['code', 'article', 'partnumber', 'title', 'gtin', 'gtins', 'tags__name']
     search_help_text = 'Ид, код 1С, PN, название, GTIN или теги товара'
     readonly_fields = ['price', 'ws_price', 'sp_price']
     ordering = ('-id',)
@@ -578,6 +592,8 @@ class ProductAdmin(ImportExportMixin, SortableAdminBase, admin.ModelAdmin, Dynam
                         old_sales_actions = product.sales_actions.all()
                         old_related = product.related.all()
                         old_constituents = product.constituents.all()
+                        # not product.tags: tagulous keeps that manager, bound to this product, for the copy
+                        old_tags = list(Tag.objects.filter(products=product))
                         old_image = product.image
                         old_big_image = product.big_image
                         old_images = list(product.images.all())
@@ -593,6 +609,7 @@ class ProductAdmin(ImportExportMixin, SortableAdminBase, admin.ModelAdmin, Dynam
                         product.sales_actions.set(old_sales_actions)
                         product.related.set(old_related)
                         product.constituents.set(old_constituents)
+                        product.tags.add(*old_tags)
                         # copy images
                         product.image.save(os.path.basename(old_image.path), old_image)
                         product.big_image.save(os.path.basename(old_big_image.path), old_big_image)

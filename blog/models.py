@@ -6,7 +6,7 @@ from django.db import models
 from django.utils import timezone
 from django.utils.html import linebreaks
 
-from tagulous.models import TagField
+from django_tagulous.models import TagField
 
 from .preview import HTMLPreview
 

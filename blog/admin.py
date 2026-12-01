@@ -4,13 +4,14 @@ from django.contrib.sites.models import Site
 from django.urls import NoReverseMatch
 from django.utils.html import format_html
 
+from django_tagulous.admin import TaggedBaseModelAdminMixin
 from filemanager.widgets import HTMLTextarea
 
 from .models import Category, Entry
 
 
 @admin.register(Entry)
-class EntryAdmin(admin.ModelAdmin):
+class EntryAdmin(TaggedBaseModelAdminMixin, admin.ModelAdmin):
     date_hierarchy = 'publication_date'
     fieldsets = (
         ('Контент', {
@@ -37,12 +38,12 @@ class EntryAdmin(admin.ModelAdmin):
                     'get_short_url', 'publication_date')
     filter_horizontal = ('categories', 'related')
     prepopulated_fields = {'slug': ('title',)}
-    search_fields = ('title', 'content', 'tags')
+    search_fields = ('title', 'content', 'tags__name')
 
     def formfield_for_dbfield(self, db_field, request, **kwargs):
         if db_field.name == 'content':
             kwargs['widget'] = HTMLTextarea(attrs={'rows': 15, 'style': 'width: 95%; max-height: 500px'})
-        return super().formfield_for_dbfield(db_field, request, **kwargs)
+        return super().formfield_for_dbfield(db_field, request=request, **kwargs)  # tagulous takes it by name
 
     def get_queryset(self, request):
         return super().get_queryset(request).prefetch_related('categories', 'sites', 'tags')
