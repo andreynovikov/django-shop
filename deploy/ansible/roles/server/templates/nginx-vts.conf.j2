@@ -1,0 +1,24 @@
+# {{ ansible_managed }}
+# nginx-module-vts, loaded by modules-enabled/50-mod-http-vts.conf of the package libnginx-mod-http-vts: the requests,
+# response codes, bytes and times of each server, by its first server_name, and of each upstream. Prometheus reads them
+# from the server below, see "nginx metrics" in deploy/README.md.
+vhost_traffic_status_zone shared:vhost_traffic_status:2m;
+# The buckets of the histograms of request and upstream response times, in seconds
+vhost_traffic_status_histogram_buckets 0.05 0.1 0.25 0.5 1 2 3 5 10 30 60;
+
+server {
+  listen {{ server_nginx_vts_listen }};
+  access_log off;
+  # Prometheus' scrapes are not the sites' traffic
+  vhost_traffic_status off;
+
+  # The metrics only: the module's control interface, which resets and deletes counters, is under the display location
+  location = /metrics {
+    vhost_traffic_status_display;
+    vhost_traffic_status_display_format prometheus;
+  }
+
+  location / {
+    return 404;
+  }
+}

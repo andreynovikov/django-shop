@@ -1464,7 +1464,7 @@ ARGS="--web.listen-address=127.0.0.1:9100"
 ```
 
 `/etc/prometheus/prometheus.yml` scrapes Prometheus itself on `/prometheus/metrics`, node-exporter, the Django
-exporters and those below (`celery` on 9808, `docker` on 9323, `docker_cadvsor` on 9324), see
+exporters and those below (`celery` on 9808, `docker` on 9323, `docker_cadvsor` on 9324, `nginx` on 9913), see
 [the role's template](ansible/roles/server/templates/prometheus.yml.j2). Prometheus has no alert rules, and no
 Alertmanager: the rules are Grafana's, see [Grafana](#grafana). Check a change before reloading:
 
@@ -1546,6 +1546,44 @@ docker run \
   --host=127.0.0.1 \
   --port=9808
 ```
+
+### nginx metrics
+
+[nginx-module-vts](https://github.com/vozlt/nginx-module-vts) counts the requests, response codes, bytes and times
+of each nginx site, by the first `server_name` of its server block, and of each upstream: a storefront's container,
+a uWSGI or ASGI socket. nginx serves them at `http://127.0.0.1:9913/metrics` to the `nginx` job, which the Nginx
+dashboard and the [nginx alert rules](#grafana-alerts) read. The series of a site have its `host` label (`*` sums
+them), those of an upstream its `upstream`, the name of its group or the path of its socket. The counters survive a
+reload of nginx and start from zero when it restarts. The module's control interface, which resets and deletes
+counters, is not served.
+
+Debian has no package of the module, so the `prometheus` tag builds one for the installed nginx. It downloads the
+sources of that nginx version and of `server_nginx_vts_version`, checks them against the checksums of
+`defaults/main.yml`, compiles the module in a throwaway container of the server's Debian release, so that the server
+needs no compiler, and installs it as the package `libnginx-mod-http-vts`. The package enables the module in
+`/etc/nginx/modules-enabled`. `/etc/nginx/conf.d/vhost-traffic-status.conf` sets up the counters and the metrics
+server. The module is built `--with-compat` against the upstream sources of the same version, with the compiler
+options that `nginx -V` shows, which is how a module loads into Debian's nginx.
+
+A reload of nginx loads a module that it hasn't loaded, but keeps the one that it has: the run restarts nginx after
+installing a new version of the package, a reload otherwise.
+
+The package depends on the ABI of the nginx it was built for (`nginx-abi-1.26.3-1`), as Debian's own modules do.
+So apt, and unattended-upgrades, hold back an upgrade of nginx to another version, which couldn't load the module,
+rather than leave nginx unable to start. Security updates of the same version keep the ABI. A new nginx version, of
+a new Debian release say, needs the checksum of its sources in `server_nginx_source_sha256`:
+
+```sh
+curl -fsSLO https://nginx.org/download/nginx-1.28.0.tar.gz
+curl -fsSLO https://nginx.org/download/nginx-1.28.0.tar.gz.asc
+gpg --verify nginx-1.28.0.tar.gz.asc   # with the keys of https://nginx.org/en/pgp_keys.html
+sha256sum nginx-1.28.0.tar.gz
+```
+
+When apt offers to remove `libnginx-mod-http-vts` to upgrade nginx, also delete `conf.d/vhost-traffic-status.conf`,
+whose directives nginx refuses without the module, and run the tag after the upgrade. To change the module's version,
+set `server_nginx_vts_version` and its `server_nginx_vts_sha256`, that of
+`https://github.com/vozlt/nginx-module-vts/archive/refs/tags/<version>.tar.gz`.
 
 ## Grafana
 
@@ -1630,6 +1668,15 @@ The alerts that tell the backend itself is down can't reach the channel this way
 name Grafana's own contact point "Thsm Adm Channel", which posts to the channel and mails `GRAFANA_ADMIN_EMAIL`, and
 skip the notification policies. Celery and Redis are also watched by `check_health` outside Celery (see
 [Health check](#health-check)).
+
+The nginx rules read the [nginx metrics](#nginx-metrics) of each site with some traffic, so that a quiet site raises
+nothing. "Site 5xx responses" warns when over 5% of a site's responses are 5xx errors for 10 minutes, a storefront's
+outage page included, and "Site unavailable" when over half are for 3 minutes, stage excepted. Neither reads the
+catch-all server `_` or `next_image_misses`, the internal hop of image misses in `nginx.conf`, whose errors the
+storefront's own server counts too. "Site unavailable" names "Thsm Adm Channel" as the rules about Django do, since
+the backend's webhook may be what is down. "Slow upstream" warns when the slowest 5% of the answers of a storefront or
+the API take over 5 seconds for 10 minutes; the admin's sockets, whose exports and instant notices take long, are left
+out.
 
 The policies send an alert that keeps firing again every four hours. The mute timings, in Moscow time, hold back
 warnings from 23:30 to 08:00 and notices from 18:00 to 09:00. "Exporter down" tells when Prometheus can't scrape an

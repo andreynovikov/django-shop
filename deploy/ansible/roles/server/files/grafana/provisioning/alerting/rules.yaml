@@ -1,10 +1,11 @@
 # Grafana's alert rules, exported from Grafana (Alerting > Alert rules > Export). Grafana takes them as they are: its
 # environment replaces "$" names only in contact points, so templates write $labels and $values, never the "$$" of an
-# export. Summaries are Telegram's HTML: a bare "<" or "&" is "&lt;" or "&amp;". The rules about Celery and Django go
-# straight to Telegram, not through the backend's webhook, which needs them up. __dashboardUid__ and __panelId__ link a
-# rule to its graph, which the message links to. "Exporter down" replaces Prometheus' InstanceDown; "Watchdog" always
-# fires and beats at the backend's watchdog webhook, which raises a problem when the beats stop (shop/health.py). It
-# reads Prometheus, so that a Prometheus that stops stops it too; an error or no data is no beat.
+# export. Summaries are Telegram's HTML: a bare "<" or "&" is "&lt;" or "&amp;". The rules about Celery and Django, and
+# "Site unavailable", go straight to Telegram, not through the backend's webhook, which needs them up. __dashboardUid__
+# and __panelId__ link a rule to its graph, which the message links to. "Exporter down" replaces Prometheus'
+# InstanceDown; "Watchdog" always fires and beats at the backend's watchdog webhook, which raises a problem when the
+# beats stop (shop/health.py). It reads Prometheus, so that a Prometheus that stops stops it too; an error or no data is
+# no beat.
 # "Container disappeared" takes the newest container of a name: a recreated one has a new ID, and cAdvisor's
 # timestamped series of the old ID stays about five minutes, long enough to fire on every storefront deploy.
 apiVersion: 1
@@ -445,6 +446,184 @@ groups:
           labels:
             severity: error
             source: docker
+          isPaused: false
+    - orgId: 1
+      name: Nginx
+      folder: Alerts
+      interval: 1m
+      rules:
+        - uid: sw-nginx-5xx
+          title: Site 5xx responses
+          condition: C
+          data:
+            - refId: A
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: zJQcNt54k
+              model:
+                editorMode: code
+                expr: 'sum by (host) (rate(nginx_vts_server_requests_total{host!~"|_|\\*|next_image_misses", code="5xx"}[5m])) / sum by (host) (rate(nginx_vts_server_requests_total{host!~"|_|\\*|next_image_misses"}[5m])) * 100 and on (host) sum by (host) (rate(nginx_vts_server_requests_total{host!~"|_|\\*|next_image_misses"}[5m])) > 0.05'
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: A
+            - refId: B
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: "-100"
+              model:
+                datasource:
+                    type: __expr__
+                    uid: "-100"
+                expression: A
+                reducer: last
+                refId: B
+                type: reduce
+            - refId: C
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: "-100"
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 5
+                        type: gt
+                datasource:
+                    type: __expr__
+                    uid: "-100"
+                expression: B
+                refId: C
+                type: threshold
+          noDataState: OK
+          execErrState: Error
+          for: 10m
+          annotations:
+            __dashboardUid__: _Q98f6Znk
+            __panelId__: "28"
+            summary: '<code>{{ $labels.host }}</code> answers {{ humanize $values.B.Value }}% of its requests with a 5xx error'
+          labels:
+            severity: warning
+            source: nginx
+          isPaused: false
+        - uid: sw-nginx-unavailable
+          title: Site unavailable
+          condition: C
+          data:
+            - refId: A
+              relativeTimeRange:
+                from: 300
+                to: 0
+              datasourceUid: zJQcNt54k
+              model:
+                editorMode: code
+                expr: 'sum by (host) (rate(nginx_vts_server_requests_total{host!~"|_|\\*|next_image_misses|stage\\..*", code="5xx"}[2m])) / sum by (host) (rate(nginx_vts_server_requests_total{host!~"|_|\\*|next_image_misses|stage\\..*"}[2m])) * 100 and on (host) sum by (host) (rate(nginx_vts_server_requests_total{host!~"|_|\\*|next_image_misses|stage\\..*"}[2m])) > 0.05'
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: A
+            - refId: B
+              relativeTimeRange:
+                from: 300
+                to: 0
+              datasourceUid: "-100"
+              model:
+                datasource:
+                    type: __expr__
+                    uid: "-100"
+                expression: A
+                reducer: last
+                refId: B
+                type: reduce
+            - refId: C
+              relativeTimeRange:
+                from: 300
+                to: 0
+              datasourceUid: "-100"
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 50
+                        type: gt
+                datasource:
+                    type: __expr__
+                    uid: "-100"
+                expression: B
+                refId: C
+                type: threshold
+          noDataState: OK
+          execErrState: Error
+          for: 3m
+          annotations:
+            __dashboardUid__: _Q98f6Znk
+            __panelId__: "28"
+            summary: '<code>{{ $labels.host }}</code> answers {{ humanize $values.B.Value }}% of its requests with a 5xx error, a storefront its outage page'
+          labels:
+            severity: error
+            source: nginx
+          isPaused: false
+          notification_settings:
+            receiver: Thsm Adm Channel
+        - uid: sw-nginx-slow-upstream
+          title: Slow upstream
+          condition: C
+          data:
+            - refId: A
+              relativeTimeRange:
+                from: 900
+                to: 0
+              datasourceUid: zJQcNt54k
+              model:
+                editorMode: code
+                expr: 'histogram_quantile(0.95, sum by (upstream, le) (rate(nginx_vts_upstream_response_duration_seconds_bucket{upstream!~".*admin.*|next_image_misses"}[10m]))) and on (upstream) sum by (upstream) (rate(nginx_vts_upstream_response_duration_seconds_count[10m])) > 0.02'
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: A
+            - refId: B
+              relativeTimeRange:
+                from: 900
+                to: 0
+              datasourceUid: "-100"
+              model:
+                datasource:
+                    type: __expr__
+                    uid: "-100"
+                expression: A
+                reducer: last
+                refId: B
+                type: reduce
+            - refId: C
+              relativeTimeRange:
+                from: 900
+                to: 0
+              datasourceUid: "-100"
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 5
+                        type: gt
+                datasource:
+                    type: __expr__
+                    uid: "-100"
+                expression: B
+                refId: C
+                type: threshold
+          noDataState: OK
+          execErrState: Error
+          for: 10m
+          annotations:
+            __dashboardUid__: _Q98f6Znk
+            __panelId__: "27"
+            summary: 'The slowest 5% of the answers of <code>{{ $labels.upstream }}</code> take over {{ humanize $values.B.Value }} s'
+          labels:
+            severity: warning
+            source: nginx
           isPaused: false
     - orgId: 1
       name: Node

@@ -645,8 +645,8 @@
         "kind": "Panel",
         "spec": {
           "id": 27,
-          "title": "Upstream Response Time",
-          "description": "",
+          "title": "Upstream Response Time, 95th percentile",
+          "description": "How long the upstreams take to answer, nginx's $upstream_response_time, for 95% of their requests. The \"Slow upstream\" alert reads it.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -664,8 +664,8 @@
                       },
                       "spec": {
                         "editorMode": "code",
-                        "expr": "sum(rate(nginx_vts_upstream_response_seconds_total{instance=~\"$instance\"}[$__rate_interval])) by (upstream)",
-                        "legendFormat": "__auto",
+                        "expr": "histogram_quantile(0.95, sum by (upstream, le) (rate(nginx_vts_upstream_response_duration_seconds_bucket{instance=~\"$instance\"}[$__rate_interval])))",
+                        "legendFormat": "{{upstream}}",
                         "range": true
                       }
                     },
@@ -1310,6 +1310,121 @@
             }
           }
         }
+      },
+      "panel-28": {
+        "kind": "Panel",
+        "spec": {
+          "id": 28,
+          "title": "5xx Responses by Host, %",
+          "description": "The share of the responses of each site with a 5xx code, the outage page of a storefront included. The \"Site 5xx responses\" and \"Site unavailable\" alerts read it.",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "query": {
+                      "kind": "DataQuery",
+                      "group": "prometheus",
+                      "version": "v0",
+                      "datasource": {
+                        "name": "zJQcNt54k"
+                      },
+                      "spec": {
+                        "editorMode": "code",
+                        "expr": "sum by (host) (rate(nginx_vts_server_requests_total{instance=~\"$instance\", host!=\"*\", code=\"5xx\"}[$__rate_interval])) / sum by (host) (rate(nginx_vts_server_requests_total{instance=~\"$instance\", host!=\"*\"}[$__rate_interval])) * 100",
+                        "legendFormat": "{{host}}",
+                        "range": true
+                      }
+                    },
+                    "refId": "A",
+                    "hidden": false
+                  }
+                }
+              ],
+              "transformations": [],
+              "queryOptions": {}
+            }
+          },
+          "vizConfig": {
+            "kind": "VizConfig",
+            "group": "timeseries",
+            "version": "",
+            "spec": {
+              "options": {
+                "legend": {
+                  "calcs": [
+                    "lastNotNull",
+                    "mean",
+                    "max"
+                  ],
+                  "displayMode": "table",
+                  "placement": "right",
+                  "showLegend": true
+                },
+                "tooltip": {
+                  "mode": "single",
+                  "sort": "none"
+                }
+              },
+              "fieldConfig": {
+                "defaults": {
+                  "unit": "percent",
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "value": null,
+                        "color": "green"
+                      },
+                      {
+                        "value": 5,
+                        "color": "red"
+                      }
+                    ]
+                  },
+                  "color": {
+                    "mode": "palette-classic"
+                  },
+                  "custom": {
+                    "axisCenteredZero": false,
+                    "axisColorMode": "text",
+                    "axisLabel": "",
+                    "axisPlacement": "auto",
+                    "barAlignment": 0,
+                    "drawStyle": "line",
+                    "fillOpacity": 0,
+                    "gradientMode": "none",
+                    "hideFrom": {
+                      "legend": false,
+                      "tooltip": false,
+                      "viz": false
+                    },
+                    "insertNulls": false,
+                    "lineInterpolation": "linear",
+                    "lineWidth": 1,
+                    "pointSize": 5,
+                    "scaleDistribution": {
+                      "type": "linear"
+                    },
+                    "showPoints": "auto",
+                    "spanNulls": false,
+                    "stacking": {
+                      "group": "A",
+                      "mode": "none"
+                    },
+                    "thresholdsStyle": {
+                      "mode": "off"
+                    }
+                  }
+                },
+                "overrides": []
+              }
+            }
+          }
+        }
       }
     },
     "layout": {
@@ -1427,6 +1542,19 @@
                         "element": {
                           "kind": "ElementReference",
                           "name": "panel-4"
+                        }
+                      }
+                    },
+                    {
+                      "kind": "GridLayoutItem",
+                      "spec": {
+                        "x": 0,
+                        "y": 14,
+                        "width": 24,
+                        "height": 9,
+                        "element": {
+                          "kind": "ElementReference",
+                          "name": "panel-28"
                         }
                       }
                     }
@@ -1552,8 +1680,8 @@
         "spec": {
           "name": "instance",
           "current": {
-            "text": "localhost:80",
-            "value": "localhost:80"
+            "text": "localhost:9913",
+            "value": "localhost:9913"
           },
           "label": "Server:",
           "hide": "dontHide",
@@ -1577,7 +1705,7 @@
           "options": [],
           "multi": false,
           "includeAll": false,
-          "allowCustomValue": true
+          "allowCustomValue": false
         }
       },
       {

@@ -1,6 +1,6 @@
-# "Prometheus": the metrics server and node-exporter from Debian, Docker's own metrics, and cAdvisor and
-# celery-exporter in Docker, all listening on 127.0.0.1 only, with the scrape jobs and the alert rules. promtool checks
-# the configuration before Prometheus reloads it.
+# "Prometheus": the metrics server and node-exporter from Debian, Docker's own metrics, cAdvisor and celery-exporter
+# in Docker, and nginx's through nginx-module-vts, all listening on 127.0.0.1 only, with the scrape jobs. promtool
+# checks the configuration before Prometheus reloads it.
 - name: Install Prometheus
   ansible.builtin.apt:
     name:
@@ -51,6 +51,10 @@
       - --retry-interval=5
       - --host=127.0.0.1
       - --port=9808
+
+# The traffic of the nginx sites, the nginx job
+- name: Install nginx-module-vts
+  ansible.builtin.import_tasks: nginx_vts.yml
 
 - name: Configure the Prometheus service
   ansible.builtin.template:

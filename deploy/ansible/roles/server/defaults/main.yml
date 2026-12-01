@@ -168,7 +168,8 @@ server_prometheus_retention_size: 20GB
 # The images of the exporters that run in Docker
 server_prometheus_cadvisor_image: ghcr.io/google/cadvisor:0.60.6
 server_prometheus_celery_exporter_image: danihodovic/celery-exporter:0.12.2
-# Jobs of the other exporters: celery-exporter, Docker and cAdvisor. The names are those of the existing series.
+# Jobs of the other exporters, on /metrics: celery-exporter, Docker, cAdvisor and nginx. The names are those of the
+# existing series.
 server_prometheus_static_jobs:
   - name: celery
     targets: [localhost:9808]
@@ -176,6 +177,21 @@ server_prometheus_static_jobs:
     targets: [localhost:9323]
   - name: docker_cadvsor
     targets: [localhost:9324]
+  - name: nginx
+    targets: [localhost:9913]
+
+# nginx-module-vts, which counts the traffic of each nginx site and upstream for the nginx job, see "nginx metrics" in
+# deploy/README.md. Debian has no package of it: the run builds it for the installed nginx from these sources, which
+# it checks against the checksums. A new nginx version needs the checksum of its source, nginx-<version>.tar.gz of
+# https://nginx.org/download/ (check its .asc signature).
+server_nginx_vts_version: v0.2.7
+server_nginx_vts_sha256: 0003bfa57da2106367fdc3f87760910c046e7df5545db73c880fc2b80350b14c
+server_nginx_source_sha256:
+  "1.26.3": 69ee2b237744036e61d24b836668aad3040dda461fe6f570f1787eab570c75aa
+# Where nginx serves the metrics, at /metrics, for the nginx job above
+server_nginx_vts_listen: 127.0.0.1:9913
+# Where the module is built, in a container that mounts it; the run deletes it afterwards
+server_nginx_vts_build_dir: /var/tmp/nginx-vts-build
 
 # Grafana's configuration, with the "Prometheus" section (Grafana itself is installed by hand). The address it serves,
 # where the run checks that it started, and the variables of vault_grafana_env that its contact points use.

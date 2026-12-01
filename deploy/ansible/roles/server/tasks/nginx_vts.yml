@@ -1,0 +1,198 @@
+# "nginx metrics": nginx-module-vts, which Debian doesn't package. The run builds it for the installed nginx in a
+# throwaway container of the server's release, so that the server needs no compiler, and installs it as the package
+# libnginx-mod-http-vts. Like Debian's own modules, the package depends on the ABI of the nginx it was built for: apt
+# then holds back an nginx that couldn't load it, instead of upgrading to an nginx that wouldn't start, and the next
+# run builds the module again for the nginx it finds.
+- name: Read the version of nginx
+  ansible.builtin.command:
+    argv: [dpkg-query, --show, --showformat, "${Version}\n${Architecture}\n${Provides}", nginx]
+  register: nginx_vts_nginx
+  changed_when: false
+  check_mode: false
+
+- name: Read the version of the module
+  ansible.builtin.command:
+    argv: [dpkg-query, --show, --showformat, "${db:Status-Status} ${Version}", libnginx-mod-http-vts]
+  register: nginx_vts_installed
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Read the upstream version and the ABI of nginx
+  ansible.builtin.set_fact:
+    nginx_vts_upstream_version: "{{ nginx_vts_nginx.stdout_lines[0] | regex_replace('^(\\d+:)?([^-]+)-.*$', '\\2') }}"
+    nginx_vts_abi: "{{ nginx_vts_nginx.stdout_lines[2] | default('') | regex_search('nginx-abi-[^\\s,]+') or '' }}"
+
+# The package's version names the module's and the nginx ABI's, so that a change of either builds it again:
+# 0.2.7+nginx1.26.3.1 for nginx-abi-1.26.3-1
+- name: Name the package to install
+  ansible.builtin.set_fact:
+    nginx_vts_package_version: >-
+      {{ server_nginx_vts_version | regex_replace('^v', '') }}+{{ nginx_vts_abi
+         | regex_replace('^nginx-abi-', 'nginx') | replace('-', '.') }}
+
+- name: Check that the module can be built for this nginx
+  ansible.builtin.assert:
+    that:
+      - nginx_vts_abi | length > 0
+      - nginx_vts_upstream_version in server_nginx_source_sha256
+    fail_msg: >-
+      nginx {{ nginx_vts_nginx.stdout_lines[0] }} needs an nginx-abi in its Provides, which Debian's packages have, and
+      the sha256 of nginx-{{ nginx_vts_upstream_version }}.tar.gz in server_nginx_source_sha256, see "nginx metrics"
+      in deploy/README.md
+    quiet: true
+
+- name: Tell that the module would be built
+  ansible.builtin.debug:
+    msg: libnginx-mod-http-vts {{ nginx_vts_package_version }} would be built and installed
+  changed_when: true
+  when:
+    - ansible_check_mode
+    - nginx_vts_installed.stdout != 'installed ' ~ nginx_vts_package_version
+
+- name: Build the module
+  when:
+    - not ansible_check_mode
+    - nginx_vts_installed.stdout != 'installed ' ~ nginx_vts_package_version
+  vars:
+    build_dir: "{{ server_nginx_vts_build_dir }}"
+    package_dir: "{{ server_nginx_vts_build_dir }}/package"
+  block:
+    - name: Remove an earlier build
+      ansible.builtin.file:
+        path: "{{ build_dir }}"
+        state: absent
+
+    - name: Create the build directory
+      ansible.builtin.file:
+        path: "{{ build_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Download the sources
+      ansible.builtin.get_url:
+        url: "{{ item.url }}"
+        dest: "{{ build_dir }}/{{ item.name }}"
+        checksum: sha256:{{ item.sha256 }}
+        mode: "0644"
+      loop:
+        - name: nginx-{{ nginx_vts_upstream_version }}.tar.gz
+          url: https://nginx.org/download/nginx-{{ nginx_vts_upstream_version }}.tar.gz
+          sha256: "{{ server_nginx_source_sha256[nginx_vts_upstream_version] }}"
+        - name: nginx-module-vts-{{ server_nginx_vts_version }}.tar.gz
+          url: https://github.com/vozlt/nginx-module-vts/archive/refs/tags/{{ server_nginx_vts_version }}.tar.gz
+          sha256: "{{ server_nginx_vts_sha256 }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Copy the build script
+      ansible.builtin.copy:
+        src: nginx-vts-build.sh
+        dest: "{{ build_dir }}/nginx-vts-build.sh"
+        mode: "0755"
+
+    # nginx -V writes to stderr
+    - name: Read the compiler options of nginx
+      ansible.builtin.command:
+        argv: [/usr/sbin/nginx, -V]
+      register: nginx_vts_configure
+      changed_when: false
+
+    # Fails when the build does, with its output
+    - name: Build the module in a container
+      community.docker.docker_container:
+        name: nginx-vts-build
+        image: debian:{{ ansible_facts['distribution_release'] }}
+        command:
+          - sh
+          - /build/nginx-vts-build.sh
+          - "{{ nginx_vts_upstream_version }}"
+          - "{{ server_nginx_vts_version }}"
+          - "{{ nginx_vts_configure.stderr | regex_search(\"--with-cc-opt='([^']*)'\", '\\1') | first }}"
+          - "{{ nginx_vts_configure.stderr | regex_search(\"--with-ld-opt='([^']*)'\", '\\1') | first }}"
+        volumes:
+          - "{{ build_dir }}:/build"
+        detach: false
+        cleanup: true
+
+    - name: Lay out the package
+      ansible.builtin.file:
+        path: "{{ package_dir }}/{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - DEBIAN
+        - usr/lib/nginx/modules
+        - usr/share/nginx/modules-available
+        - etc/nginx/modules-enabled
+
+    - name: Put the module into the package
+      ansible.builtin.copy:
+        src: "{{ build_dir }}/ngx_http_vhost_traffic_status_module.so"
+        dest: "{{ package_dir }}/usr/lib/nginx/modules/"
+        remote_src: true
+        mode: "0644"
+
+    # As Debian's modules do it, but enabled by the package itself rather than its scripts
+    - name: Write the module's nginx configuration
+      ansible.builtin.copy:
+        content: "load_module modules/ngx_http_vhost_traffic_status_module.so;\n"
+        dest: "{{ package_dir }}/usr/share/nginx/modules-available/mod-http-vts.conf"
+        mode: "0644"
+
+    - name: Enable the module
+      ansible.builtin.file:
+        src: /usr/share/nginx/modules-available/mod-http-vts.conf
+        dest: "{{ package_dir }}/etc/nginx/modules-enabled/50-mod-http-vts.conf"
+        state: link
+        # The target exists only once the package is installed
+        force: true
+        follow: false
+
+    - name: Describe the package
+      ansible.builtin.copy:
+        content: |
+          Package: libnginx-mod-http-vts
+          Version: {{ nginx_vts_package_version }}
+          Architecture: {{ nginx_vts_nginx.stdout_lines[1] }}
+          Maintainer: root <root@localhost>
+          Depends: {{ nginx_vts_abi }}
+          Section: httpd
+          Priority: optional
+          Homepage: https://github.com/vozlt/nginx-module-vts
+          Description: Virtual host traffic status module for Nginx
+           nginx-module-vts {{ server_nginx_vts_version }} for nginx {{ nginx_vts_upstream_version }}, built by
+           the Ansible playbook of django-shop (deploy/ansible).
+        dest: "{{ package_dir }}/DEBIAN/control"
+        mode: "0644"
+
+    - name: Build the package
+      ansible.builtin.command:
+        argv:
+          - dpkg-deb
+          - --root-owner-group
+          - --build
+          - "{{ package_dir }}"
+          - "{{ build_dir }}/libnginx-mod-http-vts.deb"
+      changed_when: true
+
+    # nginx loads a new module on reload, but keeps a module it has loaded: a new version restarts it. An older
+    # server_nginx_vts_version goes back to it.
+    - name: Install the package
+      ansible.builtin.apt:
+        deb: "{{ build_dir }}/libnginx-mod-http-vts.deb"
+        allow_downgrade: true
+      notify: "{{ 'Restart nginx' if nginx_vts_installed.stdout is match('installed ') else 'Reload nginx' }}"
+
+  always:
+    - name: Remove the build directory
+      ansible.builtin.file:
+        path: "{{ build_dir }}"
+        state: absent
+
+- name: Configure the module and the metrics server
+  ansible.builtin.template:
+    src: nginx-vts.conf.j2
+    dest: /etc/nginx/conf.d/vhost-traffic-status.conf
+    mode: "0644"
+  notify: Reload nginx
