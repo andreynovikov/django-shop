@@ -10,6 +10,7 @@ export const orderKeys = {
   unpaid: () => [...orderKeys.lists(), 'unpaid'],
   details: () => [...orderKeys.all, 'detail'],
   detail: (id: number) => [...orderKeys.details(), id],
+  receipt: (id: number) => [...orderKeys.detail(id), 'receipt'],
 }
 
 // Orders the session's basket. Its ID is the idempotency key: Django deletes the basket with the order, and a repeat
@@ -48,6 +49,11 @@ export async function getUnpaidOrder() {
 
 export async function loadOrder(id: number) {
   return await apiFetch<Order>(`orders/${id}/`)
+}
+
+// The receipt of a paid order that doesn't have its receipt_url yet: Django looks it up at YooKassa
+export async function loadOrderReceipt(id: number) {
+  return await apiFetch<{ url: string | null }>(`orders/${id}/receipt/`)
 }
 
 export async function updateOrder(id: number, body: FormDataJson) {
