@@ -184,6 +184,7 @@ class CallbackTests(Base):
         self.payment = PaymentResponse(payment_data(self.order, self.user, status='pending', paid=False))
         self.assertEqual(self.notify().status_code, 200)
         self.update.delay.assert_called_once_with(self.order.pk, {'paid': False, 'meta': {'yookassa': 'p1'}})
+        self.receipt.delay.assert_not_called()
         self.assertEqual(self.history(), [])
 
     def test_canceled(self):
@@ -201,12 +202,16 @@ class CallbackTests(Base):
                 self.assertEqual(self.notify('payment.canceled', **fields).status_code, 200)
                 self.assertEqual(self.update.delay.call_args.args, (self.order.pk, {'paid': False, 'meta': {'yookassa': 'p1'}}))
                 self.assertEqual(self.history(), [(self.system, message)])
+        # A declined payment gets no receipt: get_receipt() would wait for it for 12 hours, then fail
+        self.receipt.delay.assert_not_called()
 
     def test_paid_order_stays_paid(self):
-        Order.objects.filter(pk=self.order.pk).update(paid=True)
+        """ Another attempt to pay a paid order, declined, leaves it the id of the payment that paid it """
+        Order.objects.filter(pk=self.order.pk).update(paid=True, meta={'yookassa': 'p0'})
         self.payment = PaymentResponse(payment_data(self.order, self.user, status='canceled', paid=False))
         self.assertEqual(self.notify('payment.canceled').status_code, 200)
-        self.update.delay.assert_called_once_with(self.order.pk, {'paid': True, 'meta': {'yookassa': 'p1'}})
+        self.update.delay.assert_called_once_with(self.order.pk, {'paid': True})
+        self.receipt.delay.assert_not_called()
         self.assertEqual(self.history(), [])
 
     def test_former_metadata(self):

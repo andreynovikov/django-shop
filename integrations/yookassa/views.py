@@ -151,10 +151,11 @@ def callback(request):
         user = ShopUser.objects.get(pk=int(payment.metadata.get('user_id', payment.metadata.get('CustomerNumber', '-1'))))
         if order.user.id != user.id:
             raise Exception()
-        update = {
-            'paid': order.paid or payment.paid,
-            'meta': {'yookassa': payment.id}
-        }
+        update = {'paid': order.paid or payment.paid}
+        # A paid order keeps the id of the payment that paid it, as its receipt is found by it: another attempt,
+        # declined or abandoned, doesn't replace it
+        if payment.paid or not order.paid:
+            update['meta'] = {'yookassa': payment.id}
         change_message = None
         if not order.paid:
             if payment.paid:
@@ -165,7 +166,9 @@ def callback(request):
                 else:
                     change_message = "Оплата отклонена: неизвестная причина"
         update_order.delay(order.pk, update)
-        get_receipt.delay(order.pk, payment.id)
+        # Only a payment that went through has a receipt to wait for
+        if payment.status == 'succeeded':
+            get_receipt.delay(order.pk, payment.id)
         if change_message:
             # the notice comes from YooKassa: the history has it under the system user, as update_order() does
             LogEntry.objects.log_actions(

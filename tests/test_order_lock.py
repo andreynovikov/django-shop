@@ -247,6 +247,18 @@ class CallerTests(Base):
         update.delay.assert_called_once_with(self.order.pk, {'status': Order.STATUS_PROBLEM},
                                              append={'manager_comment': 'Нет документа'})
 
+    def test_modulpos_order_without_a_sale_is_taken_off_the_terminal(self):
+        """ ModulPOS has no cash document of an order not sold on the terminal: there is no fiscal data to keep """
+        seller = Contractor.objects.create(code='s', name='Продавец', modulkassa_login='l', modulkassa_password='p')
+        courier = Courier.objects.create(name='Курьер', pos_terminal=PosTerminal.objects.create(id='t1', seller=seller))
+        Order.objects.filter(pk=self.order.pk).update(courier=courier, hidden_tracking_number='doc1')
+        cashdocs = io.BytesIO(json.dumps({'data': [], 'pos': 0, 'total_count': 0}).encode())
+        with mock.patch('shop.tasks.integrations.urlopen', side_effect=[cashdocs, io.BytesIO()]) as urlopen, \
+                mock.patch('shop.tasks.integrations.update_order') as update:
+            self.assertEqual(delete_modulpos_order.run(self.order.pk), 'doc1')
+        self.assertEqual(urlopen.call_args.args[0].get_method(), 'DELETE')
+        update.delay.assert_called_once_with(self.order.pk, {'hidden_tracking_number': ''})
+
     def test_payment_notice_is_under_the_system_user(self):
         metadata = {'order_id': str(self.order.pk), 'user_id': str(self.order.user_id)}
         payment = SimpleNamespace(id='p1', paid=True, status='succeeded', metadata=metadata, cancellation_details=None)

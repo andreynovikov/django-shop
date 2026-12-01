@@ -301,7 +301,9 @@ def delete_modulpos_order(self, order_id):
         response = urlopen(request)
         result = json.loads(response.read().decode('utf-8'))
         log.debug(result)
-        fiscalInfo = result.get('data', [{}])[0].get('fiscalInfo')
+        # No cash document when nothing was sold on the terminal: the order is taken off it all the same
+        cashdocs = result.get('data') or [{}]
+        fiscalInfo = cashdocs[0].get('fiscalInfo')
         log.debug(fiscalInfo)
         if fiscalInfo:
             update_order.delay(order.pk, {'meta': {'fiscalInfo': fiscalInfo}})
