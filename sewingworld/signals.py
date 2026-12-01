@@ -3,6 +3,8 @@ import logging
 from celery import states
 from celery.signals import before_task_publish, task_received
 
+from django.db import close_old_connections, connection
+
 from django_celery_results.models import TaskResult
 
 from . import error_notices  # noqa: F401, its receiver
@@ -36,8 +38,17 @@ def create_task_result_on_publish(sender=None, headers=None, body=None, **kwargs
 
 @task_received.connect
 def create_task_on_received(request, **kwargs):
+    """
+    Runs in the worker's main process, whose database connection neither requests nor Celery's task hooks (they run
+    in the pool's processes) ever close or check. A connection dropped while the worker was idle, as the import
+    worker is while its task runs, would fail this row and every one after it, until the worker restarts. So it is
+    handled as Django handles one per request: replaced once older than CONN_MAX_AGE or broken, and checked before
+    its next use (CONN_HEALTH_CHECKS).
+    """
     if request.task_name in UNRECORDED_TASKS:
         return
+    if not connection.in_atomic_block:  # a worker's never is; a test's may be
+        close_old_connections()
     TaskResult.objects.store_result(
         request.content_type,
         "utf-8",
