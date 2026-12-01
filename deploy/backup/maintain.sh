@@ -10,10 +10,11 @@
 #   RESTIC_REPOSITORY, RESTIC_PASSWORD_FILE   the repository, a local path rather than the rest-server URL
 #   DB_HOSTS          restic hosts of database snapshots (DB_BACKUP HOST), separated by spaces
 #   CONFIG_HOSTS      restic hosts of config snapshots (DB_BACKUP CONFIG_HOST), separated by spaces
+#   MEDIA_HOSTS       restic hosts of media snapshots (DB_BACKUP CONFIG_HOST of the deployments with full dumps)
 #   ALERT_EMAIL       who gets the alarms by mail(1), or else
 #   ALERT_CMD         a shell command that gets the subject as $1 and the text on stdin
 #   PGHOST, PGUSER, ...   the PostgreSQL server for restore tests, the user must be able to create databases
-#   KEEP_FULL, KEEP_HOT, KEEP_CONFIG, *_MAX_AGE_HOURS, CHECK_SUBSET   see their defaults below
+#   KEEP_FULL, KEEP_HOT, KEEP_CONFIG, KEEP_MEDIA, *_MAX_AGE_HOURS, CHECK_SUBSET   see their defaults below
 set -euo pipefail
 
 DB_BACKUP_SETTINGS=${DB_BACKUP_SETTINGS:-/etc/default/db-backup}
@@ -27,13 +28,16 @@ fi
 KEEP_FULL=${KEEP_FULL:---keep-daily 14 --keep-weekly 8 --keep-monthly 12}
 KEEP_HOT=${KEEP_HOT:---keep-within 48h}  # counted back from the newest hot snapshot, not from now
 KEEP_CONFIG=${KEEP_CONFIG:---keep-daily 14 --keep-monthly 12}
+KEEP_MEDIA=${KEEP_MEDIA:---keep-daily 14 --keep-weekly 8 --keep-monthly 12}  # as full, whose rows link to the files
 # alarm when the newest snapshot is older
 DB_MAX_AGE_HOURS=${DB_MAX_AGE_HOURS:-2}
 FULL_MAX_AGE_HOURS=${FULL_MAX_AGE_HOURS:-26}
 CONFIG_MAX_AGE_HOURS=${CONFIG_MAX_AGE_HOURS:-50}
+MEDIA_MAX_AGE_HOURS=${MEDIA_MAX_AGE_HOURS:-26}  # saved with each full dump
 # the share of the data that a weekly check reads back
 CHECK_SUBSET=${CHECK_SUBSET:-10%}
 CONFIG_HOSTS=${CONFIG_HOSTS:-}
+MEDIA_HOSTS=${MEDIA_HOSTS:-}
 DIR=$(dirname "$(readlink -f "$0")")
 
 usage() {
@@ -71,6 +75,9 @@ fresh() {
     for host in $CONFIG_HOSTS; do
         stale "$host" "$CONFIG_MAX_AGE_HOURS" config config || status=1
     done
+    for host in $MEDIA_HOSTS; do
+        stale "$host" "$MEDIA_MAX_AGE_HOURS" media media || status=1
+    done
     return $status
 }
 
@@ -81,6 +88,7 @@ prune() {
         restic forget --retry-lock 1h --tag full $KEEP_FULL
         restic forget --retry-lock 1h --tag hot $KEEP_HOT
         restic forget --retry-lock 1h --tag config $KEEP_CONFIG
+        restic forget --retry-lock 1h --tag media $KEEP_MEDIA
     }
     restic prune --retry-lock 1h
 }

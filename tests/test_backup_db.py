@@ -156,8 +156,12 @@ class CommandTests(TestCase):
         config = tempfile.NamedTemporaryFile('w', suffix='.env')
         self.addCleanup(config.close)
         self.config = config.name
-        conf = {**settings.DB_BACKUP, 'HOST': 'sworld', 'CONFIG_FILES': [self.config, 'no-such-file'], 'CONFIG_HOST': 'site'}
-        patcher = override_settings(DB_BACKUP=conf)
+        media = tempfile.TemporaryDirectory()
+        self.addCleanup(media.cleanup)
+        self.media = media.name
+        conf = {**settings.DB_BACKUP, 'HOST': 'sworld', 'CONFIG_FILES': [self.config, 'no-such-file'], 'CONFIG_HOST': 'site',
+                'MEDIA_EXCLUDE': ['*.tmp']}
+        patcher = override_settings(DB_BACKUP=conf, MEDIA_ROOT=self.media)
         patcher.enable()
         self.addCleanup(patcher.disable)
 
@@ -167,10 +171,10 @@ class CommandTests(TestCase):
             call_command('backup_db', stdout=out, stderr=StringIO(), **options)
         return out.getvalue()
 
-    def test_first_run_is_full_with_config(self):
+    def test_first_run_is_full_with_config_and_media(self):
         restic = FakeRestic()
         out = self.run_command(restic)
-        full, config = restic.backups()
+        full, config, media = restic.backups()
         self.assertEqual(full[full.index('--host') + 1], 'sworld')
         self.assertIn('--tag=full', full)
         self.assertIn('--tag=%s' % schema_tag(), full)
@@ -183,6 +187,11 @@ class CommandTests(TestCase):
         self.assertEqual(config[config.index('--host') + 1], 'site')
         self.assertIn('--tag=config', config)
         self.assertEqual(config[config.index('--') + 1:], [self.config])
+        self.assertEqual(media[media.index('--host') + 1], 'site')
+        self.assertIn('--tag=media', media)
+        self.assertIn('--exclude-caches', media)
+        self.assertIn('--exclude=*.tmp', media)
+        self.assertEqual(media[media.index('--') + 1:], [self.media])
         self.assertIn('full snapshot: there is no full snapshot yet', out)
         self.assertIn('full snapshot abcd1234 of sworld saved in 4 s, 3.0 MiB added', out)
 
@@ -204,6 +213,19 @@ class CommandTests(TestCase):
         self.run_command(restic, kind='config')
         [config] = [call['cmd'] for call in restic.calls]
         self.assertIn('--tag=config', config)
+
+    def test_media_only(self):
+        restic = FakeRestic()
+        self.run_command(restic, kind='media')
+        [media] = [call['cmd'] for call in restic.calls]
+        self.assertIn('--tag=media', media)
+
+    def test_missing_media_is_skipped(self):
+        restic = FakeRestic()
+        with override_settings(MEDIA_ROOT=os.path.join(self.media, 'none')), self.assertLogs('backup', 'WARNING'):
+            self.run_command(restic, kind='full')
+        tags = [next(arg for arg in cmd if arg.startswith('--tag=')) for cmd in restic.backups()]
+        self.assertEqual(tags, ['--tag=full', '--tag=config'])
 
     def test_password_stays_out_of_the_command(self):
         restic = FakeRestic()
@@ -255,7 +277,12 @@ class RestoreTests(TransactionTestCase):
         environment = mock.patch.dict(os.environ, env)
         environment.start()
         self.addCleanup(environment.stop)
-        conf = override_settings(DB_BACKUP={**settings.DB_BACKUP, 'HOST': 'test', 'CONFIG_FILES': [self.config], 'CONFIG_HOST': 'site'})
+        self.media = os.path.join(self.tmp, 'media')
+        os.makedirs(os.path.join(self.media, 'products', 'test'))
+        with open(os.path.join(self.media, 'products', 'test', 'p1.jpg'), 'wb') as f:
+            f.write(b'image')
+        conf = override_settings(DB_BACKUP={**settings.DB_BACKUP, 'HOST': 'test', 'CONFIG_FILES': [self.config], 'CONFIG_HOST': 'site'},
+                                 MEDIA_ROOT=self.media)
         conf.enable()
         self.addCleanup(conf.disable)
         subprocess.run(['restic', 'init'], check=True, capture_output=True)
@@ -299,3 +326,6 @@ class RestoreTests(TransactionTestCase):
         config = subprocess.run(['restic', 'dump', '--host', 'site', '--tag', 'config', 'latest', self.config],
                                 capture_output=True, text=True, check=True)
         self.assertEqual(config.stdout, 'SECRET = "kept"\n')
+        image = subprocess.run(['restic', 'dump', '--host', 'site', '--tag', 'media', 'latest', os.path.join(self.media, 'products/test/p1.jpg')],
+                               capture_output=True, check=True)
+        self.assertEqual(image.stdout, b'image')

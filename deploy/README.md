@@ -50,9 +50,10 @@ The steps:
      sudo /root/django-shop/deploy/ansible/setup-server.sh
      ```
 
-   - **Uploaded files**: product pictures and the files of the admin's file manager are not in git, the vault or the
-     backups. Copy them from the old server while it still runs. `ssh -A` lets the new server use your key to log in
-     to the old one, and the last command gives the files to the service, which manages them:
+   - **Uploaded files**: product pictures and the files of the admin's file manager are not in git or the vault.
+     Copy them from the old server while it still runs, or restore the latest media snapshot (see
+     [Restore](#restore)) when it doesn't. `ssh -A` lets the new server use your key to log in to the old one, and
+     the last command gives the files to the service, which manages them:
 
      ```sh
      ssh -A nikolays@SERVER
@@ -344,7 +345,8 @@ Content admins upload the files that HTML text links to (images, videos, documen
 - Product images are uploaded in the product admin only, and `products/` is read-only in the file manager
   (`FILEMANAGER_PROTECTED`). `manage.py cleanup_product_images` links files named after products to the products
   that lack such images and lists the files nothing links to; `--apply` makes the changes and deletes those files,
-  which no backup keeps. The singer storefront's home page links to four product images by path.
+  which only the daily media snapshots keep (see [Database backups](#database-backups)). The singer storefront's
+  home page links to four product images by path.
 - The bundled admin site sets `client_max_body_size 10M`. For larger uploads, adjust the limit in its site file
   and apply the `nginx` tag.
 - The main and API sites set `expires 14d` on `/media/`. The API's media URLs end in `?v=<hash of the file>`, so a
@@ -1144,7 +1146,7 @@ Use the branch, deployment name, port and directory from the table.
 
 The database provider keeps its own backups, these are ours in case the provider is lost. Every hour the production
 server runs `manage.py backup_db`, which streams `pg_dump` output into a [restic](https://restic.net) repository
-on our backup host. restic encrypts, compresses and deduplicates it, so a daily full dump costs only what changed.
+on our backup host, and once a day it adds the uploaded files of `media/`, which only the server has. restic encrypts, compresses and deduplicates it, so a daily full dump costs only what changed.
 The production server can only add snapshots to the repository. `deploy/backup/maintain.sh` on the backup host
 applies the retention policy, checks the repository, test-restores it weekly and raises alarms.
 
@@ -1160,10 +1162,15 @@ There are three kinds of snapshots, with settings in `sewingworld/settings/backu
   Kept 48 hours.
 - **config**: `.env` and `.env.admin`, saved with each full snapshot.
   Kept 14 days and 12 months.
+- **media**: `media/`, the uploaded files (product images, the file manager's files), saved with each full snapshot
+  under the deployment's directory name as its host. Kept as full snapshots are, as their rows link to the files.
+  Unchanged files cost nothing, but images don't compress, so the repository grows by the size of `media/`.
+  `DB_BACKUP['MEDIA_EXCLUDE']` takes restic `--exclude` patterns of what needn't be kept.
 
 ## Backup host
 
-Any Debian machine of ours with enough disk for about twice the database. Besides the server it needs the tools for
+Any Debian machine of ours with enough disk for about twice the database plus the size of `media/` (`du -sh` it
+on the production server) and room for its growth. Besides the server it needs the tools for
 maintenance and restore tests, and a mail transport for `mail`. `postgresql` must be at least the major version
 of the production server, take it from apt.postgresql.org if Debian's is older:
 
@@ -1200,13 +1207,15 @@ ARGS = "\
 ```
 
 Copy `deploy/backup/*.sh` into `/usr/local/lib/db-backup/` and create `/etc/default/db-backup`. `DB_HOSTS`
-lists the database names, `CONFIG_HOSTS` the project directory names of the deployments:
+lists the database names, `CONFIG_HOSTS` the project directory names of the deployments, `MEDIA_HOSTS` those of the
+deployments with full dumps, whose media is saved. The `backup_host` role writes it from `backup_host_*_hosts`:
 
 ```sh
 RESTIC_REPOSITORY=/srv/restic/sworld
 RESTIC_PASSWORD_FILE=/etc/db-backup/restic-password
 DB_HOSTS="sworld"
 CONFIG_HOSTS="www.sewing-world.ru"
+MEDIA_HOSTS="www.sewing-world.ru"
 ALERT_EMAIL=admin@sewing-world.ru
 PGHOST=/var/run/postgresql
 TMPDIR=/var/tmp  # restore tests unpack a full dump here, /tmp is in memory on Debian 13
@@ -1288,6 +1297,8 @@ Add the `RESTIC_*` settings to the site's `.env` before enabling its timer.
 
 5. Run `sudo -u sworld .venv/bin/python manage.py backup_db --dry-run`, then the same with `--kind full` instead
    of `--dry-run`. restic warns that it cannot open its cache, the user has no home. The units below give it one.
+   The first full run uploads all of `media/`, which can take hours; `--kind media` saves only it, and later runs
+   send only the files that changed.
 
 6. Create `/etc/systemd/system/db_backup@.service`:
 
@@ -1348,6 +1359,17 @@ rows of the hot tables with the latest hot snapshot after it. A foreign key fail
 missing from the full snapshot, such as a product made after it. The script prints such errors, and that constraint
 is not created until the rows are fixed. Then point `DATABASE_URL` of every deployment at the new database and
 restart uWSGI and Celery.
+
+The uploaded files come back from the media snapshot of the same day, under the target directory with their full
+path. Restore them as the service user, or give them to it afterwards:
+
+```sh
+restic restore latest --tag media --host www.sewing-world.ru --target /var/tmp/media-restore
+rsync -a /var/tmp/media-restore/www/www.sewing-world.ru/media/ /www/www.sewing-world.ru/media/
+chown -R sworld:www-data /www/www.sewing-world.ru/media
+```
+
+`--include` restores only some files, such as `--include /www/www.sewing-world.ru/media/products/Janome`.
 
 # Periodic maintenance
 

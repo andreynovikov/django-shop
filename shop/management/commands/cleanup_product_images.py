@@ -16,8 +16,8 @@ The other files are unused: of no product, of a product that has another image, 
 when any file field links to it or any text does, as the file manager's "where used" finds them: '/products/...',
 with or without /media/ and a host before it.
 
-Lists the changes; --apply links the files, deletes the unused ones and the folders that they leave empty. media/ is
-not in the backups: copy products/ before.
+Lists the changes; --apply links the files, deletes the unused ones and the folders that they leave empty. The daily
+media snapshots of backup_db keep what it deletes.
 """
 import os
 import re
@@ -91,8 +91,7 @@ def exists(name):
 
 class Command(BaseCommand):
     help = ('Links the files of media/products/ named after products to the products without such images, and lists '
-            'the unused files. Changes nothing unless --apply, which links them and deletes the unused files (media/ '
-            'is not in the backups).')
+            'the unused files. Changes nothing unless --apply, which links them and deletes the unused files.')
 
     def add_arguments(self, parser):
         parser.add_argument('--apply', action='store_true', help='link the files and delete the unused ones')

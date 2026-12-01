@@ -8,7 +8,8 @@ Each run saves one snapshot of pg_dump output in the custom format:
 
 --kind auto makes a full dump once a day at FULL_HOUR or the first run after it, when the last full one is older than
 FULL_MAX_AGE_HOURS, or when the migrations changed since it, as hot rows only fit the schema of their full dump.
-Otherwise it makes a hot one. A full run also saves DB_BACKUP CONFIG_FILES, and --kind config saves only them.
+Otherwise it makes a hot one. A full run also saves DB_BACKUP CONFIG_FILES and MEDIA_ROOT, the uploaded files, each
+in a snapshot of its own; --kind config and --kind media save only those.
 
 The repository is append-only for this server, so retention and pruning are done on the backup host by
 deploy/backup/maintain.sh.
@@ -173,8 +174,9 @@ class Command(BaseCommand):
     help = 'Back up the database into the restic repository, see "Database backups" in deploy/README.md'
 
     def add_arguments(self, parser):
-        parser.add_argument('--kind', choices=('auto', 'full', 'hot', 'config'), default='auto',
-                            help='auto picks full or hot (default), config saves only DB_BACKUP CONFIG_FILES')
+        parser.add_argument('--kind', choices=('auto', 'full', 'hot', 'config', 'media'), default='auto',
+                            help='auto picks full or hot (default), config saves only DB_BACKUP CONFIG_FILES, '
+                                 'media only MEDIA_ROOT')
         parser.add_argument('--dry-run', action='store_true', help='print the commands to run and exit')
 
     def handle(self, *args, kind, dry_run, **options):
@@ -195,7 +197,7 @@ class Command(BaseCommand):
         check_environment(os.environ)
         db = connection.settings_dict
         with pg_environment(db) as self.env:
-            if kind != 'config':
+            if kind not in ('config', 'media'):
                 host = self.conf['HOST'] or db['NAME']
                 schema = schema_tag()
                 if kind == 'auto':
@@ -207,6 +209,8 @@ class Command(BaseCommand):
                 self.dump(kind, host, schema)
             if kind in ('full', 'config'):
                 self.save_config()
+            if kind in ('full', 'media'):
+                self.save_media()
 
     def dump(self, kind, host, schema):
         pg_dump = [self.conf['PG_DUMP'], '--format=custom', '--compress=0']  # restic compresses, and deduplicates only plain data
@@ -227,6 +231,16 @@ class Command(BaseCommand):
             self.stderr.write('None of DB_BACKUP CONFIG_FILES exists, config is not saved')
             return
         self.restic_backup(self.conf['CONFIG_HOST'] or os.path.basename(base), ['config'], ['--', *paths])
+
+    def save_media(self):
+        media = os.path.abspath(settings.MEDIA_ROOT)
+        if not os.path.isdir(media):
+            log.warning('MEDIA_ROOT %s does not exist', media)
+            self.stderr.write('MEDIA_ROOT %s does not exist, media is not saved' % media)
+            return
+        excluded = ['--exclude=%s' % pattern for pattern in self.conf['MEDIA_EXCLUDE']]
+        host = self.conf['CONFIG_HOST'] or os.path.basename(os.path.abspath(settings.BASE_DIR))
+        self.restic_backup(host, ['media'], ['--exclude-caches', *excluded, '--', media])
 
     def last_full(self, host):
         result = self.restic('snapshots', '--json', '--host', host, '--tag', 'full', '--latest', '1')

@@ -20,4 +20,7 @@ DB_BACKUP = {
     'CONFIG_FILES': ['.env', '.env.admin'],
     # restic --host of config snapshots, the project directory name by default, so that each deployment has its own.
     'CONFIG_HOST': None,
+    # MEDIA_ROOT, the uploaded files, is saved with every full dump or by --kind media under CONFIG_HOST. restic
+    # --exclude patterns of what it needn't keep.
+    'MEDIA_EXCLUDE': [],
 }
