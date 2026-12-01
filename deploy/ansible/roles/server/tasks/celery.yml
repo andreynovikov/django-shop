@@ -1,5 +1,5 @@
 # "Celery setup". The units of an app start once its site is deployed, see sites.yml, and restart when its
-# configuration or its site's secrets changed.
+# configuration or its site's secrets changed. The workers of server_celery_drain_workers finish their task first.
 - name: Install Celery units
   ansible.builtin.template:
     src: "{{ item }}.j2"
@@ -8,6 +8,7 @@
   loop:
     - celery@.service
     - celery_beat@.service
+    - celery_drain@.service
   register: celery_units
   notify: Reload systemd
 
@@ -78,6 +79,41 @@
     label: "{{ item.name }}"
   vars:
     changed_configs: "{{ celery_beat_configs.results | select('changed') | map(attribute='item.name') | list }}"
+
+- name: Configure Celery workers that finish their task
+  ansible.builtin.template:
+    src: celery_drain.j2
+    dest: /etc/celery/{{ item.name }}_drain
+    mode: "0644"
+  loop: "{{ server_celery_drain_workers }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: celery_drain_configs
+
+- name: Start Celery workers that finish their task
+  ansible.builtin.systemd_service:
+    name: celery_drain@{{ item.name }}.service
+    enabled: true
+    state: started
+    daemon_reload: true
+  loop: "{{ server_celery_drain_workers | selectattr('site', 'in', server_deployed_sites) | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: celery_drain_started
+
+# Rather than a restart, which would wait for the task: the worker exits once its task has finished, and systemd
+# starts it again with the new unit and settings (Restart=always)
+- name: Restart Celery workers that finish their task, once it has finished
+  ansible.builtin.command: systemctl kill --kill-whom=main --signal=SIGTERM celery_drain@{{ item.item.name }}.service
+  changed_when: true
+  when: >-
+    item is not changed and (celery_units is changed or item.item.name in changed_configs
+    or item.item.site in backend_changed_sites | default([]))
+  loop: "{{ celery_drain_started.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  vars:
+    changed_configs: "{{ celery_drain_configs.results | select('changed') | map(attribute='item.name') | list }}"
 
 # The health check (manage.py check_health) runs from a systemd timer rather than from beat, so that it raises the
 # alarm when Celery, its broker or beat stops. One per site that runs beat.

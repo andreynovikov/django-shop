@@ -1,0 +1,24 @@
+[Unit]
+Description=Celery worker %i, which finishes its task before it stops
+Wants=redis-server.service
+After=network.target redis-server.service
+
+[Service]
+User={{ server_app_user }}
+# Not www-data: the app must not write what people share through that group
+Group={{ server_app_user }}
+Type=simple
+EnvironmentFile=/etc/celery/%i_drain
+# exec, so that the worker is the main process, which alone gets SIGTERM
+ExecStart=/bin/sh -c 'exec "$$VIRTUALENV/bin/celery" $$CELERYD_OPTS'
+# SIGTERM to the main process is Celery's warm shutdown: the worker takes no more tasks and exits once the running one
+# has finished. To its pool's processes as well, it would end the task, so they get only the SIGKILL of the timeout.
+KillMode=mixed
+TimeoutStopSec={{ server_celery_drain_stop_timeout }}
+# deploy-backend restarts the worker by SIGTERM alone (systemctl kill --kill-whom=main), which lets the task finish
+# without holding up the deploy: the worker exits after it, and systemd starts it on the new code.
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

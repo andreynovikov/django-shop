@@ -1,0 +1,3 @@
+# {{ ansible_managed }}
+VIRTUALENV=/www/{{ item.site }}/.venv
+CELERYD_OPTS=--workdir=/www/{{ item.site }} --app=sewingworld worker -n {{ item.node }}@%h -Q {{ item.queues }} --logfile=/www/{{ item.site }}/logs/celery_{{ item.node }}.log {{ item.options }}

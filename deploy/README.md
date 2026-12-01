@@ -590,12 +590,13 @@ WantedBy=multi-user.target
 
 systemd stops beat with SIGTERM to the process in `PIDFile`, so the unit needs no `ExecStop`.
 
-The units read their settings from `/etc/celery`. `prod_worker` starts a node for each queue:
+The units read their settings from `/etc/celery`. `prod_worker` starts a node for each queue but `import`, see
+[The import worker](#the-import-worker):
 
 ```sh
 VIRTUALENV=/www/www.sewing-world.ru/.venv
-CELERYD_NODES=priority import integrations revalidation default
-CELERYD_OPTS=-Q:priority priority -Q:import import -Q:integrations integrations -Q:revalidation revalidation -Q:default default,celery --workdir=/www/www.sewing-world.ru --app=sewingworld --logfile=/www/www.sewing-world.ru/logs/celery_%n.log --loglevel=INFO --verbose --events --time-limit=300 --concurrency=2 --concurrency:priority,integrations=4 --concurrency:import=1
+CELERYD_NODES=priority integrations revalidation default
+CELERYD_OPTS=-Q:priority priority -Q:integrations integrations -Q:revalidation revalidation -Q:default default,celery --workdir=/www/www.sewing-world.ru --app=sewingworld --logfile=/www/www.sewing-world.ru/logs/celery_%n.log --loglevel=INFO --verbose --events --time-limit=300 --concurrency=2 --concurrency:priority,integrations=4
 ```
 
 `prod_beat`:
@@ -622,8 +623,58 @@ chown sworld:www-data /run/celery
 Once the site is deployed, see [Environment setup](#environment-setup):
 
 ```sh
-systemctl enable --now celery@prod celery_beat@prod
+systemctl enable --now celery@prod celery_beat@prod celery_drain@prod-import
 ```
+
+## The import worker
+
+The 1C import (`shop.tasks.import1c`, 15-20 minutes) runs on the `import` queue, whose worker has a unit of its own,
+`celery_drain@prod-import` (`server_celery_drain_workers` of the role), so that a deploy doesn't cut it short. A
+restart through `celery multi`, as of `celery@prod`, waits for the running tasks only until systemd's stop timeout and
+then kills them. This unit runs a single worker, `import@<host>`:
+
+`/etc/systemd/system/celery_drain@.service`:
+
+```ini
+[Unit]
+Description=Celery worker %i, which finishes its task before it stops
+Wants=redis-server.service
+After=network.target redis-server.service
+
+[Service]
+User=sworld
+Group=sworld
+Type=simple
+EnvironmentFile=/etc/celery/%i_drain
+ExecStart=/bin/sh -c 'exec "$$VIRTUALENV/bin/celery" $$CELERYD_OPTS'
+KillMode=mixed
+TimeoutStopSec=50min
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`/etc/celery/prod-import_drain`:
+
+```sh
+VIRTUALENV=/www/www.sewing-world.ru/.venv
+CELERYD_OPTS=--workdir=/www/www.sewing-world.ru --app=sewingworld worker -n import@%h -Q import --logfile=/www/www.sewing-world.ru/logs/celery_import.log --loglevel=INFO --events --time-limit=300 --concurrency=1
+```
+
+SIGTERM to the worker is Celery's warm shutdown: it takes no more tasks and exits once the running one has finished.
+`deploy-backend`, and the role when the unit or its settings change, send it to the worker alone (`systemctl kill
+--kill-whom=main --signal=SIGTERM`) and don't wait: systemd starts the worker again on the new code after it exits
+(`Restart=always`). Meanwhile the import runs the previous code against a database that the deploy may have migrated,
+so a migration of products, prices or stock is best deployed when no import runs (the admin's top bar shows it).
+`KillMode=mixed` keeps SIGTERM from the pool's process, which would end the task. `systemctl stop` or `restart`, and
+a reboot, wait for the import up to `TimeoutStopSec` (`server_celery_drain_stop_timeout`), longer than the task's
+time limit, `ImportRun.TIME_LIMIT`.
+
+A run whose worker is killed anyway stays active, which holds back the next imports and product saves. The worker
+marks it failed when it starts again (`abandon_interrupted_import()` in `shop/tasks/stocks.py`), and posts that to the
+staff channel; otherwise it counts as dead `ImportRun.STALE` after its start.
 
 ## Health check
 
@@ -842,10 +893,12 @@ compile the code as yourself (`deploy-backend` does it itself):
 2. runs `uv sync --locked --no-dev --compile-bytecode` and compiles the code, as that owner;
 3. runs `manage.py check` for the API and for the admin (`ADMIN=True`), then `migrate` and `collectstatic`, as the
    [service user](#service-user);
-4. touches `.touch_reload`, which reloads the workers of the uWSGI apps one by one and restarts the ASGI app, and
-   restarts Celery and its beat;
+4. touches `.touch_reload`, which reloads the workers of the uWSGI apps one by one and restarts the ASGI app,
+   restarts Celery and its beat, and tells the [import worker](#the-import-worker) to restart once its running task,
+   the 1C import, has finished;
 5. waits 30 seconds (`server_backend_deploy_settle`), then checks that these services run and have not restarted by
-   themselves.
+   themselves. An import worker still busy with its task is a warning: it runs the task on the previous code and
+   restarts on the new one after it.
 
 When a step before the restart fails, it puts the previous commit back with its packages and restarts nothing.
 Migrations applied before a failed `migrate` stay. A service that fails after the restart is reported, not undone:
@@ -865,7 +918,8 @@ deploy-backend` lists each deploy with its result.
 ## Emergency amendments
 
 A fix can still be made right in the checkout on the server and applied with `touch .touch_reload`, plus
-`sudo systemctl restart celery@prod celery_beat@prod` when Celery runs the code. Commit the same fix to `main`
+`sudo systemctl restart celery@prod celery_beat@prod` when Celery runs the code, and `sudo systemctl kill
+--kill-whom=main --signal=SIGTERM celery_drain@prod-import` for the import. Commit the same fix to `main`
 afterwards. A deploy treats such changes this way:
 
 - A changed or new file that the deployed commit has with the same content, because the fix reached `main`, is taken

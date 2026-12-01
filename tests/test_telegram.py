@@ -7,6 +7,7 @@ import os
 import tempfile
 from datetime import datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 from unittest import mock
 
 import requests
@@ -332,6 +333,31 @@ class ImportNoticeTests(TestCase):
         dead.refresh_from_db()
         self.assertEqual((dead.stage, dead.active), (ImportRun.FAILED, None))
         self.assertIn('обработчик Celery остановлен', dead.error)
+
+    def worker_ready(self, *queues):
+        consumer = SimpleNamespace(app=SimpleNamespace(amqp=SimpleNamespace(queues=SimpleNamespace(
+            consume_from={queue: None for queue in queues}))))
+        stocks.abandon_interrupted_import(sender=consumer)
+
+    def test_the_import_worker_abandons_the_run_of_the_one_before_it(self):
+        """ Its run, killed with its worker by a reboot, would hold back imports and products until STALE """
+        dead = ImportRun.objects.create(file='stock.csv', active=True)
+        self.worker_ready('default', 'celery')  # another node starts: the run may be going on
+        self.assertEqual(ImportRun.running(), dead)
+        self.worker_ready('import')
+        dead.refresh_from_db()
+        self.assertEqual((dead.stage, dead.active, dead.error), (ImportRun.FAILED, None, stocks.ABANDONED))
+        self.assertIsNone(ImportRun.running())
+        self.assertEqual(self.posts(), [f'Импорт 1С из stock.csv прерван: {stocks.ABANDONED}'])
+        self.assertEqual(self.announced.call_args.kwargs['stage'], ImportRun.FAILED)
+        self.worker_ready('import')  # nothing to abandon
+        self.assertEqual(len(self.posts()), 1)
+
+    def test_import_runs_on_the_import_worker(self):
+        """ Also when the admin queues it, as the deploy lets only that worker finish its task """
+        self.assertEqual(stocks.import1c.queue, stocks.IMPORT_QUEUE)
+        self.assertGreaterEqual(ImportRun.STALE, ImportRun.TIME_LIMIT)
+        self.assertLessEqual(ImportRun.STALE, timedelta(hours=1))
 
 
 class ImportFileTests(TransactionTestCase):

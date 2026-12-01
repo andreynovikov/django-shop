@@ -26,6 +26,7 @@ from django.template.loader import render_to_string
 from django.utils import dateparse, timezone
 
 from celery import shared_task
+from celery.signals import worker_ready
 
 from constance import config
 
@@ -43,8 +44,13 @@ from .workflow import post_update_products
 
 log = logging.getLogger('shop')
 
+# The queue of the import's tasks, whose worker runs in a unit of its own that finishes its task when a deploy
+# restarts it (celery_drain@.service of the Ansible role)
+IMPORT_QUEUE = 'import'
+ABANDONED = 'обработчик Celery остановлен до его окончания'
 
-@shared_task(name='shop.tasks.update_1c_stocks', bind=True, queue="import", autoretry_for=(OSError, DatabaseError), retry_backoff=300, retry_jitter=False)
+
+@shared_task(name='shop.tasks.update_1c_stocks', bind=True, queue=IMPORT_QUEUE, autoretry_for=(OSError, DatabaseError), retry_backoff=300, retry_jitter=False)
 def update_1c_stocks(self):
     """
     Downloads 1C's export from Yandex Disk into SHOP_IMPORT_DIRECTORY, unless it is older than the file imported last,
@@ -141,7 +147,7 @@ STOCK_BATCH = 500  # products that count_stocks() counts at once
 TELEGRAM_ERRORS = 20  # import errors posted to the staff channel; the mail lists them all
 
 
-@shared_task(name='shop.tasks.count_stocks', queue='import')
+@shared_task(name='shop.tasks.count_stocks', queue=IMPORT_QUEUE)
 def count_stocks(stock=None):
     """
     Counts the stock of the products whose stock is reset, as import1c() resets it for all of them. Otherwise
@@ -175,7 +181,7 @@ def announce_import():
     publish_status('import', **ImportRun.status())
 
 
-@shared_task(name='shop.tasks.import1c', time_limit=int(ImportRun.TIME_LIMIT.total_seconds()), retry_backoff=True)
+@shared_task(name='shop.tasks.import1c', queue=IMPORT_QUEUE, time_limit=int(ImportRun.TIME_LIMIT.total_seconds()), retry_backoff=True)
 def import1c(file):
     """
     Runs _import1c() as an ImportRun unless another one runs, posting to the staff channel when it starts and if it
@@ -200,6 +206,22 @@ def import1c(file):
             outcome.fail(run.error)
     announce_import()
     return date
+
+
+@worker_ready.connect
+def abandon_interrupted_import(sender, **kwargs):
+    """
+    The worker of the import queue, starting, has no run going: a deploy lets the one before it finish its run before
+    it stops (deploy-backend), so a run that is still active lost its worker, to a reboot or a kill. It is marked
+    failed at once, which lets the next run start and products be saved before it would be STALE.
+    """
+    if IMPORT_QUEUE not in sender.app.amqp.queues.consume_from:
+        return
+    run = ImportRun.abandon(ABANDONED)
+    if run is not None:
+        log.warning('1C import of %s abandoned: its worker stopped', run.file)
+        announce_import()
+        notify_staff.delay(f'Импорт 1С из {run.file} прерван: {ABANDONED}')
 
 
 def _import1c(file, run):

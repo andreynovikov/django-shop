@@ -204,13 +204,26 @@ server_celery_apps:
     site: www.sewing-world.ru
     nodes:
       priority: priority
-      import: import
       integrations: integrations
       revalidation: revalidation
       default: default,celery
     options: >-
       --loglevel=INFO --verbose --events --time-limit=300
-      --concurrency=2 --concurrency:priority,integrations=4 --concurrency:import=1
+      --concurrency=2 --concurrency:priority,integrations=4
+
+# Celery workers with a unit each, celery_drain@<name>, /etc/celery/<name>_drain, for tasks that a restart must not cut
+# short: a deploy or a change of their settings lets the running task finish, and the worker starts again on the new
+# code once it has (deploy-backend). The 1C import takes 15-20 minutes. node is the worker's name, <node>@<host>.
+server_celery_drain_workers:
+  - name: prod-import
+    site: www.sewing-world.ru
+    node: import
+    queues: import
+    options: --loglevel=INFO --events --time-limit=300 --concurrency=1
+
+# How long the unit of such a worker waits for its task when it stops (systemctl stop or restart, a reboot) before it
+# kills the task: longer than ImportRun.TIME_LIMIT (shop/models/import_run.py), the import's time_limit
+server_celery_drain_stop_timeout: 50min
 
 # What the service user writes in a deployed site, with the mode of each directory. logs is the service user's
 # alone: nginx writes its logs to /var/log/nginx, see "Nginx setup" in deploy/README.md.

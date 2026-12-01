@@ -3,7 +3,7 @@
 - name: Check which sites are deployed
   ansible.builtin.stat:
     path: /www/{{ item }}/.venv
-  loop: "{{ (server_uwsgi_apps + server_celery_apps) | map(attribute='site') | unique }}"
+  loop: "{{ (server_uwsgi_apps + server_celery_apps + server_celery_drain_workers) | map(attribute='site') | unique }}"
   register: site_venvs
 
 - name: Remember the deployed sites

@@ -23,6 +23,7 @@ app_user={{ server_app_user | quote }}
 {% set uwsgi_names = server_uwsgi_apps | selectattr('site', 'eq', server_backend_deploy_site) | map(attribute='name') | list %}
 {% set asgi_names = server_asgi_apps | selectattr('site', 'eq', server_backend_deploy_site) | map(attribute='name') | list %}
 {% set celery_names = server_celery_apps | selectattr('site', 'eq', server_backend_deploy_site) | map(attribute='name') | list %}
+{% set drain_names = server_celery_drain_workers | selectattr('site', 'eq', server_backend_deploy_site) | map(attribute='name') | list %}
 # Restarted here. The uWSGI apps reload by touch-chain-reload, and the ASGI apps restart by their path units.
 restart_units=({% for name in celery_names %}celery@{{ name }}.service celery_beat@{{ name }}.service{{ ' ' if not loop.last }}{% endfor %})
 # Must be running, without restarts of their own, a while after the reload, with how the deploy restarts each
@@ -38,6 +39,9 @@ declare -A watched_units=(
   [celery_beat@{{ name }}.service]='restarted'
 {% endfor %}
 )
+# Restarted once their running task has finished, such as the 1C import: SIGTERM to the worker lets it finish and
+# exit, and systemd starts it again on the new code (celery_drain@.service)
+drain_units=({% for name in drain_names %}celery_drain@{{ name }}.service{{ ' ' if not loop.last }}{% endfor %})
 # In this order in the output
 watched_order=({% for name in uwsgi_names %}uwsgi@{{ name }}.service {% endfor %}{% for name in asgi_names %}asgi@{{ name }}.service {% endfor %}"${restart_units[@]}")
 # Seconds for the uWSGI workers to load the new code one after another
@@ -225,6 +229,16 @@ done
 # Reloads the uWSGI apps' workers one by one, and restarts the ASGI apps through their path units
 touch .touch_reload
 [ ${#restart_units[@]} -eq 0 ] || systemctl restart "${restart_units[@]}"
+declare -A drain_restarts drain_started
+for unit in "${drain_units[@]}"; do
+  drain_restarts[$unit]=$(systemctl show -P NRestarts "$unit")
+  if systemctl is-active -q "$unit"; then
+    systemctl kill --kill-whom=main --signal=SIGTERM "$unit"
+  else
+    systemctl start "$unit"
+    drain_started[$unit]=1
+  fi
+done
 sleep "$settle"
 broken=()
 for unit in "${watched_order[@]}"; do
@@ -238,6 +252,18 @@ for unit in "${watched_order[@]}"; do
   fi
   echo "$unit: ${watched_units[$unit]}, but $state after ${settle} s"
   broken+=("$unit")
+done
+for unit in "${drain_units[@]}"; do
+  if ! systemctl is-active -q "$unit"; then
+    echo "$unit: $(systemctl is-active "$unit" || true) after ${settle} s"
+    broken+=("$unit")
+  elif [ -n "${drain_started[$unit]-}" ]; then
+    echo "$unit: started, running after ${settle} s"
+  elif [ "$(systemctl show -P NRestarts "$unit")" != "${drain_restarts[$unit]}" ]; then
+    echo "$unit: restarted once idle, running after ${settle} s"
+  else
+    warn "$unit is finishing its running task on the previous code, and restarts on the new code after it"
+  fi
 done
 if [ ${#broken[@]} -gt 0 ]; then
   die "deployed $(g rev-parse --short "$target"), but ${broken[*]} stopped or restarted by itself after it: see journalctl -u and the logs in $dir/logs"

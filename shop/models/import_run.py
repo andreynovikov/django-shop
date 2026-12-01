@@ -14,13 +14,16 @@ MAX_ERROR = 4000
 class ImportRun(models.Model):
     """
     A run of the 1C stock and price import (shop/tasks/stocks.py), its stage and result. active is True while it runs
-    and unique, so that one runs at a time. A run whose worker died, killed at TIME_LIMIT, stays active until STALE
-    after its start: it no longer counts as running, and the next run takes over and marks it failed. While a run
-    runs, products can't be saved (ProductAdminForm.clean()). The admin's top bar shows status().
+    and unique, so that one runs at a time. A run whose worker died stays active until the import's worker starts
+    again, which marks it failed (abandon()), or until STALE after its start, killed at TIME_LIMIT: it no longer counts
+    as running then, and the next run takes over and marks it failed. While a run runs, products can't be saved
+    (ProductAdminForm.clean()). The admin's top bar shows status().
     """
     RUNNING, COPYING, DONE, FAILED = 'running', 'copying', 'done', 'failed'
     STAGES = [(RUNNING, 'идёт'), (COPYING, 'замена остатков'), (DONE, 'завершён'), (FAILED, 'не удался')]
-    TIME_LIMIT = timedelta(hours=2)  # the task's time_limit
+    # The task's time_limit; a run takes 15-20 minutes. The import worker's unit waits as long for a run to finish
+    # when it stops (server_celery_drain_stop_timeout of the Ansible role).
+    TIME_LIMIT = timedelta(minutes=45)
     STALE = TIME_LIMIT + timedelta(minutes=5)
     # The colours of the top bar's indicator, see templates/admin/base_site.html
     COLORS = {RUNNING: 'gold', COPYING: 'darkorange', FAILED: 'red', DONE: 'limegreen'}
@@ -62,6 +65,14 @@ class ImportRun(models.Model):
                     return cls.objects.create(file=file, active=True, started_at=now)
             except IntegrityError:
                 return None
+
+    @classmethod
+    def abandon(cls, error):
+        """ Marks the active run failed, once nothing can be running it any longer, and returns it, None without one """
+        run = cls.objects.filter(active=True).first()
+        if run is not None:
+            run.fail(error)
+        return run
 
     def set_stage(self, stage):
         self.stage = stage
