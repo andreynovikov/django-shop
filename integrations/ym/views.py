@@ -26,6 +26,12 @@ def _error(status, error_type, message):
     return JsonResponse({'error': {'type': error_type, 'message': message}}, status=status)
 
 
+# Every rejection gets the same reply; the log tells them apart
+def _forbidden(integration_id, reason, *args):
+    logger.warning(f'Rejected Yandex.Market notification for integration %s: {reason}', integration_id, *args)
+    return _error(403, 'UNKNOWN', 'Forbidden')
+
+
 # Yandex.Market notifications, accepted as Ozon's are (see ozon.views.notifications): from the Market's networks,
 # with the integration's push_token. An order event of the integration's campaign queues a sync of that order.
 @csrf_exempt
@@ -36,16 +42,23 @@ def notifications(request, integration_id):
     try:
         sender = ip_address(request.META.get('REMOTE_ADDR', ''))
     except ValueError:
-        return _error(403, 'UNKNOWN', 'Forbidden')
+        return _forbidden(integration_id, 'invalid sender address %r', request.META.get('REMOTE_ADDR'))
     if not any(sender in network for network in MARKET_NETWORKS):
-        return _error(403, 'UNKNOWN', 'Forbidden')
+        return _forbidden(integration_id, 'sender %s outside the Market networks', sender)
 
     integration = Integration.objects.filter(pk=integration_id, enabled=True, uses_api=True).only('settings').first()
     market_settings = (integration.settings or {}) if integration else {}
     campaign_id = _positive_id(market_settings.get('ym_campaign'))
     token = market_settings.get('push_token')
-    if campaign_id is None or not isinstance(token, str) or not token or not constant_time_compare(request.GET.get('token', ''), token):
-        return _error(403, 'UNKNOWN', 'Forbidden')
+    if integration is None:
+        return _forbidden(integration_id, 'no enabled API integration')
+    if campaign_id is None or not isinstance(token, str) or not token:
+        return _forbidden(integration_id, 'integration has no ym_campaign or push_token')
+    # Only the names of the query parameters are logged, never their values
+    if 'token' not in request.GET:
+        return _forbidden(integration_id, 'no token in the query string (parameters: %s)', ', '.join(request.GET) or 'none')
+    if not constant_time_compare(request.GET['token'], token):
+        return _forbidden(integration_id, 'wrong token')
 
     try:
         data = json.loads(request.body)

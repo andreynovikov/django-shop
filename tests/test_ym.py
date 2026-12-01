@@ -478,7 +478,7 @@ class YandexMarketNotificationTests(TestCase):
 
     # The default sender is in MARKET_NETWORKS of integrations/ym/views.py, the addresses the market notifies from
     def notify(self, payload, *, token='test-push-token', sender='5.45.207.42', **headers):
-        url = reverse('ym-notifications', args=[self.integration.pk], query={'token': token})
+        url = reverse('ym-notifications', args=[self.integration.pk], query={} if token is None else {'token': token})
         return self.client.post(url, payload, content_type='application/json', REMOTE_ADDR=sender, **headers)
 
     def assert_contract_response(self, response, status):
@@ -523,15 +523,29 @@ class YandexMarketNotificationTests(TestCase):
 
     def test_rejects_invalid_payloads_and_untrusted_requests(self):
         ping = {'notificationType': 'PING', 'time': NOTIFICATION_TIME}
-        self.assertEqual(self.notify(ping, sender='127.0.0.1', HTTP_X_FORWARDED_FOR='5.45.207.42').status_code, 403)
-        self.assertEqual(self.notify(ping, token='bad-token').status_code, 403)
+        self.assert_forbidden('sender 127.0.0.1 outside the Market networks',
+                              ping, sender='127.0.0.1', HTTP_X_FORWARDED_FOR='5.45.207.42')
+        self.assert_forbidden('wrong token', ping, token='bad-token')
+        self.assert_forbidden('no token in the query string (parameters: none)', ping, token=None)
         for payload in (b'{', [], {}, {'notificationType': 'ORDER_CREATED', 'campaignId': 123, 'orderId': True}):
             with self.subTest(payload=payload):
                 self.assert_contract_response(self.notify(payload), 400)
+        self.integration.settings = {'ym_campaign': '123'}
+        self.integration.save(update_fields=['settings'])
+        self.assert_forbidden('integration has no ym_campaign or push_token', ping)
         self.integration.enabled = False
         self.integration.save(update_fields=['enabled'])
-        self.assertEqual(self.notify(ping).status_code, 403)
+        self.assert_forbidden('no enabled API integration', ping)
         self.publish.assert_not_called()
+
+    # The reply is the same for every rejection; the reason is only logged, without the token's value
+    def assert_forbidden(self, reason, payload, **kwargs):
+        with self.assertLogs('ym', 'WARNING') as logs:
+            self.assertEqual(self.notify(payload, **kwargs).status_code, 403)
+        self.assertEqual(logs.output, [
+            f'WARNING:ym:Rejected Yandex.Market notification for integration {self.integration.pk}: {reason}',
+        ])
+        self.assertNotIn('test-push-token', logs.output[0])
 
     def test_returns_market_error_when_broker_is_unavailable(self):
         self.publish.side_effect = OperationalError
