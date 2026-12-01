@@ -62,8 +62,8 @@ def media_version(name, storage=default_storage):
     """
     The version of a media file for its URL, the start of its content's SHA-256, or None when the storage has no
     such file. Feed consumers and the storefronts' image caches fetch a file again only when its URL changes, while
-    files can be replaced under the same name. A version is cached by the file's path, size and modification time,
-    so only new and changed files are read.
+    a name comes back for a new upload once its file is deleted, as by cleanup_product_images. A version is cached by
+    the file's path, size and modification time, so only new and changed files are read.
     """
     if not name:
         return None

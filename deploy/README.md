@@ -341,6 +341,10 @@ Content admins upload the files that HTML text links to (images, videos, documen
 "Швейный Мир › Файлы" ([django-admin-filemanager](https://github.com/andreynovikov/django-admin-filemanager)), and not over FTP. The files go into the site's `media/`, which the
 [service user](#service-user) writes, so FTP can be turned off once nobody uses it.
 
+- Product images are uploaded in the product admin only, and `products/` is read-only in the file manager
+  (`FILEMANAGER_PROTECTED`). `manage.py cleanup_product_images` links files named after products to the products
+  that lack such images and lists the files nothing links to; `--apply` makes the changes and deletes those files,
+  which no backup keeps. The singer storefront's home page links to four product images by path.
 - The bundled admin site sets `client_max_body_size 10M`. For larger uploads, adjust the limit in its site file
   and apply the `nginx` tag.
 - The main and API sites set `expires 14d` on `/media/`. The API's media URLs end in `?v=<hash of the file>`, so a
