@@ -21,7 +21,7 @@ from django.utils import timezone
 
 from shop import order_lock
 from shop.models import Contractor, Courier, Order, PosTerminal, ShopUser
-from shop.tasks.integrations import delete_modulpos_order
+from shop.tasks.integrations import ModulPOSError, delete_modulpos_order
 from shop.tasks.workflow import save_order_update, update_order
 from integrations.yookassa.views import callback
 
@@ -242,7 +242,7 @@ class CallerTests(Base):
         error = HTTPError('https://service.modulpos.ru', 400, 'Bad Request', {},
                           io.BytesIO(json.dumps({'message': 'Нет документа'}).encode()))
         with mock.patch('shop.tasks.integrations.urlopen', side_effect=error), \
-                mock.patch('shop.tasks.integrations.update_order') as update, self.assertRaises(HTTPError):
+                mock.patch('shop.tasks.integrations.update_order') as update, self.assertRaises(ModulPOSError):
             delete_modulpos_order.run(self.order.pk)  # called directly, the retry raises
         update.delay.assert_called_once_with(self.order.pk, {'status': Order.STATUS_PROBLEM},
                                              append={'manager_comment': 'Нет документа'})

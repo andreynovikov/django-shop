@@ -16,6 +16,7 @@ from django.conf import settings
 from django.db import Error as DatabaseError
 from django.utils import timezone
 from django.utils.formats import date_format
+from django.views.decorators.debug import sensitive_variables
 
 from celery import shared_task
 
@@ -274,11 +275,70 @@ def create_modulpos_order(self, order_id):
         raise self.retry(countdown=60 * 10, max_retries=12, exc=e)  # 10 minutes
 
 
+MODULPOS_API = 'https://service.modulpos.ru/api'
+# ModulPOS's answer to the removal of an order that its terminal doesn't have
+MODULPOS_NOT_FOUND = 'order-not-found'
+
+
+class ModulPOSError(Exception):
+    """ An error answer of ModulPOS: its HTTP status and message """
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status, self.message = status, message
+
+
+@sensitive_variables()
+def modulpos_request(pos_terminal, method, path):
+    """
+    Sends a request to ModulPOS's API, path under MODULPOS_API, with the credentials of the terminal's seller, and
+    returns the JSON answer, None for an empty one. An error answer raises ModulPOSError.
+    """
+    seller = pos_terminal.seller
+    token = base64.standard_b64encode(f'{seller.modulkassa_login}:{seller.modulkassa_password}'.encode('utf-8')).decode('utf-8')
+    headers = {'Authorization': f'Basic {token}', 'Content-Type': 'application/json; charset=utf-8'}
+    try:
+        content = urlopen(Request(f'{MODULPOS_API}/{path}', None, headers, method=method)).read()
+    except HTTPError as e:
+        try:
+            answer = json.loads(e.read().decode('utf-8'))
+        except ValueError:
+            answer = None
+        message = answer.get('message') if isinstance(answer, dict) else None
+        raise ModulPOSError(e.code, message or 'Неизвестная ошибка взаимодействия с МодульКасса') from e
+    return json.loads(content.decode('utf-8')) if content else None
+
+
+def remove_modulpos_order(order):
+    """
+    Takes the order off its courier's ModulPOS terminal and forgets its document id, keeping the fiscal receipt of a
+    sale made on it in the order's meta (the admin links to it). An order that the terminal no longer has is forgotten
+    as well. Returns whether the terminal had it; another error answer raises ModulPOSError.
+    """
+    pos_terminal = order.courier.pos_terminal
+    document_id = order.hidden_tracking_number
+    answer = modulpos_request(pos_terminal, 'GET', f'v1/retail-point/{pos_terminal.id}/cashdocs?count=1&q=linkedDocId=={document_id}')
+    log.debug(answer)
+    # No cash document when nothing was sold on the terminal: the order is taken off it all the same
+    cashdocs = answer.get('data') or [{}]
+    fiscal_info = cashdocs[0].get('fiscalInfo')
+    if fiscal_info:
+        update_order.delay(order.pk, {'meta': {'fiscalInfo': fiscal_info}})
+    try:
+        modulpos_request(pos_terminal, 'DELETE', f'v2/retail-point/{pos_terminal.id}/order/{document_id}')
+        found = True
+    except ModulPOSError as e:
+        if e.message != MODULPOS_NOT_FOUND:
+            raise
+        found = False
+    update_order.delay(order.pk, {'hidden_tracking_number': ''})
+    return found
+
+
 @shared_task(name='shop.tasks.delete_modulpos_order', bind=True, autoretry_for=(EnvironmentError, DatabaseError), retry_backoff=60, retry_jitter=False)
 def delete_modulpos_order(self, order_id):
     """
-    Takes the order off its courier's ModulPOS terminal, keeping the fiscal receipt of a sale made on it in the
-    order's meta (the admin links to it). An error makes the order a problem, the error in its comment.
+    Takes the order off its courier's ModulPOS terminal, see remove_modulpos_order(). An error makes the order a
+    problem, the error in its comment.
     """
     order = Order.objects.get(id=order_id)
     if not order.courier:
@@ -287,46 +347,12 @@ def delete_modulpos_order(self, order_id):
         return 'Отсутствует привязка кассы к курьеру'
     if not order.hidden_tracking_number:
         return 'Отсутствует ID документа в кассе'
-
-    pos_terminal = order.courier.pos_terminal
-    seller = pos_terminal.seller
-    # get fiscal info
-    url = 'https://service.modulpos.ru/api/v1/retail-point/{}/cashdocs?count=1&q=linkedDocId=={}'.format(pos_terminal.id, order.hidden_tracking_number)
-    headers = {
-        'Authorization': 'Basic {token}'.format(token=base64.standard_b64encode('{}:{}'.format(seller.modulkassa_login, seller.modulkassa_password).encode('utf-8')).decode('utf-8')),
-        'Content-Type': 'application/json; charset=utf-8'
-    }
-    request = Request(url, None, headers, method='GET')
     try:
-        response = urlopen(request)
-        result = json.loads(response.read().decode('utf-8'))
-        log.debug(result)
-        # No cash document when nothing was sold on the terminal: the order is taken off it all the same
-        cashdocs = result.get('data') or [{}]
-        fiscalInfo = cashdocs[0].get('fiscalInfo')
-        log.debug(fiscalInfo)
-        if fiscalInfo:
-            update_order.delay(order.pk, {'meta': {'fiscalInfo': fiscalInfo}})
-    except HTTPError as e:
-        content = e.read()
-        error = json.loads(content.decode('utf-8'))
-        message = error.get('message', 'Неизвестная ошибка взаимодействия с МодульКасса')
-        update_order.delay(order.pk, {'status': Order.STATUS_PROBLEM}, append={'manager_comment': message})
+        remove_modulpos_order(order)
+    except ModulPOSError as e:
+        update_order.delay(order.pk, {'status': Order.STATUS_PROBLEM}, append={'manager_comment': e.message})
         raise self.retry(countdown=60 * 10, max_retries=12, exc=e)  # 10 minutes
-
-    # delete order from pos terminal
-    url = 'https://service.modulpos.ru/api/v2/retail-point/{}/order/{}'.format(pos_terminal.id, order.hidden_tracking_number)
-    request = Request(url, None, headers, method='DELETE')
-    try:
-        urlopen(request)
-        update_order.delay(order.pk, {'hidden_tracking_number': ''})
-        return order.hidden_tracking_number
-    except HTTPError as e:
-        content = e.read()
-        error = json.loads(content.decode('utf-8'))
-        message = error.get('message', 'Неизвестная ошибка взаимодействия с МодульКасса')
-        update_order.delay(order.pk, {'status': Order.STATUS_PROBLEM}, append={'manager_comment': message})
-        raise self.retry(countdown=60 * 10, max_retries=12, exc=e)  # 10 minutes
+    return order.hidden_tracking_number
 
 
 @shared_task(name='shop.tasks.ym_upload_user', autoretry_for=(OSError, DatabaseError), retry_backoff=600, retry_jitter=False)

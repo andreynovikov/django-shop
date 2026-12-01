@@ -1,0 +1,129 @@
+"""
+Orders on the couriers' ModulPOS terminals: their removal (remove_modulpos_order(), delete_modulpos_order) and the
+cleanup_modulpos_orders command for those left there. See settings.py on how to run.
+"""
+import base64
+import io
+import json
+from unittest import mock
+from urllib.error import HTTPError, URLError
+
+from django.contrib.sites.models import Site
+from django.core.management import call_command
+from django.test import TestCase
+
+from shop.models import Contractor, Courier, Order, PosTerminal, ShopUser
+from shop.tasks.integrations import ModulPOSError, delete_modulpos_order
+
+RECEIPT = {'fnNumber': '7380440903283577', 'fnDocNumber': '2018'}
+
+
+def answer(data):
+    return io.BytesIO(json.dumps(data).encode())
+
+
+def cashdocs(sold=False):
+    return answer({'data': [{'fiscalInfo': RECEIPT}] if sold else [], 'total_count': int(sold)})
+
+
+def error(status, message):
+    return HTTPError('https://service.modulpos.ru', status, 'Error', {}, answer({'message': message}))
+
+
+class Base(TestCase):
+    def setUp(self):
+        seller = Contractor.objects.create(code='s', name='Продавец', modulkassa_login='login', modulkassa_password='secret')
+        self.courier = Courier.objects.create(name='Курьер', pos_terminal=PosTerminal.objects.create(id='t1', seller=seller))
+        self.user = ShopUser.objects.create(phone='+79161234567')
+        self.update = self.enterContext(mock.patch('shop.tasks.integrations.update_order'))
+        self.urlopen = self.enterContext(mock.patch('shop.tasks.integrations.urlopen'))
+
+    def order(self, status=Order.STATUS_DONE, document='doc1', courier=True):
+        order = Order.objects.create(user=self.user, site=Site.objects.get_current())
+        Order.objects.filter(pk=order.pk).update(status=status, hidden_tracking_number=document,
+                                                 courier=self.courier if courier else None)
+        return order
+
+    def requests(self):
+        return [(call.args[0].get_method(), call.args[0].full_url) for call in self.urlopen.call_args_list]
+
+
+class TaskTests(Base):
+    def test_sale_receipt_is_kept(self):
+        order = self.order()
+        self.urlopen.side_effect = [cashdocs(sold=True), io.BytesIO()]
+        self.assertEqual(delete_modulpos_order.run(order.pk), 'doc1')
+        self.assertEqual(self.requests(), [
+            ('GET', 'https://service.modulpos.ru/api/v1/retail-point/t1/cashdocs?count=1&q=linkedDocId==doc1'),
+            ('DELETE', 'https://service.modulpos.ru/api/v2/retail-point/t1/order/doc1'),
+        ])
+        request = self.urlopen.call_args.args[0]
+        self.assertEqual(request.get_header('Authorization'), 'Basic ' + base64.b64encode(b'login:secret').decode())
+        self.assertEqual(self.update.delay.call_args_list, [
+            mock.call(order.pk, {'meta': {'fiscalInfo': RECEIPT}}),
+            mock.call(order.pk, {'hidden_tracking_number': ''}),
+        ])
+
+    def test_order_the_terminal_lacks_is_forgotten(self):
+        """ It is off the terminal already: no problem to make of it """
+        order = self.order()
+        self.urlopen.side_effect = [cashdocs(), error(404, 'order-not-found')]
+        self.assertEqual(delete_modulpos_order.run(order.pk), 'doc1')
+        self.update.delay.assert_called_once_with(order.pk, {'hidden_tracking_number': ''})
+
+    def test_answer_that_is_not_json(self):
+        order = self.order()
+        self.urlopen.side_effect = [HTTPError('https://service.modulpos.ru', 502, 'Bad Gateway', {}, io.BytesIO(b'<html>'))]
+        with self.assertRaises(ModulPOSError):
+            delete_modulpos_order.run(order.pk)  # called directly, the retry raises
+        self.update.delay.assert_called_once_with(order.pk, {'status': Order.STATUS_PROBLEM},
+                                                  append={'manager_comment': 'Неизвестная ошибка взаимодействия с МодульКасса'})
+
+
+class CleanupTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.left = [self.order(), self.order(status=Order.STATUS_CANCELED), self.order(status=Order.STATUS_PROBLEM)]
+        self.order(status=Order.STATUS_SENT)  # still with the courier
+        self.order(document='')  # taken off
+        self.order(courier=False)
+
+    def run_command(self, *args):
+        out = io.StringIO()
+        call_command('cleanup_modulpos_orders', *args, stdout=out, stderr=out)
+        return out.getvalue()
+
+    def test_lists_without_contacting_modulpos(self):
+        out = self.run_command()
+        self.assertEqual([int(line.split()[0]) for line in out.splitlines()[:-1]], [order.pk for order in self.left])
+        self.assertIn('3 orders', out)
+        self.urlopen.assert_not_called()
+        self.update.delay.assert_not_called()
+
+    def test_apply(self):
+        removed, gone, refused = self.left
+        self.urlopen.side_effect = [cashdocs(sold=True), io.BytesIO(),
+                                    cashdocs(), error(404, 'order-not-found'),
+                                    cashdocs(), error(400, 'access-denied')]
+        out = self.run_command('--apply')
+        self.assertEqual(self.update.delay.call_args_list, [
+            mock.call(removed.pk, {'meta': {'fiscalInfo': RECEIPT}}),
+            mock.call(removed.pk, {'hidden_tracking_number': ''}),
+            mock.call(gone.pk, {'hidden_tracking_number': ''}),
+        ])  # the refused order is left as it is, not made a problem
+        self.assertIn(f'{refused.pk} ', out)
+        self.assertIn('ModulPOS answered 400 access-denied', out)
+        self.assertIn('Taken off the terminals 1, no longer on them 1, failed 1', out)
+
+    def test_stops_when_modulpos_is_unreachable(self):
+        self.urlopen.side_effect = URLError('timed out')
+        out = self.run_command('--apply')
+        self.assertEqual(self.urlopen.call_count, 1)
+        self.assertIn('stopped', out)
+        self.update.delay.assert_not_called()
+
+    def test_some_orders_first(self):
+        self.assertIn('1 orders', self.run_command('--limit', '1'))
+        out = self.run_command(str(self.left[2].pk))
+        self.assertIn('1 orders', out)
+        self.assertTrue(out.startswith(f'{self.left[2].pk} '))
