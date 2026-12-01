@@ -1,3 +1,9 @@
+import hashlib
+import os
+
+from django.core.cache import cache
+from django.core.exceptions import SuspiciousFileOperation
+from django.db import models
 from django.db.models import Prefetch
 from django.db.models.manager import BaseManager
 
@@ -24,9 +30,60 @@ class IntegrationSerializer(NonNullModelSerializer):
         exclude = ('suppliers', 'products', 'settings')  # settings hold the marketplaces' API keys
 
 
+def image_versions(files):
+    """
+    Versions of image files for feed URLs, {file name: the start of its content's SHA-256}. Feed consumers ignore
+    caching headers and fetch an image again only when its URL changes, while files can be replaced under the same
+    name. A version is cached by the file's name, size and modification time, so a feed reads only new and changed
+    files. Files missing from the storage have none.
+    """
+    keys = {}  # {file name: (cache key, path)}
+    for file in files:
+        if not file or file.name in keys:
+            continue
+        try:
+            path = file.path
+            stat = os.stat(path)
+        except (OSError, NotImplementedError, SuspiciousFileOperation):
+            continue
+        state = f'{file.name}:{stat.st_size}:{stat.st_mtime_ns}'
+        keys[file.name] = (f'image-version:{hashlib.sha256(state.encode()).hexdigest()}', path)
+    cached = cache.get_many(key for key, _ in keys.values())
+    versions, computed = {}, {}
+    for name, (key, path) in keys.items():
+        if key in cached:
+            versions[name] = cached[key]
+            continue
+        try:
+            with open(path, 'rb') as content:
+                versions[name] = computed[key] = hashlib.file_digest(content, 'sha256').hexdigest()[:16]
+        except OSError:
+            continue
+    cache.set_many(computed, 60 * 60 * 24 * 30)  # memcached's longest relative expiry
+    return versions
+
+
+class VersionedImageField(serializers.ImageField):
+    """ The image's URL with ?v=<version>, see image_versions() """
+
+    def to_representation(self, value):
+        url = super().to_representation(value)
+        if not url:
+            return url
+        versions = getattr(self.parent, 'image_versions', None)  # a list's, see IntegrationProductListSerializer
+        if versions is None:
+            versions = image_versions([value])
+        version = versions.get(value.name)
+        if version is None:
+            return url
+        return f'{url}{"&" if "?" in url else "?"}v={version}'
+
+
 class IntegrationProductListSerializer(serializers.ListSerializer):
     def to_representation(self, data):
         products = list(data.all() if isinstance(data, BaseManager) else data)
+        # the images of the whole feed at once, instead of a cache query for each product
+        self.child.image_versions = image_versions(product.image for product in products)
         if 'stock' in self.child.fields:
             # the stock of the whole feed at once, instead of queries for each product
             self.child.stocks = Product.get_stocks([product.pk for product in products], integration=self.context.get('integration'))
@@ -43,6 +100,12 @@ class IntegrationProductSerializer(serializers.ModelSerializer):
     stock = serializers.SerializerMethodField()
 
     stocks = None  # {product id: stock} of a list, see IntegrationProductListSerializer
+    image_versions = None  # {file name: version} of a list's images, see VersionedImageField
+
+    serializer_field_mapping = {
+        **serializers.ModelSerializer.serializer_field_mapping,
+        models.ImageField: VersionedImageField,  # feed consumers need a new URL for a new image
+    }
 
     class Meta:
         model = Product

@@ -2,10 +2,14 @@
 Endpoints for token holders, such as the storefronts' servers: integrations and their product feeds, stock,
 and the API schema. See settings.py on how to run.
 """
+import hashlib
+import os
+import tempfile
+
 from django.contrib.auth.models import Permission
 from django.contrib.sites.models import Site
 from django.db import IntegrityError, transaction
-from django.test import TestCase
+from django.test import TestCase, override_settings
 
 from drf_spectacular.drainage import GENERATOR_STATS
 from rest_framework.authtoken.models import Token
@@ -141,6 +145,24 @@ class IntegrationTests(Base):
 
     def test_feed_of_products_with_images(self):
         self.assertEqual(sorted(self.feed(output_with_images=True)), [1])
+
+    def test_feed_image_urls_change_with_the_image(self):
+        # feed consumers fetch an image again only for a new URL, while a file can be replaced under the same name
+        with tempfile.TemporaryDirectory() as media, override_settings(MEDIA_ROOT=media):
+            path = os.path.join(media, 'products', 'test', 'p1.jpg')
+            os.makedirs(os.path.dirname(path))
+
+            def image(content):
+                with open(path, 'wb') as file:
+                    file.write(content)
+                version = hashlib.sha256(content).hexdigest()[:16]
+                self.assertEqual(self.feed()[1]['image'], f'http://testserver/media/products/test/p1.jpg?v={version}')
+
+            image(b'first')
+            image(b'second')
+            os.remove(path)
+            self.assertEqual(self.feed()[1]['image'], 'http://testserver/media/products/test/p1.jpg')
+            self.assertIsNone(self.feed()[2]['image'])
 
     def test_feed_without_categories(self):
         products = self.feed(output_skip_categories=True)

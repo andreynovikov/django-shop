@@ -32,6 +32,9 @@ tests check this API's schema.
 - `NonNullModelSerializer` omits null, empty-string and empty-list fields; account for it in types and consumers.
 - Use `NumberReadOnlyField`/`IntegerReadOnlyField` for numeric properties and return annotations on serializer methods.
 - Explicit schema response mappings must keep the success responses alongside the errors.
+- Feed product images (`for_xml=true`, integration products) carry `?v=<content hash>`, as feed consumers fetch an
+  image again only for a new URL. Keep it off other image URLs: the storefronts' `next/image` remote patterns
+  reject query strings.
 
 ## Performance
 
