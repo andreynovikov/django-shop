@@ -5,6 +5,8 @@
 # rule to its graph, which the message links to. "Exporter down" replaces Prometheus' InstanceDown; "Watchdog" always
 # fires and beats at the backend's watchdog webhook, which raises a problem when the beats stop (shop/health.py). It
 # reads Prometheus, so that a Prometheus that stops stops it too; an error or no data is no beat.
+# "Container disappeared" takes the newest container of a name: a recreated one has a new ID, and cAdvisor's
+# timestamped series of the old ID stays about five minutes, long enough to fire on every storefront deploy.
 apiVersion: 1
 groups:
     - orgId: 1
@@ -398,7 +400,7 @@ groups:
               datasourceUid: zJQcNt54k
               model:
                 editorMode: code
-                expr: time() - container_last_seen{image!=""}
+                expr: time() - max by (name) (container_last_seen{image!=""})
                 instant: true
                 intervalMs: 1000
                 legendFormat: __auto
