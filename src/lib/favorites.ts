@@ -23,13 +23,15 @@ export default function useFavorites() {
     mutationFn: (productId: number) => addToFavorites(productId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: favoriteKeys.all })
-    }
+    },
+    meta: { errorTitle: 'Товар не добавлен в избранное' },
   })
   const removeFromFavoritesMutation = useMutation({
     mutationFn: (productId: number) => removeFromFavorites(productId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: favoriteKeys.all })
-    }
+    },
+    meta: { errorTitle: 'Товар не удалён из избранного' },
   })
 
   const favoritize = (productId: number) => {

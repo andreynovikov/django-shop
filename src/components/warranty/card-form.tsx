@@ -5,9 +5,8 @@ import { useState, SubmitEvent } from 'react'
 import { buttonClass } from '@/components/ui/button'
 import { feedbackClass, formTextClass, inputClass } from '@/components/ui/form'
 
-import { getWarrantyCard, HttpError } from '@/lib/queries'
-
-type FieldErrors = Record<string, string[]>
+import { errorMessage, fieldErrors, FieldErrors } from '@/lib/errors'
+import { getWarrantyCard } from '@/lib/queries'
 
 // Opens the printable warranty card of the serial number in a new window
 export default function WarrantyCardForm() {
@@ -37,10 +36,9 @@ export default function WarrantyCardForm() {
       newWindow.document.title = `Гарантийный талон №${code}`
     } catch (error) {
       newWindow.close()
-      if (error instanceof HttpError && error.response.headers.get('content-type')?.toLowerCase() === 'application/json')
-        setError(await error.response.json())
-      else
-        setError({ 'non_field_errors': [error instanceof HttpError ? error.statusText : String(error)] })
+      // the backend's messages, e.g. about the number, or the one telling why the request failed
+      const errors = fieldErrors(error)
+      setError(Object.keys(errors).length > 0 ? errors : { non_field_errors: [errorMessage(error)] })
     }
   }
 

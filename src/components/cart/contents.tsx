@@ -11,6 +11,7 @@ import CartItem from '@/components/cart/item'
 import { PageLoading, ButtonLoading } from '@/components/loading'
 
 import useBasket from '@/lib/basket'
+import { errorMessage } from '@/lib/errors'
 import { useCreateOrder } from '@/lib/order'
 import { useSession, SIGN_OUT_FAILED } from '@/lib/session'
 import { useLastCatalog } from '@/lib/catalog/hooks'
@@ -24,7 +25,7 @@ export default function CartContents() {
   const [signOutFailed, setSignOutFailed] = useState(false)
   const { basket, isEmpty, isLoading, isSuccess, removeItem, setQuantity, isChanging } = useBasket()
 
-  const { mutate, isPending } = useCreateOrder()
+  const { mutate, isPending, error } = useCreateOrder({ inlineError: true })
 
   // a new buyer, registered by the login form without a code, orders right away; invalidate() clears registered,
   // so the order is placed once
@@ -94,6 +95,7 @@ export default function CartContents() {
                   <IconBasket size={18} stroke={1.5} className="me-2" />Оформить заказ
                   {isPending && <ButtonLoading />}
                 </button>
+                {error && <p className="mt-2 mb-0 text-sm text-danger" role="alert">{errorMessage(error)}</p>}
               </>
             ) : (
               <LoginForm embedded="cart" ctx="order" />

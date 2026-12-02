@@ -24,7 +24,7 @@ interface CartItemProps {
   first: boolean
   last: boolean
   removeItem: (product: BasketItemProduct) => void
-  setQuantity: (product: BasketItemProduct, quantity: number) => void
+  setQuantity: (product: BasketItemProduct, quantity: number, onError?: () => void) => void
   isChanging: boolean  // a change from the cart is on its way to the basket, until the basket is loaded again
 }
 
@@ -40,6 +40,8 @@ export default function CartItem({ item, first, last, removeItem, setQuantity, i
   // Out of the field it shows the quantity the basket gets, in whole packs. The site loads after the basket,
   // so the pack can become known after the quantity was typed, or with a basket quantity that isn't whole packs.
   const fieldValue = isEditing ? inputValue : String(getUpdatedQuantity(inputValue, item.quantity, pack))
+  // A failed change shows the basket's quantity again, so it isn't sent again after the next pause (the toast tells why)
+  const showBasketQuantity = () => setInputValue(String(item.quantity))
 
   const handleKeyDown: KeyboardEventHandler<HTMLInputElement> = (e) => {
     if (e.key === 'Enter') {
@@ -56,7 +58,7 @@ export default function CartItem({ item, first, last, removeItem, setQuantity, i
   const handleBlur: FocusEventHandler<HTMLInputElement> = () => {
     setIsEditing(false)
     const quantity = getUpdatedQuantity(inputValue, item.quantity, pack)
-    setQuantity(item.product, quantity)
+    setQuantity(item.product, quantity, showBasketQuantity)
     if (String(quantity) !== inputValue)
       setInputValue(String(quantity))
   }
@@ -67,7 +69,7 @@ export default function CartItem({ item, first, last, removeItem, setQuantity, i
     if (debouncedInput === '' || debouncedInput !== inputValue || isChanging)
       return
     const quantity = getUpdatedQuantity(debouncedInput, item.quantity, pack)
-    setQuantity(item.product, quantity)
+    setQuantity(item.product, quantity, () => setInputValue(String(item.quantity)))
   }, [debouncedInput, inputValue, isChanging, item.product, item.quantity, pack, setQuantity])
 
   return (
