@@ -250,7 +250,7 @@ export default async function ProductPage({ params }: PageProps<'/products/[code
                           </Menu.Positioner>
                         </Menu.Portal>
                       </Menu.Root>
-                      <ProductReserveWrapper id={product.id} isSet={(product.constituents?.length ?? 0) > 0} className="mt-2" />
+                      <ProductReserveWrapper id={product.id} isSet={(product.constituents?.length ?? 0) > 0} className="mt-6" />
                     </div>
                   )}
 
