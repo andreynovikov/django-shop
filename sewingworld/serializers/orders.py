@@ -133,20 +133,30 @@ class PreorderSerializer(ComparisonSerializer):
     """ The product to ask about, see OrderViewSet.preorder """
 
 
-class ReserveSerializer(ComparisonSerializer):
-    """ A product to reserve at a store for a customer, see OrderViewSet.reserve """
+class ReservableSerializer(ComparisonSerializer):
+    """ A product that can be reserved, not a set: what GET orders/reserve/ asks about """
     product = serializers.IntegerField(help_text='The product, not a set')
-    quantity = serializers.IntegerField(min_value=1, max_value=1000)
-    name = serializers.CharField(max_length=100, help_text='The customer\'s name')
-    phone = serializers.CharField(max_length=30, validators=[PhoneValidator()], help_text='The customer\'s phone, +7 and ten digits')
-    date = serializers.DateField(help_text='When the customer collects the product, kept in delivery_handing_date')
-    store = serializers.IntegerField(required=False, help_text='The store, needed only for an assistant of several stores')
 
     def validate_product(self, value):
         product = super().validate_product(value)
         if ProductSet.objects.filter(declaration=product).exists():
             raise serializers.ValidationError('Комплект нельзя зарезервировать, зарезервируйте его части')
         return product
+
+
+class ReserveAvailabilitySerializer(serializers.Serializer):
+    """ What one of the assistant's stores has of the product to reserve, see GET orders/reserve/ """
+    store = StoreListSerializer(read_only=True)
+    available = serializers.IntegerField(read_only=True, help_text='The supplier\'s stock less the open reservations')
+
+
+class ReserveSerializer(ReservableSerializer):
+    """ A product to reserve at a store for a customer, see OrderViewSet.reserve """
+    quantity = serializers.IntegerField(min_value=1, max_value=1000)
+    name = serializers.CharField(max_length=100, help_text='The customer\'s name')
+    phone = serializers.CharField(max_length=30, validators=[PhoneValidator()], help_text='The customer\'s phone, +7 and ten digits')
+    date = serializers.DateField(help_text='When the customer collects the product, kept in delivery_handing_date')
+    store = serializers.IntegerField(required=False, help_text='The store, needed only for an assistant of several stores')
 
     def validate_phone(self, value):
         return ShopUserManager.normalize_phone(value)

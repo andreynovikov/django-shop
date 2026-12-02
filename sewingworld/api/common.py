@@ -90,6 +90,11 @@ def holds_api_permission(request, perm):
     return perm in user._api_permissions
 
 
+def assisted_stores(user):
+    """ The stores whose stock the assistant reserves: their stores that are open and tied to a supplier """
+    return user.assisted_stores.filter(enabled=True, supplier__isnull=False)
+
+
 def reads_all(request, perm):
     """ Whether the caller may read every record of a kind: holds perm, READ_USERS or READ_ORDERS """
     return holds_api_permission(request, perm)

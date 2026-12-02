@@ -582,6 +582,61 @@ class ReserveTests(Base):
                 self.assertEqual(list(response.json()), [field])
         self.assertFalse(Order.objects.exists())
 
+    def availability(self, client=None, product=None):
+        return (client or self.assistant_client).get('/api/v0/orders/reserve/', {'product': product or self.machine.pk})
+
+    def test_availability(self):
+        response = self.availability()
+        self.assertEqual(response.status_code, 200, response.content)
+        [row] = response.json()
+        self.assertEqual((row['store']['id'], row['store']['address'], row['available']), (self.store.id, 'Ленина, 1', 2))
+        self.assertNotIn('assistants', row['store'])
+        self.assertNotIn('supplier', row['store'])
+        self.reserve()  # taken by the reservation
+        self.assertEqual(self.availability().json()[0]['available'], 1)
+        self.assertEqual(self.availability(product=self.needles.pk).json()[0]['available'], 0)  # none at the supplier
+        Stock.objects.filter(supplier=self.supplier).update(quantity=0)  # less than nothing is nothing
+        self.assertEqual(self.availability().json()[0]['available'], 0)
+
+    def test_availability_of_several_stores(self):
+        other = Supplier.objects.create(code='м2', code1c='m2', name='Другой склад', order=2)
+        Stock.objects.create(product=self.machine, supplier=other, quantity=5)
+        self.add_store('Мира, 2', other).assistants.add(self.assistant)
+        self.add_store('Мира, 3').assistants.add(self.assistant)  # no supplier
+        self.add_store('Мира, 4', other)  # not theirs
+        rows = self.availability().json()
+        self.assertEqual([(row['store']['address'], row['available']) for row in rows], [('Ленина, 1', 2), ('Мира, 2', 5)])
+
+    def test_availability_needs_the_role(self):
+        superuser = ShopUser.objects.create(phone='+79160000011', is_staff=True, is_superuser=True)
+        self.store.assistants.add(superuser)
+        for client in (self.client, token_client(superuser), StorefrontClient()):
+            with self.subTest(client=client):
+                self.assertEqual(self.availability(client).status_code, 403)
+
+    def test_availability_of_invalid_products(self):
+        bundle = add_product(3)
+        ProductSet.objects.create(declaration=bundle, constituent=self.machine)
+        for product in (bundle.pk, 999, 'x'):
+            with self.subTest(product):
+                response = self.availability(product=product)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(list(response.json()), ['product'])
+        self.assertEqual(self.assistant_client.get('/api/v0/orders/reserve/').status_code, 400)
+
+    def test_role_of_the_current_user(self):
+        def flag(client):
+            return client.get('/api/v0/users/current/').json().get('store_assistant')
+
+        self.assertIs(flag(signed_in(self.assistant)), True)
+        self.assertIs(flag(self.client), False)  # a customer
+        superuser = ShopUser.objects.create(phone='+79160000011', is_staff=True, is_superuser=True)
+        self.store.assistants.add(superuser)
+        self.assertIs(flag(signed_in(superuser)), False)  # the permission has to be given
+        self.assertIsNone(flag(StorefrontClient()))  # anonymous
+        Store.objects.filter(pk=self.store.pk).update(supplier=None)  # nothing to reserve from
+        self.assertIs(flag(signed_in(self.assistant)), False)
+
 
 class PayTests(Base):
     def setUp(self):

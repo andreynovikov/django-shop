@@ -35,10 +35,11 @@ from shop.tasks.workflow import update_order
 
 from sewingworld.serializers.common import validation_error_serializer
 from sewingworld.serializers.orders import OrderListSerializer, OrderSerializer, OrderActionSerializer, \
-    OrderFullSerializer, PreorderSerializer, ReserveSerializer, SerialSerializer
+    OrderFullSerializer, PreorderSerializer, ReservableSerializer, ReserveAvailabilitySerializer, ReserveSerializer, \
+    SerialSerializer
 
-from .common import FORBIDDEN, NOT_FOUND, READ_ORDERS, STORE_ASSISTANT, StandardResultsSetPagination, holds_api_permission, \
-    id_params, reads_all
+from .common import FORBIDDEN, NOT_FOUND, READ_ORDERS, STORE_ASSISTANT, StandardResultsSetPagination, assisted_stores, \
+    holds_api_permission, id_params, reads_all
 from .users import queue_email_confirmation
 
 logger = logging.getLogger("django")
@@ -47,6 +48,7 @@ logger = logging.getLogger("django")
 ORDER_ERRORS = validation_error_serializer(OrderActionSerializer)
 PREORDER_ERRORS = validation_error_serializer(PreorderSerializer)
 RESERVE_ERRORS = validation_error_serializer(ReserveSerializer)
+RESERVABLE_ERRORS = validation_error_serializer(ReservableSerializer)
 # The buyer's own orders, or any order whole for the holder of the api_read_orders permission
 ORDER_LIST_ITEM = 'OrderListItem'
 ORDER_LIST = PolymorphicProxySerializer(
@@ -66,6 +68,16 @@ def order_list_any_of(result, generator, request, public):
     if item and 'oneOf' in item:
         item['anyOf'] = item.pop('oneOf')
     return result
+
+
+def available_to_reserve(product, stocks):
+    """
+    What the product's stock rows leave to reserve, {supplier id: quantity}: each supplier's stock less what its open
+    reservations hold, see OrderViewSet.reserve()
+    """
+    stocks = list(stocks)
+    reserved = Order.reserved_quantities([product.pk], [stock.supplier_id for stock in stocks]) if stocks else {}
+    return {stock.supplier_id: stock.quantity + stock.correction - reserved.get((product.pk, stock.supplier_id), 0) for stock in stocks}
 
 
 ORDER = PolymorphicProxySerializer(
@@ -298,6 +310,18 @@ class OrderViewSet(viewsets.ModelViewSet):
         return Response(OrderSerializer(order, context=self.get_serializer_context()).data)
 
     @extend_schema(
+        description='What the store assistant\'s stores have of the product to reserve: each of their stores tied to a '
+                    'supplier, with the supplier\'s stock less the open reservations. Only for a store assistant, as '
+                    'POST is.',
+        parameters=[OpenApiParameter('product', int, required=True, description='The product, not a set')],
+        responses={
+            200: ReserveAvailabilitySerializer(many=True),
+            400: RESERVABLE_ERRORS,
+            403: FORBIDDEN,
+        },
+        methods=['GET']
+    )
+    @extend_schema(
         description='Reserves a product of the store\'s supplier for a customer, by a store assistant: the holder of the '
                     'store_assistant permission (being a superuser is not enough) who is an assistant of the store. '
                     'The order, of the customer\'s account found by the phone or created for it, is reserved '
@@ -311,16 +335,18 @@ class OrderViewSet(viewsets.ModelViewSet):
         },
         methods=['POST']
     )
-    @action(detail=False, methods=['post'])
+    @action(detail=False, methods=['get', 'post'], pagination_class=None)
     def reserve(self, request):
         if not holds_api_permission(request, STORE_ASSISTANT):
             raise PermissionDenied()
+        if request.method == 'GET':
+            return self.reserve_availability(request)
         serializer = ReserveSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         product, quantity = data['product'], data['quantity']
 
-        stores = request.user.assisted_stores.filter(enabled=True, supplier__isnull=False).select_related('city', 'site__profile')
+        stores = assisted_stores(request.user).select_related('city', 'site__profile')
         if 'store' in data:
             stores = stores.filter(pk=data['store'])
         stores = list(stores[:2])
@@ -334,11 +360,8 @@ class OrderViewSet(viewsets.ModelViewSet):
 
         with transaction.atomic():
             # The stock row is locked until the reservation commits, so that two can't take the last item
-            stock = Stock.objects.select_for_update().filter(product=product, supplier=supplier).first()
-            available = 0
-            if stock is not None:
-                available = stock.quantity + stock.correction - Order.reserved_quantities([product.pk], [supplier]).get((product.pk, supplier), 0)
-            if available < quantity:
+            stocks = Stock.objects.select_for_update().filter(product=product, supplier=supplier)
+            if available_to_reserve(product, stocks).get(supplier, 0) < quantity:
                 raise ValidationError({'quantity': ['Недостаточно товара на складе магазина']})
 
             # The customer's account, created silently as at checkout: the phone is not proven
@@ -372,6 +395,15 @@ class OrderViewSet(viewsets.ModelViewSet):
                 quantity=quantity,
             )
         return Response(OrderSerializer(order, context=self.get_serializer_context()).data)
+
+    def reserve_availability(self, request):
+        serializer = ReservableSerializer(data=request.query_params)
+        serializer.is_valid(raise_exception=True)
+        product = serializer.validated_data['product']
+        stores = list(assisted_stores(request.user).select_related('city').order_by('city__name', 'address'))
+        available = available_to_reserve(product, Stock.objects.filter(product=product, supplier__in={store.supplier_id for store in stores}))
+        results = [{'store': store, 'available': max(available.get(store.supplier_id, 0), 0)} for store in stores]
+        return Response(ReserveAvailabilitySerializer(results, many=True, context=self.get_serializer_context()).data)
 
     @extend_schema(
         request=inline_serializer('Payment', fields={'return_url': serializers.CharField(required=False)}),

@@ -67,6 +67,9 @@ class UserSerializer(serializers.ModelSerializer):
     last_login = serializers.ReadOnlyField()
     date_joined = serializers.ReadOnlyField()
     code = serializers.CharField(write_only=True, required=False, help_text='Code from SMS sent to a new phone')
+    store_assistant = serializers.SerializerMethodField(
+        help_text='The account reserves products at its store: it holds the store_assistant permission and assists a store '
+                  'tied to a supplier, see orders/reserve/')
 
     class Meta:
         model = ShopUser
@@ -76,6 +79,14 @@ class UserSerializer(serializers.ModelSerializer):
 
     def get_full_name(self, obj) -> str:
         return obj.get_full_name()
+
+    def get_store_assistant(self, obj) -> bool:
+        # The caller's own role only: the permissions are looked up for the request's user, once a request
+        from sewingworld.api.common import STORE_ASSISTANT, assisted_stores, holds_api_permission
+        request = self.context.get('request')
+        if request is None or request.user.pk != obj.pk:
+            return False
+        return holds_api_permission(request, STORE_ASSISTANT) and assisted_stores(obj).exists()
 
     def get_gravatar(self, obj) -> str:
         return get_gravatar_url(obj, 90)
