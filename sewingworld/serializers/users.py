@@ -14,7 +14,7 @@ from sewingworld.throttles import PasswordFailureHourlyThrottle, PasswordFailure
 
 from shop.models import ShopUser, ShopUserManager, LoginCode, Bonus
 
-EMAIL_TAKEN = "Пользователь с указанным адресом уже зарегестрирован"
+EMAIL_TAKEN = "Пользователь с указанным адресом уже зарегистрирован"
 TOO_MANY_PASSWORDS = "Слишком много попыток входа с неверным паролем. Войдите с кодом из смс."
 
 
@@ -96,7 +96,7 @@ class UserSerializer(serializers.ModelSerializer):
         norm_phone = ShopUserManager.normalize_phone(value)
         another = ShopUser.objects.filter(phone=norm_phone).first()
         if another is not None and not (self.instance and another.id == self.instance.id):
-            raise serializers.ValidationError("Пользователь с указанным номером уже зарегестрирован")
+            raise serializers.ValidationError("Пользователь с указанным номером уже зарегистрирован")
         return norm_phone
 
     def validate_email(self, value):
@@ -115,7 +115,7 @@ class UserSerializer(serializers.ModelSerializer):
             return value
         another = ShopUser.objects.filter(username=value).first()
         if another is not None and not (self.instance and another.id == self.instance.id):
-            raise serializers.ValidationError("Пользователь с указанным псевдонимом уже зарегестрирован")
+            raise serializers.ValidationError("Пользователь с указанным псевдонимом уже зарегистрирован")
         return value
 
     def update(self, instance, validated_data):

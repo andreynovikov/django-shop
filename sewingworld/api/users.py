@@ -209,7 +209,7 @@ class UserViewSet(viewsets.ModelViewSet):
         try:
             user = serializer.save(phone_verified=True)
         except IntegrityError:  # registered in between
-            raise serializers.ValidationError({'phone': ["Пользователь с указанным номером уже зарегестрирован"]})
+            raise serializers.ValidationError({'phone': ["Пользователь с указанным номером уже зарегистрирован"]})
         sign_in(request, user)
         if user.email:
             queue_email_confirmation(request, self, user)

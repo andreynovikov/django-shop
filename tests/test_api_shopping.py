@@ -8,6 +8,7 @@ from django.contrib.sites.models import Site
 from django.db import connection
 from django.test import TestCase, TransactionTestCase
 
+from sewingworld.serializers.shopping import PRODUCT_NOT_FOUND
 from shop.models import Basket, BasketItem, Favorites, Product, ProductKind, ProductPrice, ShopUser
 
 from .clients import StorefrontClient, add_storefront_key, count_queries, signed_in
@@ -114,8 +115,7 @@ class BasketTests(Base):
         for action in ('add', 'update', 'remove'):
             with self.subTest(action):
                 response = self.post(action, product=999)
-                self.assertEqual(response.status_code, 400)
-                self.assertIn('product', response.json())
+                self.assertEqual((response.status_code, response.json()), (400, {'product': [PRODUCT_NOT_FOUND]}))
 
     def test_basket_of_another_session(self):
         other = StorefrontClient()
@@ -225,8 +225,7 @@ class FavoritesTests(Base):
 
     def test_unknown_product(self):
         response = self.post('add', 999)
-        self.assertEqual(response.status_code, 400)
-        self.assertIn('product', response.json())
+        self.assertEqual((response.status_code, response.json()), (400, {'product': [PRODUCT_NOT_FOUND]}))
 
     def test_anonymous(self):
         anonymous = StorefrontClient()
@@ -276,4 +275,4 @@ class ComparisonTests(Base):
 
     def test_unknown_product(self):
         response = self.post('add', 999)
-        self.assertEqual((response.status_code, response.json()), (400, {'product': ['Product does not exist']}))
+        self.assertEqual((response.status_code, response.json()), (400, {'product': [PRODUCT_NOT_FOUND]}))

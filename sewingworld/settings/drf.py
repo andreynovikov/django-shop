@@ -11,6 +11,7 @@ REST_FRAMEWORK = {
         'rest_framework.authentication.TokenAuthentication'
     ],
     'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
+    'EXCEPTION_HANDLER': 'sewingworld.api.exceptions.exception_handler',  # messages the storefronts show
     'NUM_PROXIES': 0,  # nginx passes real client address in REMOTE_ADDR, do not trust X-Forwarded-For
     'DEFAULT_THROTTLE_RATES': {
         # SMS code request and the phone lookup, per IP; codes sent, per phone

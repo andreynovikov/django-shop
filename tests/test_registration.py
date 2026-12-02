@@ -174,7 +174,7 @@ class CodeTests(Base):
         code = self.code()
         response = self.register(email='taken@example.com', code=code)
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.json(), {'email': ['Пользователь с указанным адресом уже зарегестрирован']})
+        self.assertEqual(response.json(), {'email': ['Пользователь с указанным адресом уже зарегистрирован']})
         self.assertEqual(PhoneCode.objects.get().attempts, 1)  # counted, so that one code can't try many addresses
         self.assertFalse(ShopUser.objects.filter(phone=PHONE).exists())
 

@@ -9,6 +9,9 @@ from shop.models import Basket, BasketItem, Favorites, Product
 
 from .common import NumberReadOnlyField, IntegerReadOnlyField, NonNullModelSerializer
 
+# A product removed since the page was loaded; the storefronts show it to the customer
+PRODUCT_NOT_FOUND = 'Товар не найден'
+
 
 class BasketItemProductSerializer(NonNullModelSerializer):
     price = serializers.SerializerMethodField()
@@ -69,13 +72,17 @@ class BasketItemActionSerializer(serializers.ModelSerializer):
     class Meta:
         model = BasketItem
         fields = ('product', 'quantity')
-        extra_kwargs = {'quantity': {'required': False}}
+        extra_kwargs = {
+            'product': {'error_messages': {'does_not_exist': PRODUCT_NOT_FOUND}},
+            'quantity': {'required': False},
+        }
 
 
 class FavoritesSerializer(serializers.ModelSerializer):
     class Meta:
         model = Favorites
         exclude = ('id', 'user', 'site')
+        extra_kwargs = {'product': {'error_messages': {'does_not_exist': PRODUCT_NOT_FOUND}}}
 
     def to_representation(self, instance):
         return instance.product.id
@@ -99,5 +106,5 @@ class ComparisonSerializer(serializers.Serializer):
     def validate_product(self, value):
         product = Product.objects.filter(pk=value).first()
         if product is None:
-            raise serializers.ValidationError("Product does not exist")
+            raise serializers.ValidationError(PRODUCT_NOT_FOUND)
         return product

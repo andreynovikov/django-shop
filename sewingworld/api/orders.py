@@ -33,7 +33,7 @@ from shop.models import Basket, Contractor, Order, OrderItem, PosTerminal, ShopU
 from shop.tasks.user_interaction import notify_user_order_new_sms, notify_user_order_new_mail
 from shop.tasks.workflow import update_order
 
-from sewingworld.serializers.common import validation_error_serializer
+from sewingworld.serializers.common import ErrorDetailSerializer, validation_error_serializer
 from sewingworld.serializers.orders import OrderListSerializer, OrderSerializer, OrderActionSerializer, \
     OrderFullSerializer, PreorderSerializer, ReservableSerializer, ReserveAvailabilitySerializer, ReserveSerializer, \
     SerialSerializer
@@ -49,6 +49,12 @@ ORDER_ERRORS = validation_error_serializer(OrderActionSerializer)
 PREORDER_ERRORS = validation_error_serializer(PreorderSerializer)
 RESERVE_ERRORS = validation_error_serializer(ReserveSerializer)
 RESERVABLE_ERRORS = validation_error_serializer(ReservableSerializer)
+
+# What the storefronts show the buyer when an order or a payment fails
+BASKET_GONE = 'Корзина пуста или заказ по ней уже оформлен'
+BASKET_EMPTY = 'Корзина пуста'
+ORDER_FAILED = 'Не удалось оформить заказ, попробуйте ещё раз через несколько минут'
+PAYMENT_FAILED = 'Не удалось перейти к оплате, попробуйте ещё раз через несколько минут'
 # The buyer's own orders, or any order whole for the holder of the api_read_orders permission
 ORDER_LIST_ITEM = 'OrderListItem'
 ORDER_LIST = PolymorphicProxySerializer(
@@ -214,9 +220,9 @@ class OrderViewSet(viewsets.ModelViewSet):
         )],
         responses={
             200: OrderSerializer,
-            400: OpenApiResponse(OpenApiTypes.STR, description='Invalid idempotency key, Basket does not exist, Basket is empty or Failed to register order'),
+            400: OpenApiResponse(ErrorDetailSerializer, description='Invalid idempotency key, no basket, an empty basket, or failed to register the order'),
             403: FORBIDDEN,
-            500: OpenApiResponse(OpenApiTypes.STR, description='Failed to register order. Retry with the same key.'),
+            500: OpenApiResponse(ErrorDetailSerializer, description='Failed to register the order. Retry with the same key.'),
         },
     )
     def create(self, request):
@@ -225,11 +231,11 @@ class OrderViewSet(viewsets.ModelViewSet):
         # ordered and deleted gets that order back. A failure with a key answers 500, so that it is retried.
         key = request.headers.get('Idempotency-Key')
         if key is not None and not re.fullmatch(r'[1-9][0-9]{0,18}', key):
-            return Response('Invalid idempotency key', status=status.HTTP_400_BAD_REQUEST)
+            return Response({'detail': 'Invalid idempotency key'}, status=status.HTTP_400_BAD_REQUEST)
 
         session_key = request.session.session_key
         if not session_key:  # without it, the query would match every basket left without a session
-            return Response("Basket does not exist", status=status.HTTP_400_BAD_REQUEST)
+            return Response({'detail': BASKET_GONE}, status=status.HTTP_400_BAD_REQUEST)
         baskets = Basket.objects.filter(site=request.site, session_id=session_key)
         if key is not None:
             baskets = baskets.filter(pk=key)
@@ -244,10 +250,10 @@ class OrderViewSet(viewsets.ModelViewSet):
                         order = Order.objects.filter(user=request.user, basket_checkout_key=f'{request.site.pk}:{key}').first()
                         if order is not None:
                             return Response(OrderSerializer(order, context=self.get_serializer_context()).data)
-                    return Response('Basket does not exist', status=status.HTTP_400_BAD_REQUEST)
+                    return Response({'detail': BASKET_GONE}, status=status.HTTP_400_BAD_REQUEST)
 
                 if basket.quantity == 0:
-                    return Response('Basket is empty', status=status.HTTP_400_BAD_REQUEST)
+                    return Response({'detail': BASKET_EMPTY}, status=status.HTTP_400_BAD_REQUEST)
 
                 # Keep the storefront site in the key because an integration can override the order's site.
                 order = Order.register(basket, site=request.site, basket_checkout_key=f'{request.site.pk}:{basket.pk}')
@@ -257,7 +263,7 @@ class OrderViewSet(viewsets.ModelViewSet):
             # mail_admins('Order error', 'Failed to register order: %s' % e, fail_silently=True)
             logger.exception('Failed to register order')
             error_status = status.HTTP_400_BAD_REQUEST if key is None else status.HTTP_500_INTERNAL_SERVER_ERROR
-            return Response('Failed to register order', status=error_status)
+            return Response({'detail': ORDER_FAILED}, status=error_status)
 
         request.session.pop('discount', None)  # clear promo discount
         return Response(OrderSerializer(order, context=self.get_serializer_context()).data)
@@ -418,6 +424,7 @@ class OrderViewSet(viewsets.ModelViewSet):
             ),
             403: FORBIDDEN,
             404: NOT_FOUND,
+            502: OpenApiResponse(ErrorDetailSerializer, description='The payment service refused the payment'),
         },
         methods=['POST']
     )
@@ -428,8 +435,11 @@ class OrderViewSet(viewsets.ModelViewSet):
         response = yookassa_payment(request, order.id, return_url)
         if isinstance(response, HttpResponseRedirect):
             return Response({'location': response.url})
-        else:
+        if response.status_code == status.HTTP_403_FORBIDDEN:
             return response
+        # YooKassa's refusal is in English and meant for developers
+        logger.warning('Payment of order %s failed: %s %s', order.id, response.status_code, response.content[:1000])
+        return Response({'detail': PAYMENT_FAILED}, status=status.HTTP_502_BAD_GATEWAY)
 
     @extend_schema(
         description='The bill of a bank-transfer order of the caller\'s, an HTML page to print, with its images inside.',

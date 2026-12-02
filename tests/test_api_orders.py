@@ -16,7 +16,9 @@ from django.utils import timezone
 
 from rest_framework.authtoken.models import Token
 from yookassa import Configuration
+from yookassa.domain.exceptions.bad_request_error import BadRequestError
 
+from sewingworld.api.orders import BASKET_EMPTY, BASKET_GONE, ORDER_FAILED, PAYMENT_FAILED
 from sewingworld.models import SiteProfile
 from shop.models import Basket, Contractor, Courier, Integration, Order, PosTerminal, Product, ProductSet, Serial, ShopUser, \
     Stock, Store, Supplier
@@ -306,14 +308,14 @@ class CreateTests(Base):
         self.assertEqual(self.client.post('/api/v0/orders/', headers={'Idempotency-Key': key}).status_code, 200)
         after = other.post('/api/v0/orders/', headers={'Idempotency-Key': key})
         for response in (before, after):
-            self.assertEqual((response.status_code, response.json()), (400, 'Basket does not exist'))
+            self.assertEqual((response.status_code, response.json()), (400, {'detail': BASKET_GONE}))
 
     def test_failed_checkout_rolls_back_order_and_can_retry(self):
         basket = self.fill_basket()
         headers = {'Idempotency-Key': str(basket)}
         with mock.patch.object(Basket, 'delete', side_effect=RuntimeError('Delete failed')):
             response = self.client.post('/api/v0/orders/', headers=headers)
-        self.assertEqual(response.status_code, 500)
+        self.assertEqual((response.status_code, response.json()), (500, {'detail': ORDER_FAILED}))
         self.assertFalse(Order.objects.exists())
         self.assertTrue(Basket.objects.filter(pk=basket).exists())
         for notice in self.notices.values():
@@ -326,7 +328,7 @@ class CreateTests(Base):
     def test_invalid_checkout_key_cannot_consume_basket(self):
         basket = self.fill_basket()
         response = self.client.post('/api/v0/orders/', headers={'Idempotency-Key': 'not-a-basket-id'})
-        self.assertEqual((response.status_code, response.json()), (400, 'Invalid idempotency key'))
+        self.assertEqual((response.status_code, response.json()), (400, {'detail': 'Invalid idempotency key'}))
         self.assertTrue(Basket.objects.filter(pk=basket).exists())
         self.assertFalse(Order.objects.exists())
 
@@ -341,12 +343,12 @@ class CreateTests(Base):
 
     def test_without_a_basket(self):
         response = self.client.post('/api/v0/orders/')
-        self.assertEqual((response.status_code, response.json()), (400, 'Basket does not exist'))
+        self.assertEqual((response.status_code, response.json()), (400, {'detail': BASKET_GONE}))
 
     def test_empty_basket(self):
         self.client.post('/api/v0/baskets/')
         response = self.client.post('/api/v0/orders/')
-        self.assertEqual((response.status_code, response.json()), (400, 'Basket is empty'))
+        self.assertEqual((response.status_code, response.json()), (400, {'detail': BASKET_EMPTY}))
         self.assertFalse(Order.objects.exists())
 
     def test_caller_without_a_session_gets_no_basket_of_ended_sessions(self):
@@ -354,7 +356,7 @@ class CreateTests(Base):
             Basket.objects.create(site=self.site).items.create(product=self.machine)
         token = Token.objects.create(user=self.user)
         response = StorefrontClient(headers={'Authorization': f'Token {token.key}'}).post('/api/v0/orders/')
-        self.assertEqual((response.status_code, response.json()), (400, 'Basket does not exist'))
+        self.assertEqual((response.status_code, response.json()), (400, {'detail': BASKET_GONE}))
         self.assertFalse(Order.objects.exists())
 
     def test_anonymous(self):
@@ -674,6 +676,15 @@ class PayTests(Base):
         order = self.order(user=ShopUser.objects.create(phone='+79160000000'))
         self.assertEqual(self.pay(order).status_code, 404)
         self.payment.create.assert_not_called()
+
+    def test_refused_payment(self):
+        # YooKassa's description is for developers, the buyer is told the payment failed
+        self.payment.create.side_effect = BadRequestError({
+            'type': 'error', 'code': 'invalid_request', 'description': 'Receipt is missing or illegal'})
+        with self.assertLogs('django', 'WARNING') as logs:
+            response = self.pay(self.unpaid)
+        self.assertEqual((response.status_code, response.json()), (502, {'detail': PAYMENT_FAILED}))
+        self.assertIn('Receipt is missing or illegal', logs.output[0])
 
 
 class BillTests(Base):
