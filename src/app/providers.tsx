@@ -17,10 +17,9 @@ import { SessionProvider } from '@/lib/session'
 import { ToolbarProvider } from '@/lib/toolbar'
 import { TopbarProvider } from '@/lib/topbar'
 import { getQueryClient } from '@/lib/query-client'
+import { toastManager } from '@/lib/toast'
 
 import '@/lib/moment'
-
-const toastManager = Toast.createToastManager()
 
 export default function Providers({ children }: { children: ReactNode }) {
   const queryClient = getQueryClient()

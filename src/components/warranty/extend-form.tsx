@@ -7,21 +7,12 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import LoginForm from '@/components/user/login-form'
 
 import { useSession } from '@/lib/session'
+import { formErrors } from '@/lib/errors'
 import { createSerial, HttpError, serialKeys } from '@/lib/queries'
 
 import { Serial } from '@/lib/types'
 import { buttonClass } from '@/components/ui/button'
 import { inputClass } from '@/components/ui/form'
-
-// The backend rejects a number with a list of messages, e.g. when it was registered before,
-// and other requests with {"detail": "..."}
-function errorMessages(body: unknown): string[] {
-  if (Array.isArray(body) && body.length > 0)
-    return body.map(String)
-  if (typeof body === 'object' && body !== null && 'detail' in body)
-    return [String(body.detail)]
-  return ['Не удалось зарегистрировать серийный номер. Попробуйте ещё раз позже.']
-}
 
 export default function ExtendWarrantyForm() {
   const [sn, setSN] = useState<string>()
@@ -39,12 +30,9 @@ export default function ExtendWarrantyForm() {
       queryClient.invalidateQueries({ queryKey: serialKeys.lists() })
       setSerial(data)
     },
-    onError: async (error) => {
-      let body: unknown
-      if (error instanceof HttpError && error.response.headers.get('content-type')?.toLowerCase().includes('application/json'))
-        body = await error.response.json().catch(() => undefined)
-      setErrors(errorMessages(body))
-    },
+    // the backend's messages, e.g. that the number was registered before, are shown instead of the form
+    onError: (error) => setErrors(formErrors(error, [])),
+    meta: { inlineError: true },
   })
 
   // Keep the serial number through sign-in and submit it once, even if the effect runs again.

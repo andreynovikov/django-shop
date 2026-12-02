@@ -1,5 +1,5 @@
 import { MouseEvent } from 'react'
-import { useQuery } from "@tanstack/react-query"
+import { useMutation, useQuery } from "@tanstack/react-query"
 
 import { apiFetch, loadOrder, orderKeys } from "@/lib/queries"
 import { useSite } from '@/lib/site'
@@ -19,23 +19,23 @@ export default function OrderPaymentButton({ orderId, iconOnly = false }: { orde
     queryFn: () => loadOrder(orderId),
   })
 
+  // A failure is told in a toast without a title, as the backend's message says the payment failed, and the button
+  // may be an icon in the order list
+  const { mutate: pay, isPending } = useMutation({
+    mutationFn: (returnUrl: string) => apiFetch<{ location: string }>(`orders/${orderId}/pay/`, {
+      body: { 'return_url': returnUrl }
+    }),
+    // The API returns the payment URL in JSON so the browser can navigate there.
+    onSuccess: (result) => window.location.assign(result.location),
+  })
+
   if (!isSuccess || site?.url_prefix === undefined)
     return null
 
-  const handlePayment = async (event: MouseEvent<HTMLButtonElement>) => {
+  const handlePayment = (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation()
-    try {
-      const result = await apiFetch<{ location: string}>(`orders/${orderId}/pay/`, {
-        // The payment page sends the buyer back here; url_prefix is the storefront's address, from the site profile
-        body: {
-          'return_url': site.url_prefix + window.location.pathname + window.location.search
-        }
-      })
-      // The API returns the payment URL in JSON so the browser can navigate there.
-      window.location.assign(result.location)
-    } catch (error) {
-      console.log(error)
-    }
+    // The payment page sends the buyer back here; url_prefix is the storefront's address, from the site profile
+    pay(site.url_prefix + window.location.pathname + window.location.search)
   }
 
   const label = order.payment === PAYMENT_CREDIT ? 'Оформить кредит' : 'Оплатить заказ'
@@ -46,6 +46,7 @@ export default function OrderPaymentButton({ orderId, iconOnly = false }: { orde
       type="button"
       className={buttonClass({ variant: 'success', size: iconOnly ? 'icon-sm' : 'sm' })}
       onClick={handlePayment}
+      disabled={isPending}
       aria-label={iconOnly ? label : undefined}>
       <Icon size={iconOnly ? 16 : 18} className={iconOnly ? rowIconClass : 'size-4.5'} stroke={1.5} />
       {!iconOnly && <span className="ms-2">{label}</span>}

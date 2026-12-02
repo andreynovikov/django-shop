@@ -12,12 +12,12 @@ import { checkClass, checkInputClass, checkLabelClass, feedbackClass, formTextCl
 import { getCallbackUrl, validatePermanentPasswords } from '@/components/user/login-form'
 import PhoneCodeInput from '@/components/user/phone-code-input'
 
+import { errorMessage, fieldErrors, FieldErrors } from '@/lib/errors'
 import { formatPhone } from '@/lib/format'
 import { usePhoneInput, isValidPhone } from '@/lib/phone-input'
 import { useSession } from '@/lib/session'
-import { normalizePhone, HttpError, RegistrationData } from '@/lib/queries'
+import { normalizePhone, RegistrationData } from '@/lib/queries'
 
-type FieldErrors = Record<string, string[]>
 
 // Fields of the first step, the backend checks them before it sends a code
 const DATA_FIELDS = ['phone', 'email', 'name', 'username']
@@ -27,19 +27,12 @@ interface RegistrationFormProps {
   onComplete?: () => void
 }
 
-async function getErrors(error: unknown): Promise<FieldErrors> {
-  if (error instanceof HttpError) {
-    if (error.status === 429)
-      return { 'non_field_errors': ["Слишком много запросов, попробуйте позже"] }
-    if (error.response.headers.get('content-type')?.toLowerCase().includes('application/json')) {
-      const errors: FieldErrors = await error.response.json()
-      if ('password' in errors) // the backend's name for it
-        errors.permanent_password = errors.password
-      return errors
-    }
-    return { 'non_field_errors': [error.statusText] }
-  }
-  return { 'non_field_errors': [error instanceof Error ? error.message : 'Неизвестная ошибка регистрации'] }
+// The backend's messages by field, or the one telling why the request failed
+function getErrors(error: unknown): FieldErrors {
+  const errors = fieldErrors(error)
+  if ('password' in errors) // the backend's name for it
+    errors.permanent_password = errors.password
+  return Object.keys(errors).length > 0 ? errors : { non_field_errors: [errorMessage(error)] }
 }
 
 // Registration: the data, then the code that the backend sends to the phone. The account is created,
@@ -79,7 +72,7 @@ export default function RegistrationForm({ embedded = '', onComplete }: Registra
       setDelay(result.codeSent.retry_after)
       setAttemptsLeft(result.codeSent.attempts_left)
     } else if ('error' in result) {
-      const errors = await getErrors(result.error)
+      const errors = getErrors(result.error)
       if (DATA_FIELDS.some(field => field in errors))
         setCodeStep(false)
       setError(errors)
@@ -132,7 +125,7 @@ export default function RegistrationForm({ embedded = '', onComplete }: Registra
     }
     setRegisterPending(false)
     if ('error' in result) {
-      const errors = await getErrors(result.error)
+      const errors = getErrors(result.error)
       if ('code' in errors)
         setAttemptsLeft(attempts => attempts - 1)
       if (DATA_FIELDS.some(field => field in errors)) // taken meanwhile
