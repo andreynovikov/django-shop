@@ -21,7 +21,7 @@ fi
 
 # Copy a build's files into .docker/, where nginx serves them from, over the previous build's instead of emptying
 # the folder first: a file both builds have, such as unavailable.html (nginx's page for when this container is
-# down), never disappears. Then delete what this build doesn't have.
+# down), never disappears. Then delete what this build doesn't have. _next/static keeps older builds, see below.
 # If the copy fails, e.g. because a file became a folder, fall back to replacing the folder as a whole.
 sync() { # $1: the source, $2: its copy in .docker/
   if mkdir -p "$2" && cp -a "$1/." "$2/"; then
@@ -35,9 +35,51 @@ sync() { # $1: the source, $2: its copy in .docker/
   fi
 }
 
-sync ./.next/static ./.docker/static
+# The builds' code in _next/static is kept for a while after a deploy: a tab opened before it runs the previous build,
+# which loads some of its files only when they are needed. A file name is its content's hash, so builds don't overwrite
+# each other's files. .docker/builds/ lists the files of each build that may still run in a tab, as <BUILD_ID>.files,
+# and names the running build in `current`. A replaced build's list is touched at the deploy that replaces it, so its
+# age is the time since it stopped running, however long it ran; after STATIC_KEEP_DAYS the list goes, and with it
+# the files that no other list has. Error pages reload a tab whose code is gone (src/lib/lazy.ts).
+STATIC_KEEP_DAYS=30
+
+sync_static() {
+  builds=./.docker/builds
+  build_id=$(cat ./.next/BUILD_ID)
+  mkdir -p "$builds" ./.docker/static
+  rm -f "$builds"/*.tmp
+
+  previous=$(cat "$builds/current" 2>/dev/null || true)
+  if [ -z "$previous" ]; then
+    # The first start with build lists: the files already there are the replaced build's
+    (cd ./.docker/static && find . ! -type d) > "$builds/legacy.tmp"
+    mv "$builds/legacy.tmp" "$builds/legacy.files"
+  elif [ "$previous" != "$build_id" ] && [ -f "$builds/$previous.files" ]; then
+    touch "$builds/$previous.files"
+  fi
+  (cd ./.next/static && find . ! -type d) > "$builds/$build_id.tmp"
+  mv "$builds/$build_id.tmp" "$builds/$build_id.files"
+  printf '%s\n' "$build_id" > "$builds/current.tmp"
+  mv "$builds/current.tmp" "$builds/current"
+  find "$builds" -type f -name '*.files' ! -name "$build_id.files" -mtime +"$STATIC_KEEP_DAYS" -delete
+
+  # If the copy fails, e.g. because a file became a folder, the folder is replaced as a whole, without older builds
+  if ! cp -a ./.next/static/. ./.docker/static/; then
+    rm -rf ./.docker/static
+    cp -a ./.next/static ./.docker/static
+  fi
+  LC_ALL=C sort -u "$builds"/*.files > "$builds/kept.tmp"
+  (cd ./.docker/static && find . ! -type d) | LC_ALL=C sort | LC_ALL=C comm -23 - "$builds/kept.tmp" |
+    while IFS= read -r f; do
+      rm -f "./.docker/static/$f"
+    done
+  rm -f "$builds/kept.tmp"
+  find ./.docker/static -mindepth 1 -type d -empty -delete
+}
+
+sync_static
 sync ./public ./.docker/public
-find ./.docker/ -mindepth 1 -maxdepth 1 ! -name static ! -name public -exec rm -rf {} +
+find ./.docker/ -mindepth 1 -maxdepth 1 ! -name static ! -name public ! -name builds -exec rm -rf {} +
 
 # exec replaces the shell, so the signals of docker stop reach node and Next shuts down cleanly
 exec node ./server.js
