@@ -15,6 +15,7 @@ import ProductShopping from '@/components/product/shopping'
 import ProductPreorder from '@/components/product/preorder'
 import RelatedProductsCarousel from '@/components/product/related'
 import { RetailAvailability, RetailStock } from '@/components/product/retail-stock'
+import ProductReserveWrapper from '@/components/product/reserve-wrapper'
 import ProductReviewsWrapper from '@/components/product/reviews-wrapper'
 import ImageCarousel from '@/components/product/image-carousel'
 import { badgeClass, badgeShadows } from '@/components/ui/badge'
@@ -233,6 +234,10 @@ export default async function ProductPage({ params }: PageProps<'/products/[code
                   {(product.enabled || product.kind) && <ProductUserActions product={product} />}
 
                   <RetailStock id={product.id} instock={product.instock} />
+
+                  {product.enabled && product.cost > 0 && (
+                    <ProductReserveWrapper id={product.id} isSet={(product.constituents?.length ?? 0) > 0} className="mb-6" />
+                  )}
 
                   {product.enabled && product.gifts && (
                     <>

@@ -7,20 +7,28 @@ import { Dialog } from '@base-ui/react/dialog'
 import CloseButton from './close-button'
 
 // Base UI dialog in the middle of the screen. The popup is only the white box, so clicks around it count as outside presses.
-// With `staticBackdrop` it isn't closed by clicking outside, only by Escape or explicitly.
+// With `staticBackdrop` it isn't closed by clicking outside, only by Escape or explicitly. With `dismissible` false
+// it is closed only by its close button (ModalHeader's) or by the page, so that a form in it isn't lost by a stray key.
 export function Modal({
   show,
   onHide,
   staticBackdrop = false,
+  dismissible = true,
   children
 }: {
   show: boolean,
   onHide: () => void,
   staticBackdrop?: boolean,
+  dismissible?: boolean,
   children: ReactNode
 }) {
+  const handleOpenChange = (open: boolean, details: Dialog.Root.ChangeEventDetails) => {
+    if (!open && (dismissible || details.reason === 'close-press'))
+      onHide()
+  }
+
   return (
-    <Dialog.Root open={show} onOpenChange={(open) => !open && onHide()} disablePointerDismissal={staticBackdrop}>
+    <Dialog.Root open={show} onOpenChange={handleOpenChange} disablePointerDismissal={staticBackdrop || !dismissible}>
       <Dialog.Portal>
         <Dialog.Backdrop className="fixed inset-0 z-1040 bg-black opacity-50 transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0" />
         <Dialog.Viewport className="fixed inset-0 z-1060 overflow-y-auto">

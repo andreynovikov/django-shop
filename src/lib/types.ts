@@ -433,6 +433,22 @@ export interface Order {
   receipt_url: string | null
 }
 
+// What one of a store assistant's stores has of a product to reserve: its supplier's stock less open reservations
+export interface ReserveAvailability {
+  store: StoreInfo
+  available: number
+}
+
+// A store assistant's reservation of a product for a customer, see createReservation
+export interface ReserveRequest {
+  product: number
+  quantity: number
+  name: string  // the customer's
+  phone: string  // the customer's, +7 and ten digits
+  date: string  // YYYY-MM-DD, when the customer collects it
+  store?: number  // needed only for an assistant of several stores
+}
+
 export interface Manufacturer {
   id: number
   code: string
@@ -564,6 +580,7 @@ export interface User {
   last_login: string | null
   date_joined: string
   is_staff: boolean  // staff may have any page rendered again, see /api/revalidate
+  store_assistant?: boolean  // reserves products at their store, see orders/reserve/; missing for older backends
 }
 
 export interface UserEdit {
