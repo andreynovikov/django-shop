@@ -71,9 +71,13 @@ _db_options.setdefault('application_name', _application_name(sys.argv))
 
 # python manage.py shell -c "from django.db import connection; c = connection.cursor(); c.execute('SHOW lock_timeout'); print(c.fetchone())"
 
+_default_cache = env.cache(backend='django_prometheus.cache.backends.memcached.PyLibMCCache')
 CACHES = {
     'default': {
-        **env.cache(backend='django_prometheus.cache.backends.memcached.PyLibMCCache'),
+        **_default_cache,
+        # pylibmc 1.6.3 looks up every behavior name in behaviors even when it is None,
+        # which Python 3.13 logs as "Exception ignored in PyMapping_HasKeyString()"
+        'OPTIONS': {'behaviors': {}, **_default_cache.get('OPTIONS', {})},
         'KEY_PREFIX': 'SW',
     },
     'files': {  # used for sitemap
