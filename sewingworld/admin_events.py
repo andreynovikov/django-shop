@@ -29,6 +29,9 @@ from . import notifications
 log = logging.getLogger(__name__)
 
 BLOCK = 15000  # milliseconds a read waits for an entry, after which the stream sends a comment to keep the connection
+# Seconds a reply may take. It has to outlast the blocking read: redis-py's default of 5 s ended every stream
+# that had no entry for that long, and the page reconnected over and over.
+SOCKET_TIMEOUT = BLOCK / 1000 + 5
 DURATION = 600  # seconds
 RETRY = 3000  # milliseconds EventSource waits before reconnecting
 ENTRY_ID = re.compile(r'^\d+-\d+$')
@@ -39,7 +42,8 @@ _client = None
 def client():
     global _client
     if _client is None:
-        _client = redis.asyncio.Redis.from_url(notifications.redis_url(), decode_responses=True)
+        _client = redis.asyncio.Redis.from_url(notifications.redis_url(), decode_responses=True,
+                                               socket_timeout=SOCKET_TIMEOUT, socket_connect_timeout=2)
     return _client
 
 

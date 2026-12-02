@@ -14,7 +14,7 @@ from django.contrib.sites.models import Site
 from django.db import connection
 from django.test import AsyncRequestFactory, RequestFactory, SimpleTestCase, TestCase, TransactionTestCase, override_settings
 
-from sewingworld import notifications
+from sewingworld import admin_events, notifications
 from sewingworld.admin_events import events, positions, stream
 from shop.models import Order, ShopUser
 
@@ -106,6 +106,12 @@ class StreamTests(SimpleTestCase):
         with self.assertLogs('sewingworld.admin_events', 'WARNING'):
             chunks = await self.collect(fake, ['sw:admin:user:1'], [None])
         self.assertEqual(chunks, ['retry: 3000\n\n'])
+
+    def test_reads_outlast_the_block(self):
+        # A blocking read that times out on the socket first ends the stream, and the page reconnects in a loop
+        with override_settings(ADMIN_EVENTS_REDIS_URL=REDIS), mock.patch('sewingworld.admin_events._client', None):
+            kwargs = admin_events.client().connection_pool.connection_kwargs
+        self.assertGreater(kwargs['socket_timeout'], admin_events.BLOCK / 1000)
 
 
 @override_settings(ADMIN_EVENTS_REDIS_URL=REDIS)
