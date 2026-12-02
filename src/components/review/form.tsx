@@ -9,11 +9,14 @@ import { feedbackClass, formTextClass, inputClass, labelClass, selectClass } fro
 import { Loading } from '@/components/loading'
 import UserUpdateModal from '@/components/user/update-modal'
 
+import { fieldErrors, formErrors, FieldErrors } from '@/lib/errors'
 import { useSession } from '@/lib/session'
-import { reviewKeys, getReviewForm, loadProductReview, createProductReview, updateProductReview, HttpError } from '@/lib/queries'
+import { reviewKeys, getReviewForm, loadProductReview, createProductReview, updateProductReview } from '@/lib/queries'
 import { Product, ProductReview, User } from '@/lib/types'
 
-type FieldErrors = Record<string, string[]>
+// The backend refuses the hidden fields of django-rated-reviews' form, in English, when the form's time has run out
+// (two hours) or its signature doesn't match. The form loaded again brings new ones.
+const STALE_FORM = 'Форма устарела, отправьте отзыв ещё раз'
 
 interface ReviewFormProps {
   product: Product
@@ -63,8 +66,16 @@ export default function ReviewForm({ product, review: reviewId }: ReviewFormProp
       if (reviewId !== undefined)
         queryClient.invalidateQueries({ queryKey: reviewKeys.detail(product.id, reviewId) })
       queryClient.invalidateQueries({ queryKey: reviewKeys.list(product.id) })
-    }
+    },
+    meta: { inlineError: true },
   })
+  // Messages of the fields shown go under them, the rest above the button
+  const hiddenFields = form?.filter((field) => field.widget === 'HiddenInput').map((field) => field.name) ?? []
+  const isStale = hiddenFields.some((field) => field in fieldErrors(saveReviewMutation.error))
+  const submitErrors = [
+    ...(isStale ? [STALE_FORM] : []),
+    ...formErrors(saveReviewMutation.error, form?.map((field) => field.name) ?? []),
+  ]
 
   const handleChange = (e: ChangeEvent<HTMLSelectElement>) => {
     const field = e.currentTarget.name
@@ -78,10 +89,11 @@ export default function ReviewForm({ product, review: reviewId }: ReviewFormProp
       onSuccess: () => {
         setUpdated(true)
       },
-      onError: async (error) => {
-        console.error(error)
-        if (error instanceof HttpError && error.response.headers.get('content-type')?.toLowerCase().includes('application/json'))
-          setError(await error.response.json())
+      onError: (error) => {
+        const errors = fieldErrors(error)
+        setError(errors)
+        if (hiddenFields.some((field) => field in errors))
+          queryClient.invalidateQueries({ queryKey: reviewKeys.form(product.id) })
       }
     })
   }
@@ -171,6 +183,9 @@ export default function ReviewForm({ product, review: reviewId }: ReviewFormProp
             </div>
           ))}
         </div>
+        {submitErrors.map((message, index) => (
+          <Alert variant="danger" className="mt-6 text-sm" key={index}>{message}</Alert>
+        ))}
         <button className={`${buttonClass({ shadow: true })} mt-6`} type="submit">Опубликовать отзыв</button>
       </form>
     </>

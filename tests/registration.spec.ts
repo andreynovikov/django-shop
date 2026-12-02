@@ -61,7 +61,7 @@ test('registered phone gets no code', async ({ page, backend }) => {
   await page.goto('/register/')
   await register(page)
 
-  await expect(page.getByText('Пользователь с указанным номером уже зарегестрирован')).toBeVisible()
+  await expect(page.getByText('Пользователь с указанным номером уже зарегистрирован')).toBeVisible()
   await expect(page).toHaveURL('/register/')
   expect(backend.findUser('+79161234567')?.name).toBe('Другой покупатель')
   expect(backend.smsLog).toEqual([])
@@ -78,7 +78,7 @@ test('taken email is told only with the code, which then registers the corrected
   await page.getByRole('button', { name: 'Подтвердить' }).click()
 
   const email = page.getByRole('textbox', { name: 'Адрес электронной почты:' })
-  await expect(page.getByText('Пользователь с указанным адресом уже зарегестрирован')).toBeVisible()
+  await expect(page.getByText('Пользователь с указанным адресом уже зарегистрирован')).toBeVisible()
   await email.fill('anna.ivanova@example.com')
   await page.getByRole('button', { name: 'Зарегистрироваться' }).click()
 

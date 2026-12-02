@@ -290,7 +290,8 @@ test('limit of sent codes is explained', async ({ page, backend }) => {
   await typePhone(phoneInput(page), '9161234567')
   await page.getByRole('button', { name: 'Войти' }).click()
 
-  await expect(page.getByText('Слишком много запросов, попробуйте позже')).toBeVisible()
+  // the backend's message, with the wait in words
+  await expect(page.getByText('Слишком много запросов, попробуйте через 1 час')).toBeVisible()
   expect(backend.smsLog).toHaveLength(5)
 })
 

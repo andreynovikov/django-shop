@@ -4,13 +4,16 @@ export class HttpError extends Error {
   status: number
   statusText: string
   response: Response
+  // The answer's JSON, undefined for another body, such as nginx's page while the backend restarts. See lib/errors.ts.
+  data: unknown
 
-  constructor(response: Response, message?: string) {
+  constructor(response: Response, data?: unknown, message?: string) {
     super(message || `HTTP Error: ${response.status} ${response.statusText}`)
     this.name = 'HttpError'
     this.status = response.status
     this.statusText = response.statusText
     this.response = response
+    this.data = data
   }
 }
 
@@ -49,7 +52,9 @@ export async function apiFetch<TReturn, TData = JSONValue>(endpoint: string, opt
   const response = await fetch(baseURL + endpoint, config)
 
   if (!response.ok) {
-    throw new HttpError(response)
+    // read from a copy, so the response can still be read
+    const data = await response.clone().json().catch(() => undefined)
+    throw new HttpError(response, data)
   }
 
   if (response.status === 204)

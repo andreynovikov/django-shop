@@ -19,13 +19,13 @@ import {
 import { checkContract } from './contract'
 
 // Messages and status codes follow django-shop: sewingworld/api.py and sewingworld/serializers.py
-const NOT_AUTHENTICATED = 'Учетные данные не были предоставлены.'
+const NOT_AUTHENTICATED = 'Войдите на сайт, чтобы продолжить'  // sewingworld/api/exceptions.py
 const PERMISSION_DENIED = 'У вас недостаточно прав для выполнения данного действия.'
 const NOT_FOUND = 'Не найдено.'
-const THROTTLED = 'Запрос был проигнорирован.'
-const PHONE_TAKEN = 'Пользователь с указанным номером уже зарегестрирован'
-const EMAIL_TAKEN = 'Пользователь с указанным адресом уже зарегестрирован'
-const USERNAME_TAKEN = 'Пользователь с указанным псевдонимом уже зарегестрирован'
+const THROTTLED = 'Слишком много запросов, попробуйте через 1 час'  // the wait in words, see throttled_message()
+const PHONE_TAKEN = 'Пользователь с указанным номером уже зарегистрирован'
+const EMAIL_TAKEN = 'Пользователь с указанным адресом уже зарегистрирован'
+const USERNAME_TAKEN = 'Пользователь с указанным псевдонимом уже зарегистрирован'
 const INVALID_PHONE = 'Укажите мобильный номер в формате +7 (999) 111-22-33'
 const WRONG_CODE = 'Неверный или устаревший код'
 const PASSWORD_TOO_SHORT = 'Введённый пароль слишком короткий. Он должен состоять из как минимум 8 символов.'
@@ -33,7 +33,11 @@ const NOTHING_TO_CONFIRM = 'Адрес не указан или уже подт�
 const BAD_EMAIL_LINK = 'Ссылка недействительна или устарела'
 const BAD_BASKET_LINK = 'Ссылка недействительна'
 const TOO_MANY_PASSWORDS = 'Слишком много попыток входа с неверным паролем. Войдите с кодом из смс.'
-const NO_PRODUCT = 'Product does not exist'
+export const NO_PRODUCT = 'Товар не найден'
+export const BASKET_GONE = 'Корзина пуста или заказ по ней уже оформлен'
+const BASKET_EMPTY = 'Корзина пуста'
+export const ORDER_FAILED = 'Не удалось оформить заказ, попробуйте ещё раз через несколько минут'
+export const PAYMENT_FAILED = 'Не удалось перейти к оплате, попробуйте ещё раз через несколько минут'
 const NOT_ENOUGH_IN_STORE = 'Недостаточно товара на складе магазина'
 const STORE_NEEDED = 'Укажите магазин'
 const NOT_YOUR_STORE = 'Вы не продавец этого магазина, или он не связан со складом'
@@ -81,7 +85,7 @@ type FakeOrder = Order & { user: number }
 
 type Body = Record<string, unknown>
 
-interface FakeResponse {
+export interface FakeResponse {
   status: number
   body?: unknown
 }
@@ -163,6 +167,8 @@ export class FakeBackend {
   private loseOrderResponse = false
   // answers delivered late, see holdNextResponse()
   private heldResponses: { method: string, path: string, released: Promise<void> }[] = []
+  // requests that fail, see failNext()
+  private failures: { method: string, path: string | RegExp, response: FakeResponse | 'abort', times: number }[] = []
   private products = new Map<number, BasketItemProduct>()
   private nextId = { user: 1, basket: 1, item: 1, order: 100001 }
   // codes that prove a new phone, by phone and the user moving to it ('' when registering), see PhoneCode
@@ -363,6 +369,17 @@ export class FakeBackend {
     return release
   }
 
+  // The next requests to the path (as requestsTo() logs it) get the response instead, or with 'abort' fail as if the
+  // connection dropped; times counts them. Nothing changes in the backend's state.
+  failNext(method: string, path: string | RegExp, response: FakeResponse | 'abort', times = 1) {
+    this.failures.push({ method, path, response, times })
+  }
+
+  // The session's basket is deleted, as an order or the cart in another tab does
+  dropBasket() {
+    this.basket = null
+  }
+
   private async handle(route: Route) {
     const request = route.request()
     const url = new URL(request.url())
@@ -376,7 +393,15 @@ export class FakeBackend {
     }
     this.requests.push({ method: request.method(), path: decodeURIComponent(path), body })
 
-    const response = await this.respond(request.method(), segments, url.searchParams, (body ?? {}) as Body, request.headers())
+    const failure = this.failures.find(({ method, path: failing }) => method === request.method() &&
+      (typeof failing === 'string' ? failing === decodeURIComponent(path) : failing.test(decodeURIComponent(path))))
+    if (failure !== undefined && --failure.times === 0)
+      this.failures.splice(this.failures.indexOf(failure), 1)
+    if (failure?.response === 'abort')
+      return route.abort()
+
+    const response = failure?.response ??
+      await this.respond(request.method(), segments, url.searchParams, (body ?? {}) as Body, request.headers())
     // unhandled requests go on to the routes added before: the blockApiWrites guard, then the network
     if (response === undefined)
       return route.fallback()
@@ -687,7 +712,7 @@ export class FakeBackend {
 
     const product = await this.product(Number(body.product))
     if (product === undefined)
-      return { status: 400, body: { product: [`Недопустимый первичный ключ "${body.product}" - объект не существует.`] } }
+      return { status: 400, body: { product: [NO_PRODUCT] } }
     const item = basket.items.find(item => item.product.id === product.id)
     const quantity = typeof body.quantity === 'number' ? body.quantity : undefined
 
@@ -842,7 +867,7 @@ export class FakeBackend {
   // Follows OrderViewSet.create: a repeat with the same key gets the order that key already made
   private createOrder(userId: number, key?: string) {
     if (key !== undefined && !/^[1-9][0-9]{0,18}$/.test(key))
-      return { status: 400, body: 'Invalid idempotency key' }
+      return { status: 400, body: { detail: 'Invalid idempotency key' } }
     if (key !== undefined) {
       const orderId = this.checkoutOrders.get(key)
       const previousOrder = this.orders.find(order => order.id === orderId && order.user === userId)
@@ -850,9 +875,9 @@ export class FakeBackend {
         return ok(this.orderJson(previousOrder))
     }
     if (this.basket === null || (key !== undefined && key !== String(this.basket.id)))
-      return { status: 400, body: 'Basket does not exist' }
+      return { status: 400, body: { detail: BASKET_GONE } }
     if (this.basket.items.length === 0)
-      return { status: 400, body: 'Basket is empty' }
+      return { status: 400, body: { detail: BASKET_EMPTY } }
     const order = this.addOrder({ items: this.basket.items })
     this.checkoutOrders.set(String(this.basket.id), order.id)
     this.basket = null

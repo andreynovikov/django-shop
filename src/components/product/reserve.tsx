@@ -13,27 +13,20 @@ import { buttonClass } from '@/components/ui/button'
 import { checkClass, checkInputClass, checkLabelClass, feedbackClass, inputClass, labelClass } from '@/components/ui/form'
 import { Modal, ModalBody, ModalHeader } from '@/components/ui/modal'
 
+import { errorMessage, fieldErrors, FieldErrors } from '@/lib/errors'
 import { isValidPhone, usePhoneInput } from '@/lib/phone-input'
-import { createReservation, HttpError, loadReserveAvailability, normalizePhone, orderKeys, productKeys } from '@/lib/queries'
+import { createReservation, loadReserveAvailability, normalizePhone, orderKeys, productKeys } from '@/lib/queries'
 import { Order, ReserveAvailability } from '@/lib/types'
 
-type FieldErrors = Record<string, string[]>
 
 // Fields shown under their controls; the others (store, product, non_field_errors, detail) above the button
 const FORM_FIELDS = ['quantity', 'name', 'phone', 'date']
 const PHONE_FORMAT = 'Укажите мобильный номер в формате +7 (999) 111-22-33'
 
-async function getErrors(error: unknown): Promise<FieldErrors> {
-  if (error instanceof HttpError) {
-    if (error.response.headers.get('content-type')?.toLowerCase().includes('application/json')) {
-      const errors = await error.response.json()
-      if (typeof errors?.detail === 'string')  // 403: not logged in or not an assistant any more
-        return { non_field_errors: [errors.detail] }
-      return errors as FieldErrors
-    }
-    return { non_field_errors: [`Ошибка сервера: ${error.status} ${error.statusText}`] }
-  }
-  return { non_field_errors: [error instanceof Error ? error.message : 'Неизвестная ошибка'] }
+// The backend's messages by field, or the one telling why the request failed
+function getErrors(error: unknown): FieldErrors {
+  const errors = fieldErrors(error)
+  return Object.keys(errors).length > 0 ? errors : { non_field_errors: [errorMessage(error)] }
 }
 
 // A store assistant reserves the product at their store for a customer: the button, what their store has under it,
@@ -110,9 +103,10 @@ function ReserveForm({ id, stores }: { id: number, stores: ReserveAvailability[]
       queryClient.invalidateQueries({ queryKey: orderKeys.reserve(id) })
       queryClient.invalidateQueries({ queryKey: productKeys.stock(id) })
     },
-    onError: async (error) => {
-      setErrors(await getErrors(error))
+    onError: (error) => {
+      setErrors(getErrors(error))
     },
+    meta: { inlineError: true },
   })
 
   const clearError = (field: string) => {
