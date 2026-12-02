@@ -12,6 +12,7 @@ from django.test import TestCase
 from sewingworld.models import SiteProfile
 from integrations.ym.tasks import notify_order_status
 from shop.models import Box, Integration, Order, ShopUser
+from shop.tasks import admin, integrations, user_interaction
 from shop.tasks.admin import notify_manager_sms
 from shop.tasks.user_interaction import notify_user_order_collected
 
@@ -89,3 +90,37 @@ class OrderStatusTests(TestCase):
                     order.save()
                     raise Rollback
             delay.assert_not_called()
+
+
+class DeletedOrderTests(TestCase):
+    """ Staff delete bad orders in the admin, often before the notices delayed for them are due """
+
+    def test_tasks_of_a_deleted_order_finish_doing_nothing(self):
+        user = ShopUser.objects.create(phone='+79161234567')
+        order = Order.objects.create(user=user, site=Site.objects.get_current())
+        order_id = order.id
+        order.delete()
+        tasks = [
+            (admin.notify_manager, (order_id,)),
+            (admin.notify_manager_telegram, (order_id,)),
+            (user_interaction.notify_user_order_new_sms, (order_id,)),
+            (user_interaction.notify_user_order_new_mail, (order_id,)),
+            (user_interaction.notify_user_order_collected, (order_id,)),
+            (user_interaction.notify_user_order_delivered_shop, (order_id,)),
+            (user_interaction.notify_user_order_delivered, (order_id,)),
+            (user_interaction.notify_user_review_products, (order_id,)),
+            (integrations.ym_upload_user, (user.id, order_id)),
+            (integrations.ym_upload_order, (order_id,)),
+        ]
+        with mock.patch('shop.tasks.admin.send_mail') as admin_mail, \
+                mock.patch('shop.tasks.admin.send_message') as telegram, \
+                mock.patch('shop.tasks.user_interaction.send_mail') as user_mail, \
+                mock.patch('shop.tasks.user_interaction.send_sms') as sms, \
+                mock.patch('shop.tasks.integrations.urlopen') as upload:
+            for task, args in tasks:
+                with self.subTest(task.name):
+                    result = task.apply(args)
+                    self.assertEqual(result.status, 'SUCCESS')
+                    self.assertIsNone(result.result)
+        for sent in (admin_mail, telegram, user_mail, sms, upload):
+            sent.assert_not_called()

@@ -19,7 +19,7 @@ from sewingworld.telegram import TelegramError, send_html, send_message
 from shop import health
 from shop.models import Order
 
-from .common import get_default_site
+from .common import existing_order, get_default_site
 
 log = logging.getLogger('shop')
 
@@ -32,7 +32,9 @@ def new_order_title(order):
 @shared_task(name='shop.tasks.notify_manager', autoretry_for=(Exception,), default_retry_delay=60, retry_backoff=True)
 def notify_manager(order_id):
     """ Mails the new order or reservation to the managers of its site, or of the main site when it has none """
-    order = Order.objects.get(id=order_id)
+    order = existing_order(order_id)
+    if order is None:
+        return
 
     msg_plain = render_to_string('mail/shop/order_manager.txt', {'order': order})
     msg_html = render_to_string('mail/shop/order_manager.html', {'order': order})
@@ -131,7 +133,9 @@ def notify_health(notices, raised):
 @shared_task(name='shop.tasks.notify_manager_telegram', **TELEGRAM_TASK)
 def notify_manager_telegram(self, order_id):
     """ Posts a new order or reservation to the staff channel: its number, site (unless the main one), total and admin link """
-    order = Order.objects.select_related('site').get(id=order_id)
+    order = existing_order(order_id, Order.objects.select_related('site'))
+    if order is None:
+        return None
     site_text = ''
     if order.site_id != get_default_site().id:
         site_text = f' ({order.site.domain})'

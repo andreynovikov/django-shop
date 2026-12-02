@@ -27,7 +27,7 @@ from sewingworld.templatetags.rupluralize import rupluralize
 
 from shop.models import ShopUser, ShopUserManager, Currency, Order
 
-from .common import SINGLE_DATE_FORMAT
+from .common import SINGLE_DATE_FORMAT, existing_order
 from .workflow import update_order
 
 
@@ -358,8 +358,10 @@ def delete_modulpos_order(self, order_id):
 @shared_task(name='shop.tasks.ym_upload_user', autoretry_for=(OSError, DatabaseError), retry_backoff=600, retry_jitter=False)
 def ym_upload_user(user_id, order_id):
     """ The buyer as a contact of Yandex Metrika's CDP, with the Metrika client ids (clientID) of their orders """
+    order = existing_order(order_id)
+    if order is None:
+        return
     user = ShopUser.objects.get(pk=user_id)
-    order = Order.objects.get(id=order_id)
     metas = Order.objects.filter(user=user, meta__has_key='clientID').values_list('meta', flat=True).exclude(id=order_id)
     client_ids = {order.meta['clientID']}
     for meta in metas:
@@ -399,7 +401,9 @@ def ym_upload_user(user_id, order_id):
 @shared_task(name='shop.tasks.ym_upload_order', autoretry_for=(OSError, DatabaseError), retry_backoff=600, retry_jitter=False)
 def ym_upload_order(order_id):
     """ The order and its status to Yandex Metrika's CDP; upload_ym_order_statuses tells it what the statuses mean """
-    order = Order.objects.get(id=order_id)
+    order = existing_order(order_id)
+    if order is None:
+        return
     data = {
         "orders": [
             {

@@ -28,7 +28,7 @@ from sewingworld.templatetags.rupluralize import rupluralize
 from shop import email_confirmation
 from shop.models import ShopUser, Basket, Order
 
-from .common import SINGLE_DATE_FORMAT, SINGLE_DATE_FORMAT_WITH_YEAR, get_default_site
+from .common import SINGLE_DATE_FORMAT, SINGLE_DATE_FORMAT_WITH_YEAR, existing_order, get_default_site
 
 
 log = logging.getLogger('shop')
@@ -122,7 +122,9 @@ def send_email_confirmation(user_id, email, site_id):
 
 @shared_task(name='shop.tasks.notify_user_order_new_sms', autoretry_for=(Exception,), default_retry_delay=60, retry_backoff=True)
 def notify_user_order_new_sms(order_id, password=None):
-    order = Order.objects.get(id=order_id)
+    order = existing_order(order_id)
+    if order is None:
+        return None
     site = get_site_for_order(order)
     password_text = ""
     if password:
@@ -133,7 +135,9 @@ def notify_user_order_new_sms(order_id, password=None):
 
 @shared_task(name='shop.tasks.notify_user_order_new_mail', autoretry_for=(Exception,), default_retry_delay=120, retry_backoff=True)
 def notify_user_order_new_mail(order_id, since=None):
-    order = Order.objects.get(id=order_id)
+    order = existing_order(order_id)
+    if order is None:
+        return None
     email = confirmed_email(order)
     if email is None:
         return 'postponed' if postpone_mail(notify_user_order_new_mail, order, since) else None
@@ -158,7 +162,9 @@ def notify_user_order_new_mail(order_id, since=None):
 
 @shared_task(name='shop.tasks.notify_user_order_collected', autoretry_for=(Exception,), default_retry_delay=120, retry_backoff=True)
 def notify_user_order_collected(order_id, since=None):
-    order = Order.objects.get(id=order_id)
+    order = existing_order(order_id)
+    if order is None:
+        return None
     site = get_site_for_order(order)
     if since is None:  # not again when the mail was postponed
         send_sms(order.phone, "Заказ №%s собран и ожидает оплаты. Перейдите по ссылке, чтобы оплатить заказ: https://%s/user/orders/%s/"
@@ -187,7 +193,9 @@ def notify_user_order_collected(order_id, since=None):
 
 @shared_task(name='shop.tasks.notify_user_order_delivered_shop', autoretry_for=(Exception,), retry_backoff=True)
 def notify_user_order_delivered_shop(order_id):
-    order = Order.objects.get(id=order_id)
+    order = existing_order(order_id)
+    if order is None:
+        return None
     city = order.store.city.name
     address = order.store.address
     name = order.store.name
@@ -198,7 +206,9 @@ def notify_user_order_delivered_shop(order_id):
 
 @shared_task(name='shop.tasks.notify_user_order_delivered', autoretry_for=(Exception,), retry_backoff=True)
 def notify_user_order_delivered(order_id, since=None):
-    order = Order.objects.get(id=order_id)
+    order = existing_order(order_id)
+    if order is None:
+        return None
     if since is None:  # not again when the mail was postponed
         if order.delivery == Order.DELIVERY_PICKPOINT:
             title = 'PickPoint'
@@ -230,7 +240,9 @@ def notify_user_order_delivered(order_id, since=None):
 
 @shared_task(name='shop.tasks.notify_user_review_products', bind=True, autoretry_for=(EnvironmentError, DatabaseError), retry_backoff=300, retry_jitter=False)
 def notify_user_review_products(self, order_id, since=None):
-    order = Order.objects.get(id=order_id)
+    order = existing_order(order_id)
+    if order is None:
+        return None
 
     email = confirmed_email(order)
     if email is None:
