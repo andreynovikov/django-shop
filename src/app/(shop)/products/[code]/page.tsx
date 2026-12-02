@@ -236,7 +236,7 @@ export default async function ProductPage({ params }: PageProps<'/products/[code
                   <RetailStock id={product.id} instock={product.instock} />
 
                   {product.enabled && product.cost > 0 && (
-                    <ProductReserveWrapper id={product.id} isSet={(product.constituents?.length ?? 0) > 0} className="mb-6" />
+                    <ProductReserveWrapper id={product.id} isSet={(product.constituents?.length ?? 0) > 0} className="mt-2 mb-6" />
                   )}
 
                   {product.enabled && product.gifts && (
