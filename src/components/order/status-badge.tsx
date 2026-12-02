@@ -4,6 +4,7 @@ import { badgeClass } from '@/components/ui/badge'
 export const STATUS_NEW = 0x0
 export const STATUS_ACCEPTED = 0x00000001
 export const STATUS_WAITING = 0x00000002
+export const STATUS_RESERVED = 0x00000003  // reserved at a store by its assistant, until managers clear it
 export const STATUS_COLLECTING = 0x00000004
 export const STATUS_CANCELED = 0x00000008
 export const STATUS_FROZEN = 0x00000010
@@ -50,6 +51,7 @@ const getColor = (status: number): keyof typeof colorClasses => {
     case STATUS_NEW:
       return 'info'
     case STATUS_ACCEPTED:
+    case STATUS_RESERVED:
     case STATUS_COLLECTING:
     case STATUS_COLLECTED:
     case STATUS_OTHERSHOP:
