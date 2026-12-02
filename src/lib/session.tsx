@@ -8,7 +8,7 @@ import { AnonymousUser, PhoneCodeSent, User } from '@/lib/types';
 type LoginResultWithOk = LoginResult & { ok: boolean }
 type SignInResult = Promise<LoginResultWithOk | {
   status: number
-  error: string | unknown
+  error: unknown  // the request's, the form shows it with lib/errors.ts
   ok: boolean
 }>
 
@@ -90,8 +90,8 @@ export function SessionProvider({ children }: SessionProviderProps) {
     } catch (error) {
       console.log("signIn", error)
       return {
-        status: error instanceof HttpError ? error.response.status : 500,
-        error: error instanceof HttpError ? await error.response.text() : error,
+        status: error instanceof HttpError ? error.status : 500,
+        error,
         ok: false
       }
     } finally {

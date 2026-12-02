@@ -1,6 +1,20 @@
-import { environmentManager, QueryClient } from '@tanstack/react-query'
+import { environmentManager, MutationCache, QueryClient } from '@tanstack/react-query'
 
-import { categoryKeys, productKeys, pageKeys } from '@/lib/queries'
+import { errorMessage } from '@/lib/errors'
+import { categoryKeys, productKeys, pageKeys, userKeys } from '@/lib/queries'
+import { HttpError } from '@/lib/queries/fetch'
+import { toastManager } from '@/lib/toast'
+
+declare module '@tanstack/react-query' {
+  interface Register {
+    mutationMeta: {
+      // what failed, the title of the toast that tells why
+      errorTitle?: string
+      // the component shows the error itself, no toast
+      inlineError?: boolean
+    }
+  }
+}
 
 type QueryClientOptions = {
   staleTime?: number
@@ -8,6 +22,16 @@ type QueryClientOptions = {
 
 export function makeQueryClient({ staleTime }: QueryClientOptions = {}) {
   const queryClient = new QueryClient({
+    // Every failed change is reported: in a toast, unless the component shows it by the control
+    mutationCache: new MutationCache({
+      onError: (error, _variables, _result, mutation) => {
+        // the session has ended, or another tab signed out: the user loaded again shows it
+        if (error instanceof HttpError && error.status === 403)
+          queryClient.invalidateQueries({ queryKey: userKeys.current() })
+        if (!mutation.meta?.inlineError)
+          toastManager.add({ title: mutation.meta?.errorTitle, description: errorMessage(error) })
+      },
+    }),
     defaultOptions: {
       queries: {
         refetchOnWindowFocus: process.env.NODE_ENV !== 'development',

@@ -3,12 +3,13 @@ import { useRouter } from 'next/navigation'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 
 import { basketScope } from '@/lib/basket'
-import { orderKeys, createOrder, HttpError } from '@/lib/queries'
+import { basketKeys, orderKeys, createOrder, HttpError } from '@/lib/queries'
 import { eCommerce } from '@/lib/ymec'
 
 // The order waits for the basket changes made before it, such as a quantity sent when its field lost focus
 // to the click on the order button. isPending covers the wait and the navigation to confirmation.
-export function useCreateOrder() {
+// A failure is reported in a toast, or with inlineError by the component, from the mutation's error (lib/errors.ts).
+export function useCreateOrder({ inlineError = false }: { inlineError?: boolean } = {}) {
   const router = useRouter()
   const queryClient = useQueryClient()
   const [isNavigating, startTransition] = useTransition()
@@ -38,9 +39,9 @@ export function useCreateOrder() {
       }
       startTransition(() => router.push('/confirmation'))
     },
-    onError: (error) => {
-      console.error(error)
-    },
+    // The basket may have been ordered or emptied meanwhile, the page shows what it has
+    onError: () => queryClient.invalidateQueries({ queryKey: basketKeys.all }),
+    meta: { errorTitle: 'Заказ не оформлен', inlineError },
     scope: basketScope
   })
 

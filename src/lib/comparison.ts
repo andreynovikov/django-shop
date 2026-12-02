@@ -21,14 +21,16 @@ export default function useComparison(options?: { kind: number | null }) {
     mutationFn: (productId: number) => addToComparison(productId),
     onSuccess: (data) => {
       queryClient.setQueryData(comparisonKeys.list(null), data)
-    }
+    },
+    meta: { errorTitle: 'Товар не добавлен к сравнению' },
   })
   const removeFromComparisonMutation = useMutation({
     mutationFn: (productId: number) => removeFromComparison(productId),
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: comparisonKeys.lists() })
       queryClient.setQueryData(comparisonKeys.list(null), data)
-    }
+    },
+    meta: { errorTitle: 'Товар не удалён из сравнения' },
   })
 
   const compare = (productId: number) => {
