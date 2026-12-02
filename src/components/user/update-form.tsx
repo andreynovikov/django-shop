@@ -8,6 +8,7 @@ import { Alert } from '@/components/ui/alert'
 import { feedbackClass, formTextClass, inputClass, labelClass } from '@/components/ui/form'
 import PhoneCodeInput from '@/components/user/phone-code-input'
 
+import { errorMessage, fieldErrors, formErrors } from '@/lib/errors'
 import { usePhoneInput, isValidPhone } from '@/lib/phone-input'
 import { useSession } from '@/lib/session'
 import { userKeys, getUserForm, updateUser, sendEmailLink, isPhoneCodeSent, normalizePhone, HttpError } from '@/lib/queries'
@@ -29,17 +30,23 @@ interface UpdateFormProps {
 function EmailNotice({ user }: { user: User }) {
   const { mutate, isSuccess, isPending, error } = useMutation({
     mutationFn: () => sendEmailLink(user.id),
+    meta: { inlineError: true },
   })
+  // the backend's refusal, such as too many letters, stays; another try may help after a lost connection
+  const canRetry = !(error instanceof HttpError && error.status < 500)
 
   return (
     <small className="mt-1.5 block text-xs text-warning">
       Адрес не подтверждён: перейдите по ссылке из письма.{" "}
       {isSuccess ? (
         "Письмо отправлено."
-      ) : error instanceof HttpError && error.status === 429 ? (
-        "Письмо уже отправлено недавно, попробуйте позже."
       ) : (
-        <a className="text-primary hover:text-link-hover" onClick={() => !isPending && mutate()}>Отправить письмо ещё раз</a>
+        <>
+          {error && <span className="text-danger" role="alert">{errorMessage(error).replace(/\.$/, '')}. </span>}
+          {canRetry && (
+            <a className="text-primary hover:text-link-hover" onClick={() => !isPending && mutate()}>Отправить письмо ещё раз</a>
+          )}
+        </>
       )}
     </small>
   )
@@ -89,7 +96,8 @@ export default function UpdateForm({ id, embedded = false, onReady, onUpdated }:
     onSuccess: (result) => {
       if (!isPhoneCodeSent(result))
         queryClient.invalidateQueries({ queryKey: userKeys.details() })
-    }
+    },
+    meta: { inlineError: true },
   })
 
   const phoneRef = usePhoneInput()
@@ -124,16 +132,12 @@ export default function UpdateForm({ id, embedded = false, onReady, onUpdated }:
         else
           setUpdated(true)
       },
-      onError: async (error) => {
-        console.error(error)
-        if (error instanceof HttpError && error.status === 400) {
-          const errors: FieldErrors = await error.response.json()
-          if ('code' in errors)
-            setAttemptsLeft(attempts => attempts - 1)
-          setError(errors)
-        } else if (error instanceof HttpError && error.status === 429) {
-          setError({ phone: ["Слишком много запросов, попробуйте позже"] })
-        }
+      // Field errors go under the fields, the rest above them, from the mutation's error
+      onError: (error) => {
+        const errors: FieldErrors = fieldErrors(error)
+        if ('code' in errors)
+          setAttemptsLeft(attempts => attempts - 1)
+        setError(errors)
       }
     })
   }
@@ -173,6 +177,9 @@ export default function UpdateForm({ id, embedded = false, onReady, onUpdated }:
           Изменения успешно сохранены.
         </Alert>
       )}
+      {formErrors(updateUserMutation.error, [...form.map((field) => field.name), 'code']).map((message, index) => (
+        <Alert variant="danger" className="mb-4 text-sm" key={index}>{message}</Alert>
+      ))}
 
       <div className={`grid gap-x-6 gap-y-4 ${embedded ? '' : 'md:grid-cols-2'}`}>
         {form.map((field) => (

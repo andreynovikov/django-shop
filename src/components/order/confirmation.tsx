@@ -11,14 +11,19 @@ import { IconBasket } from '@tabler/icons-react'
 import NoImage from '@/components/product/no-image'
 import ProductLink from '@/components/product/product-link'
 import { buttonClass } from '@/components/ui/button'
-import { inputClass, labelClass } from '@/components/ui/form'
+import { Alert } from '@/components/ui/alert'
+import { feedbackClass, inputClass, labelClass } from '@/components/ui/form'
 import { widgetProductMetaClass, widgetProductTitleClass, widgetTitleClass } from '@/components/ui/widget'
 import { STATUS_NEW } from '@/components/order/status-badge'
 import { ButtonLoading, PageLoading } from '@/components/loading'
 
+import { fieldErrors, formErrors } from '@/lib/errors'
 import { useSession } from '@/lib/session'
 import { basketKeys, orderKeys, userKeys, loadOrder, updateOrder, FormDataJson } from '@/lib/queries'
 import { User } from '@/lib/types'
+
+// The fields of the order the buyer fills in, the backend's messages about them are shown under them
+const ORDER_FIELDS = ['name', 'email', 'address', 'comment']
 
 // The page after placing an order, whose ID useCreateOrder (lib/order.ts) keeps in sessionStorage as lastOrder.
 // The order exists already: while it is new, the buyer can add their contact details, an address and a comment.
@@ -67,8 +72,13 @@ export default function OrderConfirmation() {
       queryClient.invalidateQueries({ queryKey: orderKeys.detail(id) })
       // a buyer without an address gets the order's one, to confirm
       queryClient.invalidateQueries({ queryKey: userKeys.details() })
-    }
+    },
+    meta: { inlineError: true },
   })
+  const errors = fieldErrors(updateOrderMutation.error)
+  const fieldFeedback = (field: string) => errors[field]?.map((message, index) => (
+    <div className={feedbackClass} key={index}>{message}</div>
+  ))
 
   const handleSubmit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -78,9 +88,6 @@ export default function OrderConfirmation() {
     updateOrderMutation.mutate({ id: order!.id, data }, {
       onSuccess: () => {
         setUpdated(true)
-      },
-      onError: (error) => {
-        console.error(error)
       }
     })
   }
@@ -143,22 +150,29 @@ export default function OrderConfirmation() {
           <form onSubmit={handleSubmit}>
             <div className="mb-4">
               <label className={labelClass} htmlFor="order-name-input">Фамилия Имя Отчество:</label>
-              <input type="text" name="name" className={inputClass({ size: 'lg' })} id="order-name-input" defaultValue={order.name || user?.name} autoComplete="name" />
+              <input type="text" name="name" className={inputClass({ size: 'lg', invalid: 'name' in errors })} id="order-name-input" defaultValue={order.name || user?.name} autoComplete="name" />
+              {fieldFeedback('name')}
             </div>
             <div className="mb-4">
               <label className={labelClass} htmlFor="order-email-input">E-mail для уведомлений:</label>
-              <input type="text" name="email" className={inputClass({ size: 'lg' })} id="order-email-input" defaultValue={order.email || user?.email} autoComplete="email" />
+              <input type="text" name="email" className={inputClass({ size: 'lg', invalid: 'email' in errors })} id="order-email-input" defaultValue={order.email || user?.email} autoComplete="email" />
+              {fieldFeedback('email')}
             </div>
             <div className="mb-4">
               <label className={labelClass} htmlFor="order-address-input">Адрес доставки:</label>
-              <input type="text" name="address" className={inputClass({ size: 'lg' })} id="order-address-input"
+              <input type="text" name="address" className={inputClass({ size: 'lg', invalid: 'address' in errors })} id="order-address-input"
                 defaultValue={order.address || user?.address} autoComplete="postal-code address-level2 street-address" />
+              {fieldFeedback('address')}
             </div>
             <div className="mb-4">
               <label className={labelClass} htmlFor="order-comment-input">Комментарии к заказу:</label>
-              <textarea name="comment" className={inputClass({ size: 'lg' })} id="order-comment-input" defaultValue={order.comment} rows={3}></textarea>
+              <textarea name="comment" className={inputClass({ size: 'lg', invalid: 'comment' in errors })} id="order-comment-input" defaultValue={order.comment} rows={3}></textarea>
+              {fieldFeedback('comment')}
             </div>
             <hr className="mt-6 mb-4" />
+            {formErrors(updateOrderMutation.error, ORDER_FIELDS).map((message, index) => (
+              <Alert variant="danger" className="mb-4 text-sm" key={index}>{message}</Alert>
+            ))}
             <div className="text-end">
               <button type="submit" className={buttonClass({ size: 'lg' })} disabled={updateOrderMutation.isPending}>
                 <IconBasket size={18} stroke={1.5} className="me-2" />Оформить заказ

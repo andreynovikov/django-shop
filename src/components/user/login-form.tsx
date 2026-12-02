@@ -12,6 +12,7 @@ import { ButtonLoading } from '@/components/loading'
 import { buttonClass } from '@/components/ui/button'
 import { checkClass, checkInputClass, checkLabelClass, feedbackClass, formTextClass, inputClass } from '@/components/ui/form'
 
+import { errorMessage, fieldErrors } from '@/lib/errors'
 import { formatPhone } from '@/lib/format'
 import { usePhoneInput, isValidPhone } from '@/lib/phone-input'
 import { useSession } from '@/lib/session'
@@ -37,28 +38,9 @@ export function validatePermanentPasswords(value1: string, value2: string) {
   return err
 }
 
-// signIn returns error response body as text
+// The backend's message about the field, or the one telling why the request failed
 export function getError(field: string, error: unknown): FieldErrors {
-  let data = error
-  if (typeof error === 'string') {
-    try {
-      data = JSON.parse(error)
-    } catch {
-      // not a JSON response
-    }
-  }
-  if (data !== null && typeof data === 'object' && !(data instanceof Error)) {
-    const errors = data as Record<string, unknown>
-    if (Array.isArray(errors[field]))
-      return { [field]: errors[field][0] }
-    else if (Array.isArray(errors.non_field_errors))
-      return { [field]: errors.non_field_errors[0] }
-    else if (typeof errors.detail === 'string')
-      return { [field]: errors.detail }
-  }
-  if (data)
-    return { [field]: String(data) }
-  return { [field]: "Неизвестная ошибка входа" }
+  return { [field]: fieldErrors(error)[field]?.[0] ?? errorMessage(error) }
 }
 
 // Only paths on this site, so a link to the login page can't send the user to another site.
@@ -107,8 +89,8 @@ export default function LoginForm({ ctx, hideModal, embedded = '' }: LoginFormPr
       setDelay(data.retry_after)
       setCodeAttemptsLeft(data.attempts_left)
     },
+    meta: { inlineError: true },
     onError: async (error, { phone }) => {
-      console.log(error)
       if (error instanceof HttpError && error.status === 404) {
         if (['order', 'preorder', 'warranty'].includes(ctx)) {
           setSignInPending(true)
@@ -124,11 +106,11 @@ export default function LoginForm({ ctx, hideModal, embedded = '' }: LoginFormPr
         } else {
           setError({ phone: "Пользователь с таким телефоном не зарегистрирован" })
         }
-      } else if (error instanceof HttpError && error.status === 429) {
-        setError({ phone: "Слишком много запросов, попробуйте позже" })
       } else if (error instanceof HttpError && error.status === 400) {
         // an old account with a phone of another country
         setError({ phone: "Мы отправляем коды только на российские мобильные номера" })
+      } else {
+        setError({ phone: errorMessage(error) })
       }
     }
   })

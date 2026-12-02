@@ -10,7 +10,8 @@ import { IconAlertTriangle, IconCircleCheck } from '@tabler/icons-react'
 import { Loading } from '@/components/loading'
 import { Alert } from '@/components/ui/alert'
 
-import { confirmEmail, userKeys } from '@/lib/queries'
+import { errorMessage } from '@/lib/errors'
+import { confirmEmail, userKeys, HttpError } from '@/lib/queries'
 
 const alertIcon = { size: 18, stroke: 1.5 }
 
@@ -20,7 +21,7 @@ function Confirmation() {
   const queryClient = useQueryClient()
   const sent = useRef(false)
 
-  const { mutate, data, isError } = useMutation({
+  const { mutate, data, error } = useMutation({
     mutationFn: (token: string) => confirmEmail(token),
     // The session's first load starts with the token, so it may still be in flight with the user before the
     // confirmation, and invalidation would reuse a first request instead of repeating it. It is cancelled first, as
@@ -29,6 +30,7 @@ function Confirmation() {
       await queryClient.cancelQueries({ queryKey: userKeys.details() })
       await queryClient.invalidateQueries({ queryKey: userKeys.details() })
     },
+    meta: { inlineError: true },
   })
 
   useEffect(() => {
@@ -38,7 +40,15 @@ function Confirmation() {
     }
   }, [token, mutate])
 
-  if (!token || isError)
+  // the backend refuses a wrong or old link; another failure, such as a lost connection, says what happened
+  if (error && !(error instanceof HttpError && error.status === 400))
+    return (
+      <Alert variant="danger" icon={<IconAlertTriangle {...alertIcon} />}>
+        {errorMessage(error)}
+      </Alert>
+    )
+
+  if (!token || error)
     return (
       <Alert variant="danger" icon={<IconAlertTriangle {...alertIcon} />}>
         Ссылка недействительна или устарела. Отправьте письмо ещё раз из <Link href="/user/profile/">профиля</Link>.

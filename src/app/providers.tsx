@@ -8,9 +8,14 @@ import { QueryClientProvider } from '@tanstack/react-query'
 
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools'
 
+import { Toast } from '@base-ui/react/toast'
+
+import ToastList from '@/components/toast-list'
+
 import { SiteProvider } from '@/lib/site'
 import { SessionProvider } from '@/lib/session'
 import { getQueryClient } from '@/lib/query-client'
+import { toastManager } from '@/lib/toast'
 
 import '@/lib/moment'
 
@@ -22,7 +27,15 @@ export default function Providers({ children }: { children: ReactNode }) {
       <NuqsAdapter>
         <SiteProvider>
           <SessionProvider>
-            {children}
+            {/* The query client tells failed changes in toasts, see lib/query-client.ts */}
+            <Toast.Provider toastManager={toastManager}>
+              {children}
+              <Toast.Portal>
+                <Toast.Viewport aria-label="Уведомления" className="fixed right-auto bottom-4 left-4 z-1 mx-auto w-[250px] min-[500px]:bottom-8 min-[500px]:left-8 min-[500px]:w-[300px]">
+                  <ToastList />
+                </Toast.Viewport>
+              </Toast.Portal>
+            </Toast.Provider>
           </SessionProvider>
         </SiteProvider>
       </NuqsAdapter>
