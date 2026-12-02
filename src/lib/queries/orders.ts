@@ -1,5 +1,5 @@
 import { orderSearchParamsSerializer } from '@/lib/search-params'
-import { Order, OrderInfo, PaginatedResult } from '@/lib/types'
+import { Order, OrderInfo, PaginatedResult, ReserveAvailability, ReserveRequest } from '@/lib/types'
 import { apiFetch, FormDataJson } from './fetch'
 
 export const orderKeys = {
@@ -11,6 +11,8 @@ export const orderKeys = {
   details: () => [...orderKeys.all, 'detail'],
   detail: (id: number) => [...orderKeys.details(), id],
   receipt: (id: number) => [...orderKeys.detail(id), 'receipt'],
+  // under orderKeys.all, so it is reset with the user (userReferences)
+  reserve: (product: number) => [...orderKeys.all, 'reserve', product],
 }
 
 // Orders the session's basket. Its ID is the idempotency key: Django deletes the basket with the order, and a repeat
@@ -26,6 +28,16 @@ export async function createPreorder(product: number) {
   return await apiFetch<Order>('orders/preorder/', {
     body: { product },
   })
+}
+
+// What the store assistant's stores have of the product to reserve; 403 for anyone else
+export async function loadReserveAvailability(product: number) {
+  return await apiFetch<ReserveAvailability[]>(`orders/reserve/?product=${product}`)
+}
+
+// A store assistant reserves the product at their store for a customer: an order in status 3 ("в резерве")
+export async function createReservation(body: ReserveRequest) {
+  return await apiFetch<Order, ReserveRequest>('orders/reserve/', { body })
 }
 
 export async function loadOrders(page: number, filter: string, site?: number) {
