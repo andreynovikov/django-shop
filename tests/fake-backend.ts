@@ -1,7 +1,8 @@
 import { APIRequestContext, Page, Route } from '@playwright/test'
 
-import type { AnonymousUser, Basket, BasketItem, BasketItemProduct, Order, OrderInfo, OrderItem, PaginatedResult, ProductInfo, User } from '@/lib/types'
+import type { AnonymousUser, Basket, BasketItem, BasketItemProduct, Order, OrderInfo, OrderItem, PaginatedResult, ProductInfo, ReserveAvailability, User } from '@/lib/types'
 import {
+  DELIVERY_SELF,
   DELIVERY_UNKNOWN,
   PAYMENT_CARD,
   PAYMENT_CREDIT,
@@ -12,6 +13,7 @@ import {
   STATUS_DONE,
   STATUS_FINISHED,
   STATUS_NEW,
+  STATUS_RESERVED,
 } from '@/components/order/status-badge'
 
 import { checkContract } from './contract'
@@ -31,11 +33,18 @@ const NOTHING_TO_CONFIRM = 'Адрес не указан или уже подт�
 const BAD_EMAIL_LINK = 'Ссылка недействительна или устарела'
 const BAD_BASKET_LINK = 'Ссылка недействительна'
 const TOO_MANY_PASSWORDS = 'Слишком много попыток входа с неверным паролем. Войдите с кодом из смс.'
+const NO_PRODUCT = 'Product does not exist'
+const NOT_ENOUGH_IN_STORE = 'Недостаточно товара на складе магазина'
+const STORE_NEEDED = 'Укажите магазин'
+const NOT_YOUR_STORE = 'Вы не продавец этого магазина, или он не связан со складом'
+const PAST_DATE = 'Дата резерва уже прошла'
+const REQUIRED = 'Обязательное поле.'
 
 const STATUS_TEXTS: Record<number, string> = {
   [STATUS_NEW]: 'новый заказ',
   [STATUS_COLLECTED]: 'собран',
   [STATUS_DONE]: 'завершён',
+  [STATUS_RESERVED]: 'в резерве',
 }
 
 const PAYMENT_TEXTS: Record<number, string> = {
@@ -162,6 +171,8 @@ export class FakeBackend {
   private passwordFailures = new Map<string, number>()
   // baskets of other sessions that a link in the abandoned basket email can clear, by the signed id
   private signedBaskets = new Map<string, number>()
+  // what the store assistants' stores have of each product to reserve, see setReserveAvailability()
+  private reserveAvailability = new Map<number, ReserveAvailability[]>()
 
   constructor(private request: APIRequestContext) { }
 
@@ -202,6 +213,7 @@ export class FakeBackend {
       email_verified: Boolean(user.email), // as the migration left existing users
       phone_verified: true,
       is_staff: false,
+      store_assistant: false,
       ...user,
     }
     created.phone = normalizePhone(created.phone)
@@ -219,6 +231,11 @@ export class FakeBackend {
   addProducts(...products: (ProductInfo | BasketItemProduct)[]) {
     for (const product of products)
       this.products.set(product.id, toBasketProduct(product))
+  }
+
+  // What the store assistant's stores have of the product, as GET orders/reserve/ answers; the same for any assistant
+  setReserveAvailability(product: number, rows: ReserveAvailability[]) {
+    this.reserveAvailability.set(product, rows.map(row => ({ ...row })))
   }
 
   // The receipt that OrderViewSet.receipt finds at YooKassa for a paid order that has no receipt_url yet
@@ -756,8 +773,70 @@ export class FakeBackend {
         return notFound()
       return ok({ url: order.paid ? order.receipt_url ?? this.receiptLookups.get(order.id) ?? null : null })
     }
+    if (id === 'reserve' && action === undefined && ['GET', 'POST'].includes(method)) {
+      if (!user)
+        return notAuthenticated()
+      if (!user.store_assistant)
+        return { status: 403, body: { detail: PERMISSION_DENIED } }
+      return method === 'GET' ? this.reserveAvailabilityOf(query) : this.reserve(body)
+    }
     // preorders and payments are not faked
     return undefined
+  }
+
+  // Follows OrderViewSet.reserve: GET, what the assistant's stores have of the product
+  private reserveAvailabilityOf(query: URLSearchParams) {
+    const rows = this.reserveAvailability.get(Number(query.get('product')))
+    if (rows === undefined)
+      return { status: 400, body: { product: [NO_PRODUCT] } }
+    return ok(rows)
+  }
+
+  // Follows OrderViewSet.reserve and ReserveSerializer: an order in the reserved status for the customer's account,
+  // found by phone or created silently
+  private reserve(body: Body) {
+    const errors: Record<string, string[]> = {}
+    const rows = this.reserveAvailability.get(Number(body.product))
+    if (rows === undefined)
+      errors.product = [NO_PRODUCT]
+    const quantity = Number(body.quantity)
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 1000)
+      errors.quantity = ['Убедитесь, что это значение больше либо равно 1.']
+    const name = String(body.name ?? '').trim()
+    if (!name)
+      errors.name = ['Это поле не может быть пустым.']
+    const phone = normalizePhone(String(body.phone ?? ''))
+    Object.assign(errors, body.phone ? phoneErrors(phone) : { phone: [REQUIRED] })
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Moscow' }).format(new Date())
+    const date = String(body.date ?? '')
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date))
+      errors.date = [REQUIRED]
+    else if (date < today)
+      errors.date = [PAST_DATE]
+    if (Object.keys(errors).length > 0)
+      return { status: 400, body: errors }
+
+    const stores = body.store === undefined ? rows! : rows!.filter(row => row.store.id === body.store)
+    if (stores.length === 0)
+      return { status: 400, body: { store: [NOT_YOUR_STORE] } }
+    if (stores.length > 1)
+      return { status: 400, body: { store: [STORE_NEEDED] } }
+    const [row] = stores
+    if (row.available < quantity)
+      return { status: 400, body: { quantity: [NOT_ENOUGH_IN_STORE] } }
+    row.available -= quantity
+
+    const customer = this.findUser(phone) ?? this.addUser({ phone, name, username: '', phone_verified: false })
+    const product = this.products.get(Number(body.product))
+    return ok(this.addOrder({
+      status: STATUS_RESERVED,
+      delivery: DELIVERY_SELF,
+      delivery_handing_date: date,
+      store: row.store,
+      name,
+      phone,
+      items: product ? [{ product, quantity }] : [],
+    }, customer))
   }
 
   // Follows OrderViewSet.create: a repeat with the same key gets the order that key already made

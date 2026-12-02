@@ -76,6 +76,7 @@ The storefronts are copies, not a shared package. janome.club, singer.ru and dor
   - `components/user/`: login, registration, update and confirm-email forms, `phone-code-input`, `profile`, `sidebar`, `topbar`, `avatar`;
   - `components/order/`: `confirmation`, `details`, `list`, `payment-button`, `receipt-link`, `status-badge`;
   - `components/cart/contents.tsx` and `item.tsx`, `components/countdown.tsx`, `components/product/product-link.tsx`.
+- janome.club only: the store assistant's reservation, `components/product/reserve.tsx`, `reserve-wrapper.tsx` and `reserve-calendar.tsx`, and what they use beyond the helpers below: `ui/modal`'s `dismissible` option, `button`'s `amaranth` variant and the `amaranth` color tokens. The wrapper renders nothing, and loads neither the code nor `orders/reserve/`, unless `users/current/` says `store_assistant`.
 
 Shared dependencies get this storefront's versions when syncing.
 

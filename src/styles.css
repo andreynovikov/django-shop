@@ -38,6 +38,9 @@
   --color-warning: #f0ad4e;
   --color-danger: #cc1d1d;
   --color-dark: #21426b;
+  /* store assistants' tools, such as reserving a product at their store */
+  --color-amaranth: #e52b50;
+  --color-amaranth-hover: #c41e3f;
   --color-dark-hover: #152a44;
   --color-light: #fff;
   --color-topbar: #fffaee;
