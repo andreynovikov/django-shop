@@ -24,9 +24,14 @@ from .common import get_default_site
 log = logging.getLogger('shop')
 
 
+def new_order_title(order):
+    """ What staff notices call a new order: a reservation (OrderViewSet.reserve()) or an order """
+    return 'Резерв' if order.status == Order.STATUS_RESERVED else 'Новый заказ'
+
+
 @shared_task(name='shop.tasks.notify_manager', autoretry_for=(Exception,), default_retry_delay=60, retry_backoff=True)
 def notify_manager(order_id):
-    """ Mails the new order to the managers of its site, or of the main site when it has none """
+    """ Mails the new order or reservation to the managers of its site, or of the main site when it has none """
     order = Order.objects.get(id=order_id)
 
     msg_plain = render_to_string('mail/shop/order_manager.txt', {'order': order})
@@ -42,7 +47,7 @@ def notify_manager(order_id):
     else:
         managers = default_site.profile.manager_emails
     send_mail(
-        'Новый заказ №%s%s' % (order_id, site_text),
+        f'{new_order_title(order)} №{order_id}{site_text}',
         msg_plain,
         config.sw_email_from,
         managers.split(','),
@@ -125,12 +130,12 @@ def notify_health(notices, raised):
 
 @shared_task(name='shop.tasks.notify_manager_telegram', **TELEGRAM_TASK)
 def notify_manager_telegram(self, order_id):
-    """ Posts a new order to the staff channel: its number, site (unless the main one), total and admin link """
+    """ Posts a new order or reservation to the staff channel: its number, site (unless the main one), total and admin link """
     order = Order.objects.select_related('site').get(id=order_id)
     site_text = ''
     if order.site_id != get_default_site().id:
         site_text = f' ({order.site.domain})'
-    text = (f'Новый заказ №{order.id}{site_text}\n'
+    text = (f'{new_order_title(order)} №{order.id}{site_text}\n'
             f'Сумма: {order.total} руб.\n'
             f'https://admin.sewing-world.ru/admin/shop/order/{order.id}/change/')
     return post_to_staff(self, text)

@@ -5,8 +5,8 @@ from django.contrib.sites.models import Site
 from django.db.models import F
 from django.test import TestCase
 
-from shop.models import Category, Favorites, Manufacturer, Product, ProductImage, ProductKind, ProductPrice, ProductRelation, ProductSet, \
-    SalesAction, ShopUser, Stock, Store, Supplier
+from shop.models import Category, Favorites, Manufacturer, Order, OrderItem, Product, ProductImage, ProductKind, ProductPrice, ProductRelation, \
+    ProductSet, SalesAction, ShopUser, Stock, Store, Supplier
 from sewingworld.models import SiteProfile
 
 from .clients import StorefrontClient, add_storefront_key, count_queries, signed_in
@@ -558,6 +558,16 @@ class StoreStockTests(Base):
         self.stock(self.machine, 1, 5)
         self.stock(self.table, 1, 1)  # less than the set needs
         self.assertEqual(self.stores_with(self.bundle), [self.stores[0].id])
+
+    def test_reservations_hold_the_stock_of_their_store(self):
+        self.stock(self.machine, 0, 2)
+        self.stock(self.machine, 1, 1)
+        user = ShopUser.objects.create(phone='+79160000001')
+        for supplier, status in ((self.suppliers[0], Order.STATUS_RESERVED), (self.suppliers[1], Order.STATUS_CANCELED)):
+            # without save(), whose receivers queue notifications
+            [order] = Order.objects.bulk_create([Order(user=user, site=self.site, status=status, reserve_supplier=supplier)])
+            OrderItem.objects.bulk_create([OrderItem(order=order, product=self.machine, quantity=2, product_price=1)])
+        self.assertEqual(self.stores_with(self.machine), [self.stores[1].id])
 
     def test_set_without_stock_of_a_part(self):
         ProductSet.objects.create(declaration=self.bundle, constituent=self.machine)

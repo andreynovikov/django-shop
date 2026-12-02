@@ -3,6 +3,8 @@ import logging
 import mimetypes
 import re
 
+from decimal import Decimal, ROUND_UP
+
 from django.conf import settings
 from django.contrib.staticfiles import finders
 from django.core.mail import mail_admins
@@ -13,7 +15,7 @@ from django.template.loader import render_to_string
 
 from rest_framework import views, viewsets, serializers, status
 from rest_framework.decorators import action
-from rest_framework.exceptions import MethodNotAllowed, NotFound
+from rest_framework.exceptions import MethodNotAllowed, NotFound, PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.renderers import StaticHTMLRenderer
 from rest_framework.response import Response
@@ -27,15 +29,16 @@ from integrations.yookassa.views import payment as yookassa_payment
 
 from constance import config
 
-from shop.models import Basket, Contractor, Order, OrderItem, PosTerminal, ShopUser, Serial
+from shop.models import Basket, Contractor, Order, OrderItem, PosTerminal, ShopUser, Serial, Stock
 from shop.tasks.user_interaction import notify_user_order_new_sms, notify_user_order_new_mail
 from shop.tasks.workflow import update_order
 
 from sewingworld.serializers.common import validation_error_serializer
 from sewingworld.serializers.orders import OrderListSerializer, OrderSerializer, OrderActionSerializer, \
-    OrderFullSerializer, PreorderSerializer, SerialSerializer
+    OrderFullSerializer, PreorderSerializer, ReserveSerializer, SerialSerializer
 
-from .common import FORBIDDEN, NOT_FOUND, READ_ORDERS, StandardResultsSetPagination, id_params, reads_all
+from .common import FORBIDDEN, NOT_FOUND, READ_ORDERS, STORE_ASSISTANT, StandardResultsSetPagination, holds_api_permission, \
+    id_params, reads_all
 from .users import queue_email_confirmation
 
 logger = logging.getLogger("django")
@@ -43,6 +46,7 @@ logger = logging.getLogger("django")
 # Built once, drf-spectacular expects one serializer class per component name
 ORDER_ERRORS = validation_error_serializer(OrderActionSerializer)
 PREORDER_ERRORS = validation_error_serializer(PreorderSerializer)
+RESERVE_ERRORS = validation_error_serializer(ReserveSerializer)
 # The buyer's own orders, or any order whole for the holder of the api_read_orders permission
 ORDER_LIST_ITEM = 'OrderListItem'
 ORDER_LIST = PolymorphicProxySerializer(
@@ -291,6 +295,82 @@ class OrderViewSet(viewsets.ModelViewSet):
         """
         order.save()
         basket.delete()
+        return Response(OrderSerializer(order, context=self.get_serializer_context()).data)
+
+    @extend_schema(
+        description='Reserves a product of the store\'s supplier for a customer, by a store assistant: the holder of the '
+                    'store_assistant permission (being a superuser is not enough) who is an assistant of the store. '
+                    'The order, of the customer\'s account found by the phone or created for it, is reserved '
+                    '(status 3) and holds stock of that supplier alone until managers clear it. Managers are notified, and '
+                    'the customer gets the SMS that the order is ready to pick up at the store.',
+        request=ReserveSerializer,
+        responses={
+            200: OrderSerializer,
+            400: RESERVE_ERRORS,
+            403: FORBIDDEN,
+        },
+        methods=['POST']
+    )
+    @action(detail=False, methods=['post'])
+    def reserve(self, request):
+        if not holds_api_permission(request, STORE_ASSISTANT):
+            raise PermissionDenied()
+        serializer = ReserveSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        product, quantity = data['product'], data['quantity']
+
+        stores = request.user.assisted_stores.filter(enabled=True, supplier__isnull=False).select_related('city', 'site__profile')
+        if 'store' in data:
+            stores = stores.filter(pk=data['store'])
+        stores = list(stores[:2])
+        if not stores:
+            raise ValidationError({'store': ['Вы не продавец этого магазина, или он не связан со складом' if 'store' in data
+                                             else 'Ваш магазин не связан со складом']})
+        if len(stores) > 1:
+            raise ValidationError({'store': ['Укажите магазин']})
+        store = stores[0]
+        supplier = store.supplier_id
+
+        with transaction.atomic():
+            # The stock row is locked until the reservation commits, so that two can't take the last item
+            stock = Stock.objects.select_for_update().filter(product=product, supplier=supplier).first()
+            available = 0
+            if stock is not None:
+                available = stock.quantity + stock.correction - Order.reserved_quantities([product.pk], [supplier]).get((product.pk, supplier), 0)
+            if available < quantity:
+                raise ValidationError({'quantity': ['Недостаточно товара на складе магазина']})
+
+            # The customer's account, created silently as at checkout: the phone is not proven
+            customer = ShopUser.objects.filter(phone=data['phone']).first()
+            if customer is None:
+                customer = ShopUser.objects.create_user(data['phone'])
+                customer.name = data['name']
+                customer.save(update_fields=['name'])
+
+            site = store.site
+            assistant = request.user.name or request.user.phone
+            order = Order.objects.create(
+                user=customer,
+                site=site,
+                status=Order.STATUS_RESERVED,
+                store=store,
+                reserve_supplier_id=supplier,
+                delivery=Order.DELIVERY_SELF,
+                name=data['name'],
+                phone=data['phone'],
+                delivery_handing_date=data['date'],
+                seller=Order.default_seller(),
+                manager_comment=f'Резерв в магазине {store.city.name}, {store.address}. Продавец: {assistant}',
+            )
+            # Priced as Order.register() prices a retail or wholesale item, with the product's own discount
+            precision = Decimal('0.01') if site.profile.wholesale else Decimal('1')
+            order.items.create(
+                product=product,
+                product_price=product.site_price(site).quantize(precision, rounding=ROUND_UP),
+                val_discount=product.site_val_discount(site),
+                quantity=quantity,
+            )
         return Response(OrderSerializer(order, context=self.get_serializer_context()).data)
 
     @extend_schema(

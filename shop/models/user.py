@@ -133,6 +133,9 @@ class ShopUser(AbstractBaseUser, PermissionsMixin):
             ('wholesale', "Может покупать оптом"),
             # Granted to an account or its group, never implied by superuser, see sewingworld/api/common.py
             ('api_read_users', "Может читать всех пользователей через API"),
+            # The role of a store assistant, who reserves products of the store's supplier through the API, see
+            # OrderViewSet.reserve(). Granted the same way, never implied by superuser.
+            ('store_assistant', "Продавец магазина: может резервировать товар через API"),
         )
 
     @staticmethod

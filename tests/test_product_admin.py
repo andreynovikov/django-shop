@@ -19,8 +19,8 @@ from django.urls import path
 from django.utils import timezone
 
 from shop.admin.forms import ProductAdminForm
-from shop.models import Category, Currency, ImportRun, Integration, Product, ProductImage, ProductSet, ShopUser, Stock, \
-    Supplier
+from shop.models import Category, Currency, ImportRun, Integration, Order, OrderItem, Product, ProductImage, ProductSet, ShopUser, \
+    Stock, Supplier
 from shop.tasks.workflow import post_update_product
 
 from .clients import add_storefront_key, count_queries
@@ -83,8 +83,16 @@ class ProductListTests(TestCase):
                 Stock.objects.create(product=product, supplier=supplier, quantity=pk % 3, correction=pk % 2,
                                      reason='<b>сверка</b>')
             product.integrations.add(self.integrations[pk % 2], through_defaults={'price': 0})
+            self.reserve(product, self.suppliers[1])
         # a set, whose stock its constituents make
         ProductSet.objects.create(declaration=add_product(first + count), constituent=product)
+
+    def reserve(self, product, supplier):
+        """ A store's reservation of the product, without the receivers of save() """
+        [order] = Order.objects.bulk_create([Order(user=self.staff, site=Site.objects.get_current(), status=Order.STATUS_RESERVED,
+                                                   reserve_supplier=supplier)])
+        OrderItem.objects.bulk_create([OrderItem(order=order, product=product, quantity=1, product_price=1)])
+        return order
 
     def changelist(self):
         request = RequestFactory().get('/')
@@ -106,6 +114,9 @@ class ProductListTests(TestCase):
         html = self.changelist().content.decode()
         self.assertIn('С1:&nbsp;1<span class="sw-c" style="--c: #090" title="&lt;b&gt;сверка&lt;/b&gt;">+1</span><br/>', html)
         self.assertNotIn('С3:', html)  # not shown in orders
+        reservation = Order.objects.get()
+        self.assertIn('С2:&nbsp;1<span class="sw-c" style="--c: #090" title="&lt;b&gt;сверка&lt;/b&gt;">+1</span>'
+                      f'<a href="/admin/shop/order/?id__in={reservation.pk}&amp;status=all" class="sw-c" style="--c: magenta" title="резерв">&minus;1</a><br/>', html)
         self.assertIn('Каталог/Машины/Машины</option>', html)
         self.assertIn('&nbsp;USD', html)  # the price in its currency
         # each row's form has the product's integrations checked: the newest first, the set has none

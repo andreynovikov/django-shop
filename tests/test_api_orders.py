@@ -8,6 +8,7 @@ from base64 import b64decode
 from types import SimpleNamespace
 from unittest import mock
 
+from django.contrib.auth.models import Group, Permission
 from django.contrib.sites.models import Site
 from django.db import connection, transaction
 from django.test import TestCase, TransactionTestCase
@@ -17,10 +18,11 @@ from rest_framework.authtoken.models import Token
 from yookassa import Configuration
 
 from sewingworld.models import SiteProfile
-from shop.models import Basket, Contractor, Courier, Integration, Order, PosTerminal, Product, ProductSet, Serial, ShopUser
+from shop.models import Basket, Contractor, Courier, Integration, Order, PosTerminal, Product, ProductSet, Serial, ShopUser, \
+    Stock, Store, Supplier
 
 from .clients import StorefrontClient, add_storefront_key, api_reader, count_queries, signed_in, token_client
-from .fixtures import add_marketplace_sites, add_product
+from .fixtures import add_city, add_marketplace_sites, add_product
 
 PHONE = '+79161234567'
 # the fiscal data of a ModulPOS cash document (no registration status), and its receipt at Taxcom
@@ -468,6 +470,117 @@ class PreorderTests(Base):
                 self.assertIn('product', response.json())
         self.assertFalse(Order.objects.exists())
         self.assertFalse(Basket.objects.exists())
+
+
+class ReserveTests(Base):
+    """ A store assistant reserves a product of the store's supplier for a customer """
+
+    def setUp(self):
+        super().setUp()
+        self.supplier = Supplier.objects.create(code='м1', code1c='m1', name='Склад магазина', order=1)
+        self.store = self.add_store('Ленина, 1', self.supplier)
+        self.assistant = ShopUser.objects.create(phone='+79160000010', name='Продавец Мария')
+        self.assistant.user_permissions.add(Permission.objects.get(codename='store_assistant'))
+        self.store.assistants.add(self.assistant)
+        self.assistant_client = token_client(self.assistant)
+        Stock.objects.create(product=self.machine, supplier=self.supplier, quantity=3, correction=-1)
+        self.date = timezone.localdate() + timezone.timedelta(days=2)
+
+    def add_store(self, address, supplier=None):
+        # without Store.save(), which asks the storefront to revalidate its pages
+        [store] = Store.objects.bulk_create([Store(city=add_city('Тула'), site=self.site, supplier=supplier, address=address, name='Магазин')])
+        return store
+
+    def reserve(self, client=None, **body):
+        body = {'product': self.machine.pk, 'quantity': 1, 'name': 'Иван', 'phone': '+7 916 765-43-21', 'date': self.date.isoformat(), **body}
+        return (client or self.assistant_client).post('/api/v0/orders/reserve/', body, format='json')
+
+    def test_reservation_of_a_new_customer(self):
+        with self.captureOnCommitCallbacks(execute=False) as callbacks:
+            response = self.reserve(quantity=2)
+        self.assertEqual(response.status_code, 200, response.content)
+        order = Order.objects.get()
+        self.assertEqual(response.json()['id'], order.id)
+        self.assertEqual(response.json()['status_text'], 'в резерве')
+        customer = ShopUser.objects.get(phone='+79167654321')
+        self.assertEqual((customer.name, customer.phone_verified, customer.has_usable_password()), ('Иван', False, False))
+        self.assertEqual(
+            (order.user, order.status, order.site, order.store, order.reserve_supplier, order.delivery, order.name, order.phone,
+             order.delivery_handing_date, order.seller),
+            (customer, Order.STATUS_RESERVED, self.site, self.store, self.supplier, Order.DELIVERY_SELF, 'Иван', '+79167654321',
+             self.date, self.seller))
+        self.assertEqual(order.manager_comment, 'Резерв в магазине Тула, Ленина, 1. Продавец: Продавец Мария')
+        self.assertEqual([(item.product, item.quantity, item.product_price) for item in order.items.all()], [(self.machine, 2, 20000)])
+        # the managers' mail, the staff channel's post, and the customer's SMS that it is ready to pick up
+        self.assertEqual(len(callbacks), 3)
+
+    def test_customer_with_an_account(self):
+        response = self.reserve(phone=PHONE, name='Другое имя')
+        self.assertEqual(response.status_code, 200, response.content)
+        order = Order.objects.get()
+        self.assertEqual((order.user, order.name), (self.user, 'Другое имя'))
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.name, 'Покупатель')
+        self.assertEqual(response.json()['email'], '')  # nothing of the account
+        self.assertNotIn('assistants', response.json()['store'])
+
+    def test_no_more_than_the_supplier_has(self):
+        self.assertEqual(self.reserve(quantity=3).json(), {'quantity': ['Недостаточно товара на складе магазина']})
+        self.assertEqual(self.reserve().status_code, 200)
+        self.assertEqual(self.reserve(quantity=2).status_code, 400)  # taken by the reservation
+        self.assertEqual(self.reserve().status_code, 200)
+        Order.objects.filter(pk=Order.objects.first().pk).update(status=Order.STATUS_CANCELED)  # cleared by managers
+        self.assertEqual(self.reserve().status_code, 200)
+        self.assertEqual(self.reserve(product=self.needles.pk).status_code, 400)  # none at the supplier
+        self.assertEqual(Order.objects.filter(status=Order.STATUS_RESERVED).count(), 2)
+
+    def test_role_is_needed(self):
+        superuser = ShopUser.objects.create(phone='+79160000011', is_staff=True, is_superuser=True)
+        self.store.assistants.add(superuser)
+        for client in (self.client, token_client(superuser), StorefrontClient()):
+            with self.subTest(client=client):
+                self.assertEqual(self.reserve(client).status_code, 403)
+        self.assertFalse(Order.objects.exists())
+
+    def test_role_through_a_group(self):
+        self.assistant.user_permissions.clear()
+        group = Group.objects.create(name='Продавцы магазинов')
+        group.permissions.add(Permission.objects.get(codename='store_assistant'))
+        self.assistant.groups.add(group)
+        self.assertEqual(self.reserve().status_code, 200)
+
+    def test_store_with_a_supplier_is_needed(self):
+        self.store.assistants.clear()
+        self.add_store('Мира, 2').assistants.add(self.assistant)
+        self.assertEqual(self.reserve().json(), {'store': ['Ваш магазин не связан со складом']})
+
+    def test_store_of_several(self):
+        other = Supplier.objects.create(code='м2', code1c='m2', name='Другой склад', order=2)
+        Stock.objects.create(product=self.machine, supplier=other, quantity=1)
+        store = self.add_store('Мира, 2', other)
+        store.assistants.add(self.assistant)
+        self.assertEqual(self.reserve().json(), {'store': ['Укажите магазин']})
+        self.assertEqual(self.reserve(store=store.pk).status_code, 200)
+        self.assertEqual(Order.objects.get().reserve_supplier, other)
+        stranger = self.add_store('Мира, 3', other)
+        self.assertEqual(self.reserve(store=stranger.pk).json(), {'store': ['Вы не продавец этого магазина, или он не связан со складом']})
+
+    def test_invalid_requests(self):
+        bundle = add_product(3)
+        ProductSet.objects.create(declaration=bundle, constituent=self.machine)
+        for body, field in (
+            ({'product': bundle.pk}, 'product'),
+            ({'product': 999}, 'product'),
+            ({'quantity': 0}, 'quantity'),
+            ({'phone': '+380441234567'}, 'phone'),
+            ({'name': ''}, 'name'),
+            ({'date': (timezone.localdate() - timezone.timedelta(days=1)).isoformat()}, 'date'),
+        ):
+            with self.subTest(body):
+                response = self.reserve(**body)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(list(response.json()), [field])
+        self.assertFalse(Order.objects.exists())
 
 
 class PayTests(Base):

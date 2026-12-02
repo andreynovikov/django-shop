@@ -1,10 +1,13 @@
+from django.utils import timezone
+
 from rest_framework import serializers
 
-from shop.models import Order, OrderItem, PosTerminal, Serial
+from shop.models import Order, OrderItem, PosTerminal, ProductSet, Serial, ShopUserManager
 
 from .common import NumberReadOnlyField
 from .content import StoreListSerializer
 from .shopping import BasketItemProductSerializer, ComparisonSerializer
+from .users import PhoneValidator
 
 
 class OrderItemSerializer(serializers.ModelSerializer):
@@ -128,3 +131,27 @@ class SerialSerializer(serializers.ModelSerializer):
 
 class PreorderSerializer(ComparisonSerializer):
     """ The product to ask about, see OrderViewSet.preorder """
+
+
+class ReserveSerializer(ComparisonSerializer):
+    """ A product to reserve at a store for a customer, see OrderViewSet.reserve """
+    product = serializers.IntegerField(help_text='The product, not a set')
+    quantity = serializers.IntegerField(min_value=1, max_value=1000)
+    name = serializers.CharField(max_length=100, help_text='The customer\'s name')
+    phone = serializers.CharField(max_length=30, validators=[PhoneValidator()], help_text='The customer\'s phone, +7 and ten digits')
+    date = serializers.DateField(help_text='When the customer collects the product, kept in delivery_handing_date')
+    store = serializers.IntegerField(required=False, help_text='The store, needed only for an assistant of several stores')
+
+    def validate_product(self, value):
+        product = super().validate_product(value)
+        if ProductSet.objects.filter(declaration=product).exists():
+            raise serializers.ValidationError('Комплект нельзя зарезервировать, зарезервируйте его части')
+        return product
+
+    def validate_phone(self, value):
+        return ShopUserManager.normalize_phone(value)
+
+    def validate_date(self, value):
+        if value < timezone.localdate():
+            raise serializers.ValidationError('Дата резерва уже прошла')
+        return value

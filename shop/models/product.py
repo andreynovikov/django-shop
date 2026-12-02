@@ -467,8 +467,8 @@ class Product(models.Model):
     def get_stocks(cls, ids, integration=None, express=False):
         """
         Stock of the products, {id: stock}, counted in a few queries however many products there are. A product
-        has what its suppliers hold, less the items of orders in progress on the sites that sell from them, and
-        none when corrections or orders take more than they hold. The
+        has what its suppliers hold, less what reserved orders hold of each supplier and the items of orders in
+        progress on the sites that sell from them, and none when corrections or orders take more than they hold. The
         suppliers are the integration's or, without one, those that count in stock; with express, only those of them
         that count in express stock. A set has as many as its parts make whole, each part counted the same way.
         """
@@ -507,9 +507,13 @@ class Product(models.Model):
 
         held_by = defaultdict(set)  # of the suppliers that count, those with a stock row of the product
         sums = {}
+        # reserved orders hold stock of their supplier alone, never more than it has
+        reserved = Order.reserved_quantities(ids, list(count_in_stock))
         for product, supplier, quantity, correction in Stock.objects.filter(product__in=ids, supplier__in=list(count_in_stock)).values_list(
                 'product', 'supplier', 'quantity', 'correction'):
             held_by[product].add(supplier)
+            if (product, supplier) in reserved:
+                correction -= min(float(reserved[product, supplier]), max(quantity + correction, 0))
             quantities, corrections = sums.get(product, (0, 0))
             sums[product] = (quantities + quantity, corrections + correction)
         for product, (quantities, corrections) in sums.items():
@@ -529,7 +533,7 @@ class Product(models.Model):
         ordered = defaultdict(dict)
         for product, site, quantity in OrderItem.objects.filter(
             product__in=available,
-            order__status__in=[Order.STATUS_NEW, Order.STATUS_ACCEPTED, Order.STATUS_COLLECTING, Order.STATUS_COLLECTED, Order.STATUS_DELIVERED_SHOP, Order.STATUS_SENT],
+            order__status__in=Order.HOLDING_STATUSES,
         ).order_by().values('product', 'order__site').annotate(quantity=models.Sum('quantity')).values_list('product', 'order__site', 'quantity'):
             ordered[product][site] = quantity
         for product in available:

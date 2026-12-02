@@ -13,7 +13,7 @@ from unittest import mock
 import openpyxl
 
 from django.contrib.admin import helpers
-from django.contrib.auth.models import Permission
+from django.contrib.auth.models import Group, Permission
 from django.contrib.admin.sites import site as admin_site
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.contrib.sessions.backends.db import SessionStore
@@ -25,12 +25,13 @@ from django.test import RequestFactory, TestCase, override_settings
 from django.urls import path, resolve, reverse
 from django.utils import timezone
 
-from shop.models import Act, ActOrder, Box, Contractor, Courier, Integration, Manager, Order, OrderItem, ShopUser, \
-    Stock, Supplier
+from shop.admin.views import product_stock_view
+from shop.models import Act, ActOrder, Box, Contractor, Courier, Integration, Manager, Order, OrderItem, Product, ShopUser, \
+    Stock, Store, Supplier
 from sewingworld.models import SiteProfile
 
 from .clients import count_queries
-from .fixtures import add_marketplace_sites, add_product
+from .fixtures import add_city, add_marketplace_sites, add_product
 
 # The admin is served by a process of its own (ADMIN=True), its views and templates need its URLs
 urlpatterns = [path('admin/', admin_site.urls)]
@@ -713,3 +714,123 @@ class LockTests(Base):
         self.assertIsNone(other.lock_holder)
         html = self.admin.changelist_view(self.request(query={})).render().content.decode()
         self.assertEqual(html.count('ti-lock'), 1)
+
+
+class ReservationTests(Base):
+    """ Orders that store assistants reserve, see OrderViewSet.reserve(): they hold stock of their supplier alone """
+
+    def setUp(self):
+        super().setUp()
+        self.own = Supplier.objects.create(code='Ур', code1c='own', name='Свой склад', order=1, show_in_order=True)
+        self.shop = Supplier.objects.create(code='м1', code1c='m1', name='Склад магазина', order=2)
+        Stock.objects.create(product=self.machine, supplier=self.own, quantity=2)
+        Stock.objects.create(product=self.machine, supplier=self.shop, quantity=3)
+
+    def reservation(self, supplier=None, quantity=1):
+        return self.order((self.machine, quantity), status=Order.STATUS_RESERVED, reserve_supplier=supplier or self.shop)
+
+    def test_reservation_shows_the_stock_of_its_supplier(self):
+        reservation = self.reservation(quantity=2)
+        self.order((self.machine, 1))  # holds stock in general, not at the store
+        html = product_stock_view(self.machine, reservation)
+        self.assertIn('м1:&nbsp;3<a href="/admin/shop/order/?id__in=%d&amp;status=all" class="sw-c" style="--c: magenta" '
+                      'title="резерв">&minus;2</a><br/>' % reservation.pk, html)
+        self.assertNotIn('Ур:', html)
+        self.assertNotIn('Зак:', html)
+
+    def test_reservation_without_stock_at_its_supplier(self):
+        Stock.objects.filter(supplier=self.shop).delete()
+        self.assertIn('отсутствует', product_stock_view(self.machine, self.reservation()))
+
+    def test_other_orders_show_the_reservations_of_their_suppliers(self):
+        first, second = self.reservation(self.own), self.reservation(self.own, quantity=2)
+        self.reservation()  # of a supplier not shown in orders
+        order = self.order((self.machine, 1))
+        html = product_stock_view(self.machine, order)
+        self.assertIn('Ур:&nbsp;2<a href="/admin/shop/order/?id__in=%d,%d&amp;status=all" class="sw-c" style="--c: magenta" '
+                      'title="резерв">&minus;3</a><br/>' % (first.pk, second.pk), html)
+        self.assertNotIn('м1:', html)
+        self.assertNotIn('Зак:', html)  # reservations are not orders in progress
+
+    def test_supplier_of_the_reservation_in_its_form(self):
+        def fields(order):
+            return [field for name, options in self.admin.get_fieldsets(self.request(query={}), order)
+                    for row in options['fields'] for field in ([row] if isinstance(row, str) else row)]
+
+        reservation = self.reservation()
+        self.assertIn('reserve_supplier', fields(reservation))
+        self.assertIn('reserve_supplier', self.admin.get_readonly_fields(self.request(query={}), reservation))
+        self.assertNotIn('reserve_supplier', fields(self.order()))
+
+    def test_list_shows_reservations_in_work(self):
+        reservation = self.reservation()
+        self.order(status=Order.STATUS_DONE)
+        cl = self.admin.changelist_view(self.request(query={})).context_data['cl']
+        self.assertEqual([order.pk for order in cl.result_list], [reservation.pk])
+        self.assertIn('--c: magenta', self.admin.colored_status(reservation))
+
+    def test_clearing_a_reservation_counts_the_stock_again(self):
+        reservation = self.reservation()
+
+        def num_after(**changes):
+            Product.objects.filter(pk=self.machine.pk).update(num=5)
+            for field, value in changes.items():
+                setattr(reservation, field, value)
+            reservation.save()
+            return Product.objects.get(pk=self.machine.pk).num
+
+        self.assertEqual(num_after(manager_comment='Перезвонить'), 5)
+        self.assertEqual(num_after(status=Order.STATUS_CANCELED), -1)
+        self.assertEqual(num_after(status=Order.STATUS_RESERVED), -1)  # reserved again
+
+    @mock.patch('shop.signals.notify_manager_telegram')
+    @mock.patch('shop.signals.notify_manager')
+    def test_managers_hear_of_new_orders_and_reservations_once(self, mail, post):
+        reservation = self.reservation()
+        order = self.order()
+        self.assertEqual((mail.apply_async_on_commit.call_count, post.apply_async_on_commit.call_count), (2, 2))
+        for status in (Order.STATUS_ACCEPTED, Order.STATUS_WAITING, Order.STATUS_RESERVED):
+            for changed in (reservation, order):
+                changed.status = status
+                changed.save()
+        self.assertEqual((mail.apply_async_on_commit.call_count, post.apply_async_on_commit.call_count), (2, 2))
+
+    @mock.patch('shop.signals.notify_user_order_delivered_shop')
+    def test_customer_hears_the_reservation_is_ready_to_pick_up_once(self, ready):
+        [store] = Store.objects.bulk_create([Store(city=add_city(), site=self.site, supplier=self.shop, address='Ленина, 1', name='Магазин')])
+        reservation = self.order((self.machine, 1), status=Order.STATUS_RESERVED, reserve_supplier=self.shop, store=store)
+        self.reservation()  # without a store, as no reservation is made
+        ready.delay_on_commit.assert_called_once_with(reservation.id)
+        for status in (Order.STATUS_ACCEPTED, Order.STATUS_RESERVED):
+            reservation.status = status
+            reservation.save()
+        ready.delay_on_commit.assert_called_once_with(reservation.id)
+
+
+@override_settings(ROOT_URLCONF=__name__)
+class StoreAssistantTests(TestCase):
+    """ The assistants of a store, chosen in its admin among the holders of the role """
+
+    def test_choices_are_the_holders_of_the_role(self):
+        role = Permission.objects.get(codename='store_assistant')
+        direct = ShopUser.objects.create(phone='+79160000001', name='Мария')
+        direct.user_permissions.add(role)
+        group = Group.objects.create(name='Продавцы магазинов')
+        group.permissions.add(role)
+        member = ShopUser.objects.create(phone='+79160000002', name='Иван')
+        member.groups.add(group)
+        former = ShopUser.objects.create(phone='+79160000003', name='Пётр')  # lost the role, still at the store
+        ShopUser.objects.create(phone='+79160000004', name='Покупатель')
+        [store] = Store.objects.bulk_create([Store(city=add_city(), site=Site.objects.get_current(), address='Ленина, 1', name='Магазин')])
+        store.assistants.add(former)
+        admin = admin_site._registry[Store]
+        field = Store._meta.get_field('assistants')
+
+        request = RequestFactory().get('/')
+        request.user = ShopUser.objects.create(phone='+79990000000', is_staff=True, is_superuser=True)
+        request.resolver_match = resolve(reverse('admin:shop_store_change', args=[store.pk]))
+        self.assertEqual(list(admin.formfield_for_manytomany(field, request).queryset), [member, direct, former])
+        request.resolver_match = resolve(reverse('admin:shop_store_add'))
+        self.assertEqual(list(admin.formfield_for_manytomany(field, request).queryset), [member, direct])
+        self.assertEqual(admin.formfield_for_foreignkey(Store._meta.get_field('supplier'), request).widget.__class__.__name__,
+                         'AutocompleteSelect')

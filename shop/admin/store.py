@@ -1,4 +1,4 @@
-from django.db.models import ImageField
+from django.db.models import ImageField, Q
 from django.conf import settings
 from django.contrib import admin
 from django.template.response import TemplateResponse
@@ -7,7 +7,7 @@ from django.urls import path
 from adminsortable2.admin import SortableAdminBase, SortableInlineAdminMixin
 from more_admin_filters import RelatedDropdownFilter
 
-from shop.models import Store, StoreImage
+from shop.models import ShopUser, Store, StoreImage
 from .widgets import ImageWidget
 from .forms import StoreAdminForm
 from .views import check_permission
@@ -35,6 +35,20 @@ class StoreAdmin(SortableAdminBase, admin.ModelAdmin):
     ordering = ['city', 'address']
     form = StoreAdminForm
     inlines = [StoreImageInline]
+    autocomplete_fields = ['supplier']
+    filter_horizontal = ['assistants']
+
+    def formfield_for_manytomany(self, db_field, request, **kwargs):
+        if db_field.name == 'assistants':
+            # Holders of the role, not every customer, and those already chosen, who would be dropped on save once
+            # they lose it
+            holders = Q(user_permissions__codename='store_assistant') | Q(groups__permissions__codename='store_assistant')
+            object_id = str(request.resolver_match.kwargs.get('object_id', '')) if request.resolver_match else ''
+            if object_id.isascii() and object_id.isdigit():
+                holders |= Q(assisted_stores__pk=object_id)
+            kwargs['queryset'] = ShopUser.objects.filter(
+                pk__in=ShopUser.objects.filter(holders).values('pk')).order_by('name', 'phone')
+        return super().formfield_for_manytomany(db_field, request, **kwargs)
 
     def view_on_site(self, obj):
         prefix = SHOP_INFO.get('url_prefix', '')

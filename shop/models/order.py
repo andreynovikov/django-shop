@@ -97,6 +97,7 @@ class Order(models.Model):
     STATUS_NEW = 0x0
     STATUS_ACCEPTED = 0x00000001
     STATUS_WAITING = 0x00000002
+    STATUS_RESERVED = 0x00000003
     STATUS_COLLECTING = 0x00000004
     STATUS_CANCELED = 0x00000008
     STATUS_FROZEN = 0x00000010
@@ -117,6 +118,7 @@ class Order(models.Model):
         (STATUS_NEW, 'новый заказ'),
         (STATUS_ACCEPTED, 'принят в работу'),
         (STATUS_WAITING, 'ожидает подтверждения'),
+        (STATUS_RESERVED, 'в резерве'),
         (STATUS_COLLECTING, 'комплектуется'),
         (STATUS_CANCELED, 'отменен'),
         (STATUS_FROZEN, 'заморожен'),
@@ -138,6 +140,7 @@ class Order(models.Model):
         STATUS_NEW: 'red',
         STATUS_ACCEPTED: 'orange',
         STATUS_WAITING: 'gray',
+        STATUS_RESERVED: 'magenta',
         STATUS_COLLECTING: 'green',
         STATUS_CANCELED: '#d63384',  # pink that reads on white
         STATUS_FROZEN: 'lightblue',
@@ -155,6 +158,9 @@ class Order(models.Model):
         STATUS_DONE: 'gray',
         STATUS_FINISHED: 'gray',
     }
+    # Orders in progress that hold stock of the suppliers that count in it, see Product.get_stocks(). A reserved order
+    # holds stock of its reserve_supplier alone, see reserved_quantities().
+    HOLDING_STATUSES = (STATUS_NEW, STATUS_ACCEPTED, STATUS_COLLECTING, STATUS_COLLECTED, STATUS_DELIVERED_SHOP, STATUS_SENT)
     # order
     comment = models.TextField('комментарий', blank=True)
     shop_name = models.CharField('магазин', max_length=20, blank=True)
@@ -187,6 +193,9 @@ class Order(models.Model):
     wiring_date = models.DateField('дата проводки', blank=True, null=True)
     courier = models.ForeignKey(Courier, verbose_name='курьер', blank=True, null=True, on_delete=models.SET_NULL)
     store = models.ForeignKey(Store, verbose_name='магазин самовывоза', blank=True, null=True, on_delete=models.PROTECT)
+    # The supplier whose stock a reserved order holds, the store's at the time of the reservation, see OrderViewSet.reserve()
+    reserve_supplier = models.ForeignKey(Supplier, verbose_name='склад резерва', related_name='reserved_orders', blank=True, null=True,
+                                         on_delete=models.PROTECT)
     utm_source = models.CharField(max_length=20, blank=True)
     # user
     user = models.ForeignKey(ShopUser, verbose_name='покупатель', related_name='orders', on_delete=models.PROTECT)
@@ -305,7 +314,7 @@ class Order(models.Model):
             order.buyer = integration.buyer
             order.wirehouse = integration.wirehouse
         if order.seller is None:
-            order.seller = Contractor.objects.filter(pk=config.sw_default_seller).first()
+            order.seller = Order.default_seller()
         order.save()
 
         wholesale = order.site.profile.wholesale
@@ -397,6 +406,23 @@ class Order(models.Model):
                         i.product_price = item_price
                         i.save()
         return order
+
+    @staticmethod
+    def default_seller():
+        """ The 1C seller of orders that no integration supplies one for """
+        return Contractor.objects.filter(pk=config.sw_default_seller).first()
+
+    @staticmethod
+    def reserved_quantities(products, suppliers=None):
+        """
+        What reserved orders hold of the products, {(product id, supplier id): quantity}, of the given suppliers or all
+        of them, in one query
+        """
+        items = OrderItem.objects.filter(order__status=Order.STATUS_RESERVED, order__reserve_supplier__isnull=False, product__in=products)
+        if suppliers is not None:
+            items = items.filter(order__reserve_supplier__in=suppliers)
+        rows = items.order_by().values('product', 'order__reserve_supplier').annotate(quantity=models.Sum('quantity'))
+        return {(row['product'], row['order__reserve_supplier']): row['quantity'] for row in rows}
 
     def __str__(self):
         return "%s от %s" % (self.id, date_format(timezone.localtime(self.created), "DATETIME_FORMAT"))

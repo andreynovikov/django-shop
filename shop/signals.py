@@ -50,7 +50,16 @@ def order_saved(sender, **kwargs):
     order = kwargs['instance']
 
     if order.tracker.has_changed('status'):
-        if not order.status:  # new order
+        # A reservation holds stock of its supplier alone (Product.get_stocks()), so taking it or releasing it changes
+        # the stock of its products, which is counted again. A new one has no items yet; they reset it themselves.
+        if not kwargs.get('created') and Order.STATUS_RESERVED in (order.status, order.tracker.previous('status')):
+            products = list(Product.objects.filter(pk__in=order.items.values('product')).only('num'))
+            revalidate_stock({product.pk: product.num for product in products})
+            for product in products:
+                product.save_stock(-1)
+
+        # a new order, or a reservation, which a store assistant makes in that status (OrderViewSet.reserve())
+        if order.status == Order.STATUS_NEW or (kwargs.get('created') and order.status == Order.STATUS_RESERVED):
             if order.delivery == Order.DELIVERY_EXPRESS:
                 for phone in manager_phones(order.site, order.integration):
                     notify_manager_sms.apply_async_on_commit((order.id, phone), priority=PRIORITY_HIGH)
@@ -83,7 +92,8 @@ def order_saved(sender, **kwargs):
             if order.payment == Order.PAYMENT_CARD or order.payment == Order.PAYMENT_TRANSFER:
                 notify_user_order_collected.delay_on_commit(order.id)
 
-        if order.status == Order.STATUS_DELIVERED_SHOP and order.store:
+        # ready to pick up: delivered to the store, or reserved there by a store assistant (OrderViewSet.reserve())
+        if order.store_id and (order.status == Order.STATUS_DELIVERED_SHOP or (kwargs.get('created') and order.status == Order.STATUS_RESERVED)):
             notify_user_order_delivered_shop.delay_on_commit(order.id)
 
         if order.status == Order.STATUS_DELIVERED:

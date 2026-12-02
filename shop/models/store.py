@@ -2,7 +2,7 @@ from django.contrib.sites.models import Site
 from django.db import models
 from django.urls import reverse
 
-from . import City, Supplier
+from . import City, ShopUser, Supplier
 
 __all__ = ['Store', 'StoreImage']
 
@@ -11,6 +11,8 @@ class Store(models.Model):
     city = models.ForeignKey(City, verbose_name='город', on_delete=models.PROTECT)
     site = models.ForeignKey(Site, verbose_name='сайт', on_delete=models.PROTECT)
     supplier = models.ForeignKey(Supplier, verbose_name='склад', related_name='stores', blank=True, null=True, on_delete=models.SET_NULL)
+    # Holders of the store_assistant permission who reserve products of the store's supplier, see OrderViewSet.reserve()
+    assistants = models.ManyToManyField(ShopUser, verbose_name='продавцы', related_name='assisted_stores', blank=True)
     address = models.CharField('адрес', max_length=255)
     phone = models.CharField('телефон', max_length=100, blank=True)
     name = models.CharField('название', max_length=100)

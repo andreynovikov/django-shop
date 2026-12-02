@@ -10,7 +10,7 @@ from rest_framework.response import Response
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema, OpenApiParameter
 
-from shop.models import Category, ProductKind, Product, ProductSet, Stock, Basket, Store
+from shop.models import Category, ProductKind, Product, ProductSet, Stock, Basket, Order, Store
 
 from sewingworld.filters import ProductFilterSet
 from sewingworld.serializers.catalog import CategoryTreeSerializer, CategorySerializer, ProductSerializer, \
@@ -194,10 +194,12 @@ class ProductViewSet(viewsets.ReadOnlyModelViewSet):
         product = self.get_object()
         parts = list(ProductSet.objects.filter(declaration=product))
         stores = Store.objects.filter(enabled=True).select_related('city__country').order_by('city__country__ename', 'city__name')
-        # what each supplier has of the product, or of each part of a set, read at once
+        # what each supplier has of the product, or of each part of a set, read at once, less what reserved orders hold
+        products = [item.constituent_id for item in parts] if parts else [product.pk]
+        reserved = Order.reserved_quantities(products)
         stocks = {
-            (stock.product_id, stock.supplier_id): stock.quantity + stock.correction
-            for stock in Stock.objects.filter(product__in=[item.constituent_id for item in parts] if parts else [product.pk])
+            (stock.product_id, stock.supplier_id): stock.quantity + stock.correction - reserved.get((stock.product_id, stock.supplier_id), 0)
+            for stock in Stock.objects.filter(product__in=products)
         }
         if not parts:  # stores of the suppliers that have it
             stores = stores.filter(supplier__in=[supplier for _, supplier in stocks])

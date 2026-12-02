@@ -35,7 +35,7 @@ class StoreListSerializer(NonNullModelSerializer):
 
     class Meta:
         model = Store
-        exclude = ('site', 'supplier', 'enabled')
+        exclude = ('site', 'supplier', 'enabled', 'assistants')
 
     def get_phones(self, obj) -> list[str] | None:
         if not obj.phone:

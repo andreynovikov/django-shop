@@ -32,11 +32,16 @@ class StockTests(TestCase):
         integration.suppliers.set(suppliers)
         return integration
 
-    def order(self, site, *items, status=Order.STATUS_ACCEPTED):
+    def order(self, site, *items, status=Order.STATUS_ACCEPTED, **fields):
         """ An order on the site with (product, quantity) items, made without save() and its signals """
         user, _ = ShopUser.objects.get_or_create(phone='+79160000001')
-        [order] = Order.objects.bulk_create([Order(user=user, site=site, status=status)])
+        [order] = Order.objects.bulk_create([Order(user=user, site=site, status=status, **fields)])
         OrderItem.objects.bulk_create(OrderItem(order=order, product=product, quantity=quantity) for product, quantity in items)
+
+    def reserve(self, supplier, *items, status=Order.STATUS_RESERVED):
+        """ A store's reservation of the supplier's stock, on a site of its own: the site doesn't matter """
+        site, _ = Site.objects.get_or_create(domain='store.ru', defaults={'name': 'Магазин'})
+        self.order(site, *items, status=status, reserve_supplier=supplier)
 
     def test_stock_of_the_suppliers_that_count(self):
         self.stock(self.machine, self.counted, 3, correction=-1)
@@ -123,12 +128,50 @@ class StockTests(TestCase):
         marketplace.suppliers.add(self.counted)
         self.assertEqual(bundle.get_stock(integration=marketplace), 3)
 
+    def test_reservations_hold_stock_of_their_supplier(self):
+        store = Supplier.objects.create(code='m1', code1c='m1', name='Магазин', order=3, count_in_stock=Supplier.COUNT_STOCK)
+        self.stock(self.machine, self.counted, 3)
+        self.stock(self.machine, store, 2)
+        self.reserve(store, (self.machine, 1))
+        self.reserve(store, (self.machine, 5), status=Order.STATUS_DONE)  # cleared
+        self.assertEqual(self.machine.get_stock(), 4)
+        self.reserve(store, (self.machine, 4))  # more than the store has: nothing of the other supplier
+        self.assertEqual(self.machine.get_stock(), 3)
+
+    def test_reservations_of_suppliers_that_do_not_count(self):
+        self.stock(self.machine, self.counted, 3)
+        self.stock(self.machine, self.on_request, 2)
+        self.reserve(self.on_request, (self.machine, 2))
+        self.assertEqual(self.machine.get_stock(), 3)
+
+    def test_reservations_hold_stock_after_the_orders(self):
+        self.stock(self.machine, self.counted, 5, correction=-1)
+        self.order(Site.objects.get_current(), (self.machine, 1))
+        self.reserve(self.counted, (self.machine, 2))
+        self.assertEqual(self.machine.get_stock(), 1)
+
+    def test_reservations_hold_stock_of_the_integrations_supplier(self):
+        self.stock(self.machine, self.on_request, 3)
+        marketplace = self.integration('ozon.ru', self.on_request)
+        self.reserve(self.on_request, (self.machine, 1))
+        self.assertEqual(self.machine.get_stock(integration=marketplace), 2)
+
+    def test_set_of_reserved_parts(self):
+        table, bundle = add_product(2), add_product(3)
+        ProductSet.objects.create(declaration=bundle, constituent=self.machine)
+        ProductSet.objects.create(declaration=bundle, constituent=table)
+        self.stock(self.machine, self.counted, 2)
+        self.stock(table, self.counted, 2)
+        self.reserve(self.counted, (table, 1))
+        self.assertEqual(bundle.get_stock(), 1)
+
     def test_more_products_take_no_more_queries(self):
         products = [self.machine, *(add_product(pk) for pk in range(2, 7))]
         bundles = [add_product(pk) for pk in (7, 8)]
         for product in products:
-            self.stock(product, self.counted, 5)
+            self.stock(product, self.counted, 6)
             self.order(Site.objects.get_current(), (product, 1))
+            self.reserve(self.counted, (product, 1))
         for bundle, part in zip(bundles, products):
             ProductSet.objects.create(declaration=bundle, constituent=part)
 

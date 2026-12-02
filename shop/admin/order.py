@@ -284,7 +284,7 @@ class OrderAdmin(admin.ModelAdmin):
     # what the columns read of each order, the site's profile and the integration for its title, the terminals for its receipt;
     # the items for its total and the seller's terminals are prefetched
     list_select_related = ['site__profile', 'user', 'manager', 'owner', 'integration', 'courier__pos_terminal', 'seller']
-    readonly_fields = ['id', 'shop_name', 'credit_notice', 'total', 'delivery_barcode', 'products_price', 'created', 'link_to_user', 'link_to_orders', 'user_bonuses', 'pos_status',
+    readonly_fields = ['id', 'reserve_supplier', 'shop_name', 'credit_notice', 'total', 'delivery_barcode', 'products_price', 'created', 'link_to_user', 'link_to_orders', 'user_bonuses', 'pos_status',
                        'delivery_size_length', 'delivery_size_width', 'delivery_size_height']  # these fields are disabled for massadmin
     list_filter = [OrderStatusListFilter, ('site', RelatedDropdownFilter), ('integration', OrderIntegrationFilter), ('created', PastDateRangeFilter),
                    ('seller', RelatedDropdownFilter), ('payment', ChoicesDropdownFilter), ('paid', BooleanDropdownFilter), OrderDeliveryListFilter,
@@ -324,7 +324,10 @@ class OrderAdmin(admin.ModelAdmin):
             if obj.meta is not None and obj.meta.get('barcode'):
                 fieldsets[0][1]['fields'][3].append('delivery_barcode')
         else:
-            fieldsets[0][1]['fields'].append('store')
+            if obj and obj.status == Order.STATUS_RESERVED:  # the supplier whose stock the reservation holds
+                fieldsets[0][1]['fields'].append(['store', 'reserve_supplier'])
+            else:
+                fieldsets[0][1]['fields'].append('store')
             fieldsets[0][1]['fields'][0].append('credit_notice')
             fieldsets[0][1]['fields'][1].append('courier')
             fieldsets[0][1]['fields'][5].extend(('delivery_time_from', 'delivery_time_till'))

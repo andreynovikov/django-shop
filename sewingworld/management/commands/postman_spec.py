@@ -73,6 +73,8 @@ SIDE_EFFECTS = {
     ('put', '/orders/{id}/'): 'changes a real order.',
     ('patch', '/orders/{id}/'): 'changes a real order.',
     ('post', '/orders/preorder/'): 'registers a real order (a stock arrival request) for the product.',
+    ('post', '/orders/reserve/'): "reserves the product of the store assistant's store in a real order of the customer's "
+                                  'account, created for a new phone; managers are notified, and the customer gets an SMS.',
     ('post', '/orders/{id}/pay/'): 'creates a YooKassa payment for the order.',
     ('post', '/serials/'): 'registers a serial number to the account.',
     ('post', '/baskets/clear/'): 'deletes the basket of a signed link, whichever session it is in.',
@@ -117,6 +119,7 @@ BODY_EXAMPLES = {
     ('post', '/comparisons/add/'): {'product': '{{productId}}'},
     ('post', '/comparisons/remove/'): {'product': '{{productId}}'},
     ('post', '/orders/preorder/'): {'product': '{{productId}}'},
+    ('post', '/orders/reserve/'): {'product': '{{productId}}', 'quantity': 1, 'name': '', 'phone': '{{phone}}', 'date': ''},
     ('post', '/orders/{id}/pay/'): {'return_url': '{{origin}}/user/orders/'},
     ('patch', '/orders/{id}/'): {'comment': ''},
     ('post', '/serials/'): {'number': '{{serialNumber}}'},

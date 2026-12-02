@@ -67,24 +67,32 @@ class IsSuperUser(BasePermission):
 # Permissions to read every account or every order through the API, see reads_all()
 READ_USERS = 'shop.api_read_users'
 READ_ORDERS = 'shop.api_read_orders'
+# The role of a store assistant, who reserves products of the store, see OrderViewSet.reserve()
+STORE_ASSISTANT = 'shop.store_assistant'
+API_PERMISSIONS = (READ_USERS, READ_ORDERS, STORE_ASSISTANT)
 
 
-def reads_all(request, perm):
+def holds_api_permission(request, perm):
     """
-    Whether the caller may read every record of a kind: perm (READ_USERS or READ_ORDERS), given to the account or one
-    of its groups. Unlike has_perm(), it is not implied by is_superuser, so that an admin's token doesn't open the
-    customers to whoever gets hold of it.
+    Whether the caller holds perm, one of API_PERMISSIONS, given to the account or one of its groups. Unlike
+    has_perm(), it is not implied by is_superuser, so that an admin's token doesn't open the customers to whoever gets
+    hold of it.
     """
     user = request.user
     if not (user and user.is_authenticated and user.is_active):
         return False
-    if not hasattr(user, '_reads_all'):  # asked several times a request, by the permission, queryset and serializer
-        user._reads_all = {
+    if not hasattr(user, '_api_permissions'):  # asked several times a request, by the permission, queryset and serializer
+        user._api_permissions = {
             f'{app_label}.{codename}' for app_label, codename in Permission.objects.filter(
-                Q(user=user) | Q(group__user=user), codename__in=('api_read_users', 'api_read_orders'),
+                Q(user=user) | Q(group__user=user), codename__in=[perm.split('.')[1] for perm in API_PERMISSIONS],
             ).values_list('content_type__app_label', 'codename')
         }
-    return perm in user._reads_all
+    return perm in user._api_permissions
+
+
+def reads_all(request, perm):
+    """ Whether the caller may read every record of a kind: holds perm, READ_USERS or READ_ORDERS """
+    return holds_api_permission(request, perm)
 
 
 class ReadsAllUsers(BasePermission):

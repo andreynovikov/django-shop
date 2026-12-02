@@ -135,6 +135,7 @@ class StoreTests(Base):
         self.assertEqual(data['city']['name'], 'Москва')
         self.assertEqual([(image['image'], image['image_width']) for image in data['images']], [('http://testserver/media/stores/moscow.jpg', 800)])
         self.assertEqual(self.get(f'stores/{Store.objects.get(name="Закрыт").id}/').status_code, 404)
+        self.assertFalse({'site', 'supplier', 'enabled', 'assistants'} & set(data))  # nothing of the shop's own
         self.assertEqual(self.get(f'stores/{Store.objects.get(name="Чужой").id}/').status_code, 404)
 
 

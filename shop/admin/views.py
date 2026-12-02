@@ -1,6 +1,7 @@
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
-from django.db.models import Prefetch, prefetch_related_objects
+from django.contrib.postgres.aggregates import ArrayAgg
+from django.db.models import OuterRef, Prefetch, Subquery, Sum, prefetch_related_objects
 from django.core.exceptions import PermissionDenied
 from django.http import Http404, HttpResponseRedirect
 from django.template.defaultfilters import floatformat
@@ -52,50 +53,75 @@ def join_html(parts, separator=''):
     return format_html_join(mark_safe(separator), '{}', ((part,) for part in parts))
 
 
+# What reserved orders hold of a stock row's supplier: their quantity and ids, see Order.reserved_quantities()
+RESERVED_ITEMS = OrderItem.objects.filter(
+    order__status=Order.STATUS_RESERVED, product=OuterRef('product'), order__reserve_supplier=OuterRef('supplier'),
+).order_by().values('product')
 # What product_stock_view() reads of a product. A list prefetches them for all its products, see ProductChangeList.
-STOCK_PREFETCH = (Prefetch('stock_items', queryset=Stock.objects.select_related('supplier')), 'set_constituents')
+STOCK_PREFETCH = (
+    Prefetch('stock_items', queryset=Stock.objects.select_related('supplier').annotate(
+        reserved=Subquery(RESERVED_ITEMS.annotate(total=Sum('quantity')).values('total')),
+        reserved_orders=Subquery(RESERVED_ITEMS.annotate(ids=ArrayAgg('order_id', distinct=True, order_by='order_id')).values('ids')),
+    )),
+    'set_constituents',
+)
+
+
+def changelist_link(order_ids):
+    """ The order list of these orders, whatever their status """
+    return f"{reverse('admin:shop_order_changelist')}?id__in={','.join(map(str, order_ids))}&status=all"
+
+
+def stock_row(stock):
+    """ HTML of a supplier's stock: its quantity, correction and what reserved orders hold, linked to them """
+    quantity = floatformat(stock.quantity)
+    if stock.quantity == 0:
+        quantity = format_html('<span style="color: var(--error-fg)">{}</span>', quantity)
+    correction = ''
+    if stock.correction != 0.0:
+        added = stock.correction > 0.0
+        correction = format_html('<span class="sw-c" style="--c: {}" title="{}">{}{}</span>', '#090' if added else 'var(--error-fg)',
+                                 stock.reason, '+' if added else '', floatformat(stock.correction))
+    reserved = ''
+    if getattr(stock, 'reserved', None):
+        reserved = format_html('<a href="{}" class="sw-c" style="--c: magenta" title="резерв">&minus;{}</a>',
+                               changelist_link(stock.reserved_orders), floatformat(stock.reserved))
+    return format_html('{}:&nbsp;{}{}{}<br/>', stock.supplier.code, quantity, correction, reserved)
 
 
 def product_stock_view(product, order=None):
     """
-    HTML of the product's stock for the admin: the quantity and correction at each supplier shown in orders, and in
-    an order, how many other orders in progress hold the product, linked. A set shows the stock counted.
+    HTML of the product's stock for the admin: the quantity, correction and reservations at each supplier shown in
+    orders, and in an order, how many other orders in progress hold the product, linked. A reserved order shows
+    its own supplier alone, as the reservation holds nothing else. A set shows the stock counted.
     """
     prefetch_related_objects([product], *STOCK_PREFETCH)  # nothing more when a list prefetched them
     parts = []
     if not product.set_constituents.all():
-        stocks = sorted((stock for stock in product.stock_items.all() if stock.supplier.show_in_order),
-                        key=lambda stock: (stock.supplier.order, stock.supplier.pk))
+        reserved = order is not None and order.status == Order.STATUS_RESERVED and order.reserve_supplier_id is not None
+        if reserved:
+            stocks = [stock for stock in product.stock_items.all() if stock.supplier_id == order.reserve_supplier_id]
+        else:
+            stocks = sorted((stock for stock in product.stock_items.all() if stock.supplier.show_in_order),
+                            key=lambda stock: (stock.supplier.order, stock.supplier.pk))
         if stocks:
             if order is None:
                 parts.append(format_html('<span style="color: var(--link-hover-color)">{}</span><br/>', floatformat(product.num)))
-            for stock in stocks:
-                supplier = stock.supplier
-                quantity = floatformat(stock.quantity)
-                if stock.quantity == 0:
-                    quantity = format_html('<span style="color: var(--error-fg)">{}</span>', quantity)
-                correction = ''
-                if stock.correction != 0.0:
-                    added = stock.correction > 0.0
-                    correction = format_html('<span class="sw-c" style="--c: {}" title="{}">{}{}</span>', '#090' if added else 'var(--error-fg)',
-                                             stock.reason, '+' if added else '', floatformat(stock.correction))
-                parts.append(format_html('{}:&nbsp;{}{}<br/>', supplier.code, quantity, correction))
+            parts.extend(stock_row(stock) for stock in stocks)
         else:
             parts.append(mark_safe('<span style="color: var(--error-fg)">отсутствует</span><br/>'))
-        if order:
+        if order and not reserved:
             items = OrderItem.objects.filter(
                 product=product,
-                # the statuses that hold stock, as in Product.get_stocks()
-                order__status__in=[Order.STATUS_NEW, Order.STATUS_ACCEPTED, Order.STATUS_COLLECTING, Order.STATUS_COLLECTED, Order.STATUS_DELIVERED_SHOP, Order.STATUS_SENT]
+                order__status__in=Order.HOLDING_STATUSES,  # as in Product.get_stocks()
             ).exclude(order=order).values_list('order_id', 'quantity')
             if items:
                 ordered = 0
-                ids = [str(order.id)]
+                ids = [order.id]
                 for order_id, quantity in items:
-                    ids.append(str(order_id))
+                    ids.append(order_id)
                     ordered = ordered + quantity
-                url = '%s?id__in=%s&status=all' % (reverse("admin:shop_order_changelist"), ','.join(ids))
-                parts.append(format_html('<a href="{}" style="color: var(--link-hover-color)">Зак:&nbsp;{}<br/></a>', url, floatformat(ordered)))
+                parts.append(format_html('<a href="{}" style="color: var(--link-hover-color)">Зак:&nbsp;{}<br/></a>', changelist_link(ids), floatformat(ordered)))
     else:
         parts.append(floatformat(product.instock))
     return join_html(parts)

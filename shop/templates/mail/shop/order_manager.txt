@@ -1,6 +1,7 @@
 Заказ №{{ order.id }}
 Дата: {{ order.created|date:"j.m.Y" }}
-
+{% if order.status == order.STATUS_RESERVED %}{{ order.manager_comment }}{% if order.delivery_handing_date %}, до {{ order.delivery_handing_date|date:"j.m.Y" }}{% endif %}
+{% endif %}
 Покупатель:
       {{ order.name }}
       {{ order.phone }}
