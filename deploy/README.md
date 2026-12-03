@@ -1217,7 +1217,9 @@ sudo -u postgres createuser --createdb restic-rest-server  # for restore tests
 
 Set `/etc/default/restic-rest-server` as follows and run `systemctl restart restic-rest-server`. The TLS
 certificate is for the host name and must be readable by `restic-rest-server`. A self-signed one does, valid for
-ten years, as the production server trusts it by `RESTIC_CACERT`:
+ten years, as the production server trusts it by `RESTIC_CACERT`. The `backup_host` role creates it when there is
+none, for `backup_host_certificate_name` (the host's inventory name by default), and keeps one that is there. By
+hand:
 
 ```sh
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 \

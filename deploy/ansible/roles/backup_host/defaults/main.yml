@@ -11,6 +11,10 @@ backup_host_alert_email: ""
 # Users who read the logs without sudo, as members of adm. They must exist, the role doesn't create them.
 backup_host_adm_users: []
 
+# The name of the self-signed TLS certificate that the role creates, the one in the production server's
+# RESTIC_REPOSITORY
+backup_host_certificate_name: "{{ inventory_hostname }}"
+
 # false skips the firewall, where another one filters the traffic
 backup_host_firewall: true
 # The port sshd listens on, open to everyone. A router in front may forward another port to it.

@@ -111,9 +111,15 @@ Then build new images, with a push or by re-running the last push's workflow, if
 ## What is left to do by hand
 
 - each user's OTP codes (`google-authenticator`), see "Two factor authentication";
-- the uploaded files in `media/` of a new server, see the quick setup;
+- Grafana, installed from its Debian repository, see "Grafana" in [deploy/README.md](../README.md#grafana). The
+  `grafana` tag provisions its configuration once it is there. Its users, permissions, silences and annotations live
+  in `/var/lib/grafana/grafana.db`: copy it from the old server or set them up again;
 - outside the server: the database server's allowed addresses, DNS, and GitHub's settings when they change;
-- the backup host, whose repository password then goes into the vault.
+- the backup host's disk for `/srv/restic`, and the backup host's secrets in the vaults, see
+  [New backup host](#new-backup-host).
+
+The uploaded files in `media/` of a new server come back from the backups by themselves, once the backup host lets
+the server in, see "Uploaded files" in the quick setup of [deploy/README.md](../README.md#uploaded-files).
 
 PostgreSQL runs on a separate server.
 
@@ -284,8 +290,10 @@ as `backup_host_ssh_port` if it isn't 22. Over a slow link, raise `ansible_timeo
 ansible-playbook -i inventory.yml site.yml --limit backup.example.ru -K -J
 ```
 
-restic-rest-server starts once its TLS certificate is in place, see "Backup host" in
-[deploy/README.md](../README.md#backup-host). Run the playbook again after adding it.
+The run creates a self-signed TLS certificate for restic-rest-server, valid for ten years, with the host's name in
+the inventory. If the production server reaches it by another name, the one in `RESTIC_REPOSITORY`, set it as
+`backup_host_certificate_name` before the first run. A certificate that is there is kept, see "Backup host" in
+[deploy/README.md](../README.md#backup-host). The production server's run copies it, or takes `vault_restic_cacert`.
 
 Then save the repository password in the password manager, and in `vault_restic_password` of the vault. Without it
 the backups cannot be read:

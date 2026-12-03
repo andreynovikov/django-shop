@@ -141,26 +141,31 @@
     mode: "0644"
   notify: Restart restic-rest-server
 
-# The TLS certificate for the host name is put there by hand.
-- name: Check the TLS certificate
-  ansible.builtin.stat:
-    path: /etc/restic-rest-server/{{ item }}
-  loop:
-    - cert.pem
-    - key.pem
-  register: rest_server_certificates
+# A self-signed certificate for ten years, which the production server trusts by RESTIC_CACERT, its copy of
+# cert.pem. One that is there, such as a CA's put there by hand, is kept.
+- name: Create the TLS certificate
+  ansible.builtin.shell:
+    cmd: >-
+      umask 077 &&
+      openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650
+      -subj "/CN={{ backup_host_certificate_name }}" -addext "subjectAltName=DNS:{{ backup_host_certificate_name }}"
+      -keyout key.pem -out cert.pem && chmod 644 cert.pem
+    chdir: /etc/restic-rest-server
+    creates: /etc/restic-rest-server/cert.pem
+  notify: Restart restic-rest-server
+
+- name: Let restic-rest-server read the TLS key
+  ansible.builtin.file:
+    path: /etc/restic-rest-server/key.pem
+    owner: root
+    group: restic-rest-server
+    mode: "0640"
 
 - name: Start restic-rest-server
   ansible.builtin.systemd_service:
     name: restic-rest-server
     enabled: true
     state: started
-  when: rest_server_certificates.results | map(attribute='stat.exists') is all
-
-- name: Warn about the missing TLS certificate
-  ansible.builtin.debug:
-    msg: restic-rest-server is not started, put cert.pem and key.pem into /etc/restic-rest-server
-  when: rest_server_certificates.results | map(attribute='stat.exists') is not all
 
 - name: Create /usr/local/lib/db-backup
   ansible.builtin.file:
