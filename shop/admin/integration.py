@@ -96,7 +96,6 @@ class HealthCheckAdmin(admin.ModelAdmin):
 
     @admin.display(description='интеграция', ordering='integration__name')
     def subject(self, obj):
-        # None shows as the admin's '-'
         return health.subject(obj)
 
     @admin.display(description='операция', ordering='operation')

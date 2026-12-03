@@ -680,7 +680,7 @@ class AdminTests(HealthTestCase):
             self.check(), HealthCheck.objects.create(operation=health.SMS),
             HealthCheck.objects.create(operation=health.IMPORT), HealthCheck.objects.get(operation=health.MONITOR))}
         self.assertEqual({operation: model_admin.subject(check) for operation, check in checks.items()},
-                         {POLL: 'Ozon', health.SMS: 'sms.ru', health.IMPORT: '1С', health.MONITOR: None})
+                         {POLL: 'Ozon', health.SMS: 'sms.ru', health.IMPORT: '1С', health.MONITOR: 'сервер'})
         self.config.sw_sms_provider = 'sms_uslugi'
         self.assertEqual(model_admin.subject(checks[health.SMS]), 'смс-услуги')
         content = model_admin.changelist_view(self.request(self.superuser, '/admin/shop/healthcheck/')).render().content.decode()

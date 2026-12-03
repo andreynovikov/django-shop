@@ -177,7 +177,10 @@ def operations(group_name):
 
 
 def subject(check):
-    """ Whose operation the check's is, for the admin's list: the integration, the SMS provider, 1C or None """
+    """
+    Whose operation the check's is, for the admin's list: the integration, the SMS provider, 1C, the backups, or the
+    server for the rest, such as Celery's queues and the database
+    """
     if check.integration_id:
         return str(check.integration)
     if check.operation == SMS:
@@ -187,7 +190,7 @@ def subject(check):
         return '1С'
     if check.operation in BACKUP_OPERATIONS:
         return 'резервные копии'
-    return None
+    return 'сервер'
 
 
 def name(check):
