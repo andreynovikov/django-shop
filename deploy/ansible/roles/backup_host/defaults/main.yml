@@ -6,6 +6,16 @@ backup_host_config_hosts: www.sewing-world.ru
 backup_host_media_hosts: www.sewing-world.ru
 backup_host_alert_email: admin@sewing-world.ru
 
+# Users who read the logs without sudo, as members of adm. They must exist, the role doesn't create them.
+backup_host_adm_users: []
+
+# false skips the firewall, where another one filters the traffic
+backup_host_firewall: true
+# The port sshd listens on, open to everyone. A router in front may forward another port to it.
+backup_host_ssh_port: 22
+# The addresses that may reach restic-rest-server: the production server's, IPv4 or IPv6. Nobody else can.
+backup_host_rest_server_clients: []
+
 # The password of the production server's login. The login is created only when it is set.
 # backup_host_login_password:
 

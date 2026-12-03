@@ -1,4 +1,41 @@
 # "Backup host" in "Database backups" of deploy/README.md
+- name: Firewall
+  ansible.builtin.import_tasks: firewall.yml
+  when: backup_host_firewall
+  tags: firewall
+
+- name: Configure ssh
+  ansible.builtin.copy:
+    src: sshd.conf
+    dest: /etc/ssh/sshd_config.d/10-backup-host.conf
+    mode: "0644"
+    validate: /usr/sbin/sshd -t -f %s
+  notify: Reload ssh
+  tags: ssh
+
+- name: Read the users
+  ansible.builtin.getent:
+    database: passwd
+  tags: users
+
+- name: Check the users who read the logs
+  ansible.builtin.assert:
+    that: missing | length == 0
+    fail_msg: "backup_host_adm_users names users who don't exist: {{ missing | join(', ') }}"
+    quiet: true
+  vars:
+    missing: "{{ backup_host_adm_users | difference(ansible_facts.getent_passwd.keys()) }}"
+  tags: users
+
+# journalctl shows the system's messages to the group adm
+- name: Let users read the logs
+  ansible.builtin.user:
+    name: "{{ item }}"
+    groups: adm
+    append: true
+  loop: "{{ backup_host_adm_users }}"
+  tags: users
+
 - name: Install packages
   ansible.builtin.apt:
     name:
@@ -45,6 +82,9 @@
     creates: /srv/restic/{{ backup_host_repository }}/config
   become: true
   become_user: restic-rest-server
+  # Not ~/.ansible/tmp: restic-rest-server has no home, and postgres would get one with a warning
+  vars:
+    ansible_remote_tmp: /tmp
 
 - name: Check the login of the production server
   ansible.builtin.command:
@@ -75,6 +115,8 @@
     cmd: psql -tAc "SELECT 1 FROM pg_roles WHERE rolname = 'restic-rest-server'"
   become: true
   become_user: postgres
+  vars:
+    ansible_remote_tmp: /tmp
   register: restore_role
   changed_when: false
 
@@ -83,6 +125,8 @@
     cmd: createuser --createdb restic-rest-server
   become: true
   become_user: postgres
+  vars:
+    ansible_remote_tmp: /tmp
   changed_when: true
   when: restore_role.stdout != '1'
 

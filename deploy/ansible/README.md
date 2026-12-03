@@ -62,6 +62,9 @@ vault_storefront_env:               # .env.storefront by deployment name; stage 
 vault_nginx_htpasswd: |             # /etc/nginx/htpasswd
   user:$apr1$...
 vault_restic_password: ...          # the backup repository's password, see "Database backups"
+vault_restic_cacert: |              # the backup host's self-signed certificate, /etc/db-backup/cert.pem
+  -----BEGIN CERTIFICATE-----
+  ...
 vault_grafana_env:                  # secrets of Grafana's contact points, see "Grafana" in deploy/README.md
   GRAFANA_BOT_TOKEN: ...
   ...
@@ -271,11 +274,18 @@ production server then skips its "Database backups" section.
 
 ## New backup host
 
-The backup host is a machine of ours where you already log in as your user, so it needs only one run:
+The backup host is a machine of ours where you already log in as your user, so it needs only one run. Put the
+production server's address into `backup_host_rest_server_clients` of the `backup` group first, and keep an ssh
+session open: the run turns on the firewall, which lets in only ssh and, from that address, restic-rest-server.
+Behind a router that forwards another port to ssh, give that port as `ansible_port` of the host, and its sshd port
+as `backup_host_ssh_port` if it isn't 22. Over a slow link, raise `ansible_timeout`, 10 seconds by default.
 
 ```sh
 ansible-playbook -i inventory.yml site.yml --limit backup.example.ru -K -J
 ```
+
+restic-rest-server starts once its TLS certificate is in place, see "Backup host" in
+[deploy/README.md](../README.md#backup-host). Run the playbook again after adding it.
 
 Then save the repository password in the password manager, and in `vault_restic_password` of the vault. Without it
 the backups cannot be read:
@@ -284,15 +294,23 @@ the backups cannot be read:
 ssh -t backup.example.ru sudo cat /etc/db-backup/restic-password
 ```
 
-The production server logs in to the backup host with `backup_host_login_password`. Keep it encrypted with
-ansible-vault rather than as plain text in `inventory.yml`. This command asks for the vault password, then for the
-variable name, answer `backup_host_login_password`, then for the password itself:
+The production server logs in to the backup host with `backup_host_login_password`. Like the secrets of the
+production server, it is kept in a vault file, `group_vars/backup/secrets.yml`, which Ansible reads for the hosts of
+the `backup` group. Make a password, hex so that it needs no escaping in the URL of `RESTIC_REPOSITORY`, and save it in
+the password manager:
 
 ```sh
-ansible-vault encrypt_string --prompt
+openssl rand -hex 24
 ```
 
-Paste its output under `vars` of the `backup` group.
+Then create the file, with the same vault password as `group_vars/production/secrets.yml`, and write into it
+`backup_host_login_password: <the password>`:
+
+```sh
+ansible-vault create group_vars/backup/secrets.yml
+```
+
+The next run creates the login. Keep the file in the password manager with the other one, it is gitignored too.
 
 ## Later runs
 

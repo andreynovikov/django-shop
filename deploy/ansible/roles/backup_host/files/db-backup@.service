@@ -1,5 +1,5 @@
 [Unit]
-Description=Database backup maintenance: %i
+Description=Backup maintenance: %i
 
 [Service]
 Type=oneshot

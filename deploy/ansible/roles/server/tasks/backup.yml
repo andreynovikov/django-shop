@@ -38,6 +38,26 @@
   no_log: true
   diff: false
 
+# The backup host's certificate is self-signed, RESTIC_CACERT of .env trusts this copy: vault_restic_cacert of
+# secrets.yml, or the backup host's own. A run on the server itself can't log in to the backup host.
+- name: Read the TLS certificate on the backup host
+  ansible.builtin.slurp:
+    src: /etc/restic-rest-server/cert.pem
+  delegate_to: "{{ server_backup_password_host or inventory_hostname }}"
+  register: restic_certificate
+  when: >-
+    vault_restic_cacert is not defined and server_backup_password_host | length > 0
+    and ansible_connection != 'local'
+  ignore_unreachable: true
+  failed_when: false
+
+- name: Copy the TLS certificate of the backup host
+  ansible.builtin.copy:
+    dest: /etc/db-backup/cert.pem
+    content: "{{ vault_restic_cacert if vault_restic_cacert is defined else restic_certificate.content | b64decode }}"
+    mode: "0644"
+  when: vault_restic_cacert is defined or restic_certificate.content is defined
+
 - name: Install backup units
   ansible.builtin.template:
     src: "{{ item }}.j2"
@@ -75,3 +95,4 @@
     daemon_reload: true
   when: not rollout_backup_password_missing
   loop: "{{ server_db_backup_config_deployments }}"
+

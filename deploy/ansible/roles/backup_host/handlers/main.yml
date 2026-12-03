@@ -7,3 +7,13 @@
     name: restic-rest-server
     state: restarted
   when: rest_server_certificates.results | map(attribute='stat.exists') is all
+
+- name: Reload nftables
+  ansible.builtin.systemd_service:
+    name: nftables
+    state: reloaded
+
+- name: Reload ssh
+  ansible.builtin.systemd_service:
+    name: ssh
+    state: reloaded

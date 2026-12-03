@@ -1196,8 +1196,22 @@ sudo -u postgres createuser --createdb restic-rest-server  # for restore tests
 ```
 
 Set `/etc/default/restic-rest-server` as follows and run `systemctl restart restic-rest-server`. The TLS
-certificate is for the host name and must be readable by `restic-rest-server`. Open the port only to the
-production server:
+certificate is for the host name and must be readable by `restic-rest-server`. A self-signed one does, valid for
+ten years, as the production server trusts it by `RESTIC_CACERT`:
+
+```sh
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 \
+  -subj /CN=backup.example.ru -addext subjectAltName=DNS:backup.example.ru \
+  -keyout /etc/restic-rest-server/key.pem -out /etc/restic-rest-server/cert.pem
+chown root:restic-rest-server /etc/restic-rest-server/key.pem && chmod 640 /etc/restic-rest-server/key.pem
+```
+
+Open the port only to the production server. The `backup_host` role does it with nftables: ssh
+(`backup_host_ssh_port`) is open to everyone, the port of restic-rest-server only to the addresses in
+`backup_host_rest_server_clients`, and the rest is closed. Behind a router that forwards the port, check that the
+production server's address still arrives as the source, rather than the router's.
+
+`/etc/default/restic-rest-server`:
 
 ```
 LISTEN = :8000
@@ -1228,7 +1242,7 @@ TMPDIR=/var/tmp  # restore tests unpack a full dump here, /tmp is in memory on D
 
 ```ini
 [Unit]
-Description=Database backup maintenance: %i
+Description=Backup maintenance: %i
 
 [Service]
 Type=oneshot
@@ -1243,7 +1257,7 @@ Three timers start it: `db-backup@fresh.timer` with `OnCalendar=*:30`, `db-backu
 
 ```ini
 [Unit]
-Description=Database backup maintenance: %i
+Description=Backup maintenance: %i
 
 [Timer]
 OnCalendar=*:30
@@ -1273,7 +1287,9 @@ Add the `RESTIC_*` settings to the site's `.env` before enabling its timer.
    RESTIC_PASSWORD_FILE=/etc/db-backup/restic-password
    ```
 
-   With a self-signed certificate, copy it too and add `RESTIC_CACERT=/etc/db-backup/cert.pem`.
+   With a self-signed certificate, copy it too and add `RESTIC_CACERT=/etc/db-backup/cert.pem`. The `backup` tag
+   copies both from the backup host, or from `vault_restic_password` and `vault_restic_cacert` of the vault, which
+   a run on the server itself needs.
 
 3. Check that the production server cannot delete. Save a test snapshot and try to forget it. restic exits with 0
    even when the server refuses, so look at the output instead: `forget` must print `403 Forbidden`, and the
@@ -1307,7 +1323,7 @@ Add the `RESTIC_*` settings to the site's `.env` before enabling its timer.
 
    ```ini
    [Unit]
-   Description=Database backup for %i
+   Description=Backup of %i: database, config and media
    Wants=network-online.target
    After=network-online.target
 
@@ -1327,7 +1343,7 @@ Add the `RESTIC_*` settings to the site's `.env` before enabling its timer.
 
    ```ini
    [Unit]
-   Description=Hourly database backup for %i
+   Description=Hourly backup of %i
 
    [Timer]
    OnCalendar=hourly

@@ -1,0 +1,25 @@
+#!/usr/sbin/nft -f
+# {{ ansible_managed }}
+flush ruleset
+
+table inet host {
+	chain input {
+		type filter hook input priority filter; policy drop;
+		ct state established,related accept
+		ct state invalid drop
+		iif lo accept
+		meta l4proto { icmp, ipv6-icmp } accept
+		# DHCP replies, IPv4 and IPv6
+		udp dport { 68, 546 } accept
+		tcp dport {{ backup_host_ssh_port }} accept
+		# restic-rest-server, LISTEN of /etc/default/restic-rest-server
+{% set clients_v4 = backup_host_rest_server_clients | reject('search', ':') | list %}
+{% set clients_v6 = backup_host_rest_server_clients | select('search', ':') | list %}
+{% if clients_v4 %}
+		ip saddr { {{ clients_v4 | join(', ') }} } tcp dport 8000 accept
+{% endif %}
+{% if clients_v6 %}
+		ip6 saddr { {{ clients_v6 | join(', ') }} } tcp dport 8000 accept
+{% endif %}
+	}
+}
