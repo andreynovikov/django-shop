@@ -449,6 +449,42 @@ export interface ReserveRequest {
   store?: number  // needed only for an assistant of several stores
 }
 
+// An order reserved at one of the store assistant's stores, see loadReservations
+export interface Reservation {
+  id: number
+  created: string
+  name: string  // the customer's
+  phone: string  // the customer's
+  total: number
+  delivery_handing_date: string | null  // YYYY-MM-DD, when the customer collects it
+  items: ReservationItem[]
+}
+
+// A reserved product at the price and discount fixed in the order when it was reserved
+export interface ReservationItem {
+  product: {
+    id: number
+    code: string
+    title: string
+    whatis?: string
+    article?: string
+  }
+  product_price: number
+  quantity: number
+  discount: number
+  discount_text: string
+  price: number  // the item's sum with the discount
+}
+
+// One of the store assistant's stores and the orders reserved there
+export interface StoreReservations {
+  store: StoreInfo
+  orders: Reservation[]
+}
+
+// How a store assistant closes a reservation: the customer has collected it, or it is canceled
+export type ReservationOutcome = 'done' | 'canceled'
+
 export interface Manufacturer {
   id: number
   code: string
