@@ -1,0 +1,675 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sewing World shops: architecture overview</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1d2430; --muted: #5b6473; --rule: #dde2ea;
+    --box: #eef3fb; --box-line: #6d87b0; --ext: #f4f1ea; --ext-line: #a08c62;
+    --zone: #f8fafc; --zone-line: #9aa6b8; --arrow: #48556a; --accent: #2f5fa7;
+    --code-bg: #f2f4f7; --note: #fff8e1; --note-line: #e0c56e;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161a20; --fg: #e3e7ee; --muted: #9aa3b2; --rule: #2d3440;
+      --box: #1f2a3a; --box-line: #6f8fc4; --ext: #2b2619; --ext-line: #a7915f;
+      --zone: #1a1f27; --zone-line: #4b5566; --arrow: #aab4c4; --accent: #8db4f0;
+      --code-bg: #232a35; --note: #2b2716; --note-line: #8a7634;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 1080px; margin: 0 auto; padding: 32px 24px 80px; }
+  h1 { font-size: 2rem; margin: 0 0 .25em; }
+  h2 { font-size: 1.45rem; margin: 2.4em 0 .6em; padding-top: .6em; border-top: 1px solid var(--rule); }
+  h3 { font-size: 1.12rem; margin: 1.6em 0 .4em; }
+  p, ul, ol { margin: .5em 0 .9em; }
+  li { margin: .2em 0; }
+  a { color: var(--accent); }
+  code { font: .88em/1.4 ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+         background: var(--code-bg); padding: .08em .35em; border-radius: 4px; }
+  pre { background: var(--code-bg); padding: 12px 14px; border-radius: 6px; overflow-x: auto; }
+  pre code { background: none; padding: 0; }
+  .lead { color: var(--muted); font-size: 1.05rem; }
+  nav.toc { background: var(--zone); border: 1px solid var(--rule); border-radius: 8px; padding: 10px 20px;
+            margin: 1.5em 0; columns: 2; column-gap: 40px; }
+  nav.toc ol { margin: 0; padding-left: 1.2em; }
+  table { border-collapse: collapse; width: 100%; margin: .6em 0 1.2em; font-size: .94rem; }
+  th, td { text-align: left; vertical-align: top; padding: 6px 10px; border-bottom: 1px solid var(--rule); }
+  th { font-weight: 600; background: var(--zone); }
+  figure { margin: 1.2em 0 1.6em; }
+  figure svg { width: 100%; height: auto; display: block; }
+  figcaption { color: var(--muted); font-size: .9rem; margin-top: .4em; }
+  .note { background: var(--note); border-left: 4px solid var(--note-line); padding: 8px 14px;
+          border-radius: 4px; margin: 1em 0; }
+  /* diagrams */
+  svg text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .b  { fill: var(--box); stroke: var(--box-line); stroke-width: 1.3; }
+  .x  { fill: var(--ext); stroke: var(--ext-line); stroke-width: 1.3; }
+  .z  { fill: var(--zone); stroke: var(--zone-line); stroke-width: 1.3; stroke-dasharray: 6 4; }
+  .t  { fill: var(--fg); font-size: 13px; text-anchor: middle; }
+  .tl { fill: var(--fg); font-size: 13px; }
+  .s  { fill: var(--muted); font-size: 11.5px; text-anchor: middle; }
+  .sl { fill: var(--muted); font-size: 11.5px; }
+  .h  { font-weight: 600; }
+  .a  { stroke: var(--arrow); stroke-width: 1.5; fill: none; marker-end: url(#ah); }
+  .ad { stroke: var(--arrow); stroke-width: 1.3; fill: none; stroke-dasharray: 5 4; marker-end: url(#ah); }
+  .l  { stroke: var(--arrow); stroke-width: 1.5; fill: none; }
+  .ll { stroke: var(--zone-line); stroke-width: 1.2; stroke-dasharray: 3 4; }
+  .ah { fill: var(--arrow); }
+  @media print { h2 { break-before: auto; } figure { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<main>
+
+<!-- The arrow head shared by every diagram on the page -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="ah" d="M0,0 L10,5 L0,10 z"/>
+    </marker>
+  </defs>
+</svg>
+
+<h1>Sewing World shops: architecture overview</h1>
+<p class="lead">How the backend, the five storefronts, the server and the delivery pipeline fit together. Written for an
+engineer new to the project who knows Django, Next.js, Linux and Docker, but nothing about this code. It is a map: the
+details live in the documents listed in <a href="#docs">Where to read more</a>, and the code wins where they differ.</p>
+
+<nav class="toc">
+  <ol>
+    <li><a href="#glance">At a glance</a></li>
+    <li><a href="#overview">System overview</a></li>
+    <li><a href="#repo">One repository, many branches</a></li>
+    <li><a href="#sites">Sites and host names</a></li>
+    <li><a href="#backend">The backend</a></li>
+    <li><a href="#storefronts">The storefronts</a></li>
+    <li><a href="#flows">Key flows</a></li>
+    <li><a href="#delivery">Delivery: CI, deploys, server setup</a></li>
+    <li><a href="#ops">Backups, monitoring and alerts</a></li>
+    <li><a href="#start">Getting started</a></li>
+    <li><a href="#rules">Rules that are easy to break</a></li>
+    <li><a href="#docs">Where to read more</a></li>
+  </ol>
+</nav>
+
+<h2 id="glance">1. At a glance</h2>
+<ul>
+  <li><b>One Django backend</b> (Python 3.13, Django, DRF, PostgreSQL, Celery with Redis, memcached) serves
+    every shop: a REST API at <code>/api/v0/</code>, the staff admin site, background jobs and the integrations with
+    marketplaces, payment, SMS, the 1C accounting system and others.</li>
+  <li><b>Five Next.js storefronts</b>, one per brand site (sewing-world.ru, familysew.ru, janome.club, singer.ru,
+    dor-tak.ru), have no database of their own: they read and write everything through the API.</li>
+  <li><b>One production server</b> (Debian) runs nginx, the backend and the storefronts (as Docker containers).
+    PostgreSQL is a managed database on a separate server of the hosting provider. A separate <b>backup host</b> keeps
+    encrypted backups.</li>
+  <li><b>Everything is in one public GitHub repository</b>: the backend on <code>main</code>, each storefront on its own
+    branch. GitHub Actions tests, builds the storefront images and deploys. The server itself is set up by an
+    <b>Ansible playbook</b> in <code>deploy/ansible/</code>, from an inventory and an encrypted vault of secrets that
+    are kept outside git.</li>
+  <li>The user interface, the admin and the content are in Russian. Code, comments and documentation are in English.</li>
+</ul>
+
+<h2 id="overview">2. System overview</h2>
+<figure>
+<svg viewBox="0 0 1040 630" role="img" aria-labelledby="ov-title">
+  <title id="ov-title">System overview: visitors and partners reach nginx on the production server, which routes to the
+  storefront containers and the Django apps; Django and Celery use PostgreSQL, Redis, memcached and external services;
+  GitHub deploys to the server; backups go to the backup host.</title>
+
+  <!-- left: who comes in -->
+  <rect class="x" x="20" y="80" width="150" height="56" rx="8"/>
+  <text class="t h" x="95" y="104">Customers</text>
+  <text class="s" x="95" y="122">browsers, 5 shop sites</text>
+  <rect class="x" x="20" y="230" width="150" height="56" rx="8"/>
+  <text class="t h" x="95" y="254">Staff</text>
+  <text class="s" x="95" y="272">admin site, 2FA</text>
+  <rect class="x" x="20" y="380" width="150" height="56" rx="8"/>
+  <text class="t h" x="95" y="404">Partners</text>
+  <text class="s" x="95" y="422">marketplaces, YooKassa</text>
+
+  <!-- production server -->
+  <rect class="z" x="200" y="30" width="610" height="480" rx="12"/>
+  <text class="tl h" x="216" y="54">Production server (Debian)</text>
+
+  <rect class="b" x="220" y="70" width="110" height="400" rx="8"/>
+  <text class="t h" x="275" y="250">nginx</text>
+  <text class="s" x="275" y="270">TLS certificates</text>
+  <text class="s" x="275" y="286">static and media</text>
+  <text class="s" x="275" y="302">routing by host</text>
+
+  <rect class="b" x="360" y="70" width="200" height="90" rx="8"/>
+  <text class="t h" x="460" y="100">Storefronts</text>
+  <text class="s" x="460" y="120">Next.js in Docker</text>
+  <text class="s" x="460" y="138">5 sites + stage</text>
+
+  <rect class="b" x="360" y="200" width="200" height="60" rx="8"/>
+  <text class="t h" x="460" y="225">Django API (uWSGI)</text>
+  <text class="s" x="460" y="244">/api/v0/ and /integrations/</text>
+
+  <rect class="b" x="360" y="290" width="200" height="60" rx="8"/>
+  <text class="t h" x="460" y="315">Django admin</text>
+  <text class="s" x="460" y="334">uWSGI + ASGI notices</text>
+
+  <rect class="b" x="360" y="390" width="200" height="60" rx="8"/>
+  <text class="t h" x="460" y="415">Prometheus, Grafana</text>
+  <text class="s" x="460" y="434">metrics and alert rules</text>
+
+  <rect class="b" x="590" y="70" width="95" height="50" rx="8"/>
+  <text class="t h" x="637" y="92">Redis</text>
+  <text class="s" x="637" y="110">task broker</text>
+  <rect class="b" x="695" y="70" width="95" height="50" rx="8"/>
+  <text class="t h" x="742" y="92">memcached</text>
+  <text class="s" x="742" y="110">cache</text>
+
+  <rect class="b" x="590" y="200" width="200" height="150" rx="8"/>
+  <text class="t h" x="690" y="228">Celery</text>
+  <text class="s" x="690" y="247">workers + beat scheduler</text>
+  <text class="s" x="690" y="278">queues: priority, default,</text>
+  <text class="s" x="690" y="295">integrations, revalidation,</text>
+  <text class="s" x="690" y="312">import (1C)</text>
+
+  <rect class="b" x="590" y="390" width="200" height="60" rx="8"/>
+  <text class="t h" x="690" y="415">systemd timers</text>
+  <text class="s" x="690" y="434">health check, backups, certbot</text>
+
+  <!-- right: outside the server -->
+  <rect class="x" x="850" y="70" width="170" height="60" rx="8"/>
+  <text class="t h" x="935" y="95">PostgreSQL 16</text>
+  <text class="s" x="935" y="114">managed, separate server</text>
+
+  <rect class="x" x="850" y="160" width="170" height="220" rx="8"/>
+  <text class="t h" x="935" y="186">External services</text>
+  <text class="s" x="935" y="212">SMS gateways</text>
+  <text class="s" x="935" y="232">mail (local Exim)</text>
+  <text class="s" x="935" y="252">Telegram channels</text>
+  <text class="s" x="935" y="272">Yandex Disk (1C export)</text>
+  <text class="s" x="935" y="292">Ozon, Yandex Market,</text>
+  <text class="s" x="935" y="309">Wildberries, Sber Megamarket</text>
+  <text class="s" x="935" y="333">ModulPOS, Unisender,</text>
+  <text class="s" x="935" y="350">Yandex Metrika, CBR rates</text>
+
+  <rect class="x" x="850" y="400" width="170" height="60" rx="8"/>
+  <text class="t h" x="935" y="425">Backup host</text>
+  <text class="s" x="935" y="444">restic, append-only</text>
+
+  <rect class="x" x="200" y="545" width="610" height="70" rx="8"/>
+  <text class="t h" x="505" y="572">GitHub: repository, Actions, container registry (GHCR)</text>
+  <text class="s" x="505" y="594">main = backend · sworld, family, janome, singer, dortak = storefronts</text>
+
+  <!-- arrows -->
+  <path class="a" d="M170 108 H218"/>
+  <text class="s" x="194" y="100">HTTPS</text>
+  <path class="a" d="M170 258 H218"/>
+  <path class="a" d="M170 408 H218"/>
+  <path class="a" d="M330 115 H358"/>
+  <path class="a" d="M330 230 H358"/>
+  <path class="a" d="M330 320 H358"/>
+  <path class="a" d="M460 160 V198"/>
+  <text class="sl" x="452" y="184" text-anchor="end">API calls</text>
+  <path class="a" d="M560 230 H588"/>
+  <path class="a" d="M560 320 H588"/>
+  <path class="a" d="M600 200 V140 H562"/>
+  <text class="sl" x="594" y="182" text-anchor="end">revalidate</text>
+  <path class="l" d="M660 122 V198"/>
+  <path class="a" d="M790 215 H820 V100 H848"/>
+  <text class="sl" x="825" y="148">SQL</text>
+  <path class="a" d="M790 290 H848"/>
+  <path class="a" d="M790 430 H848"/>
+  <path class="a" d="M505 545 V512"/>
+  <text class="sl" x="513" y="533">deploys over ssh</text>
+</svg>
+<figcaption>Every Django process (API, admin, Celery) uses the same PostgreSQL database, Redis and memcached. Only
+nginx is reachable from outside; the storefronts, Django and the metrics listen on the server itself.</figcaption>
+</figure>
+
+<h2 id="repo">3. One repository, many branches</h2>
+<p>The GitHub repository <code>django-shop</code> holds both the backend and the storefronts. The branches are
+<b>not</b> versions of each other and are never merged into one another.</p>
+<table>
+  <tr><th>Branch</th><th>What it is</th><th>Deployed as</th></tr>
+  <tr><td><code>main</code></td><td>The Django backend, the Ansible playbook, nginx configuration, deploy scripts and
+    these documents</td><td>Production checkout <code>/www/www.sewing-world.ru</code> on the server</td></tr>
+  <tr><td><code>sworld</code></td><td>Storefront of www.sewing-world.ru, the main shop and the most developed one. Has the
+    Playwright tests and the XML feed templates</td><td>Container <code>sworld</code>; the same image runs as
+    <code>stage</code></td></tr>
+  <tr><td><code>family</code></td><td>familysew.ru, without customer accounts</td><td>Container <code>family</code></td></tr>
+  <tr><td><code>janome</code></td><td>janome.club, with in-store reservations for store assistants</td><td>Container <code>janome</code></td></tr>
+  <tr><td><code>singer</code></td><td>singer.ru</td><td>Container <code>singer</code></td></tr>
+  <tr><td><code>dortak</code></td><td>dor-tak.ru</td><td>Container <code>dortak</code></td></tr>
+</table>
+<p>The storefronts are <b>copies, not a shared package</b>: <code>sworld</code> is the reference, and a list of files
+(the data layer <code>src/lib/</code>, the API proxy, the container scripts, the account and order components) is
+copied from it to the others unchanged. That list is in the <code>AGENTS.md</code> of the <code>sworld</code> branch.</p>
+<p>Some Django apps live in repositories of their own and are installed from PyPI like any dependency:
+<code>django-server-errors</code> (the admin's error log), <code>django-admin-filemanager</code> (the admin's file
+manager), <code>django-rated-reviews</code> (product reviews), <code>django-mflf</code> and
+<code>django-daterangefilter</code> (admin widgets). They are changed and released in their own repositories, never
+patched in place.</p>
+<p>Each repository has an <code>AGENTS.md</code> (with <code>CLAUDE.md</code> importing it): the rules for working on
+the code, written for AI coding assistants but just as useful to people. Read the one on <code>main</code> and the one
+on <code>sworld</code> early.</p>
+
+<h2 id="sites">4. Sites and host names</h2>
+<table>
+  <tr><th>Host</th><th>Served by</th><th>Notes</th></tr>
+  <tr><td>www.sewing-world.ru<br><small>and a dozen alias domains that redirect to it</small></td>
+    <td>sworld storefront; <code>/integrations/</code> goes to Django</td>
+    <td>The default site of the backend. Marketplace and payment callbacks arrive here (and on the other storefront
+    hosts), not on the API host.</td></tr>
+  <tr><td>api.sewing-world.ru</td><td>Django API, only <code>/api/v0/</code></td>
+    <td>Called by the storefronts' server side, the XML feeds and the Postman collection. Any other path gets 403.</td></tr>
+  <tr><td>admin.sewing-world.ru</td><td>Django admin (uWSGI) and its instant notices (ASGI)</td>
+    <td>Staff only, with two-factor login. Longer time limits for exports and printed labels.</td></tr>
+  <tr><td>familysew.ru, janome.club, singer.ru, dor-tak.ru</td><td>Their storefronts</td><td>Each has alias domains.</td></tr>
+  <tr><td>stage.sewing-world.ru</td><td>The latest sworld build</td>
+    <td>Every push to <code>sworld</code> lands here. It uses the <b>production</b> API and database: an order placed on
+    stage is a real order.</td></tr>
+  <tr><td>stats.sewing-world.ru</td><td>Grafana, and Prometheus at <code>/prometheus</code></td><td>Behind basic auth.</td></tr>
+</table>
+<p>How the backend tells the sites apart: each site is a Django <code>Site</code> with a <code>SiteProfile</code>
+(prices, discounts, managers' phones, which products it shows). A storefront sends its profile's <b>frontend key</b>
+in the <code>X-Frontend-Key</code> header, and the API picks <code>request.site</code> from it. Without a key the API
+falls back to the default site and refuses writes that carry no token.</p>
+<p>There is also a development backend checkout on the server, whose nginx site is normally disabled.</p>
+
+<h2 id="backend">5. The backend</h2>
+<h3>Code layout</h3>
+<table>
+  <tr><th>Package</th><th>Contents</th></tr>
+  <tr><td><code>sewingworld/</code></td><td>The project package: settings (a package of topic modules), URLs, the REST
+    views (<code>api/</code>) and serializers by domain, product filters and facets, middleware (site detection,
+    frontend key), the admin site, SMS gateways, Telegram, the Grafana webhook, the admin's instant notices.</td></tr>
+  <tr><td><code>shop/</code></td><td>The domain: products, categories, stock, prices and currencies, baskets, orders,
+    users (<code>ShopUser</code>), stores and service centres, sales actions, adverts, integrations, the 1C import
+    runs and health checks. Models and admins are split into <code>shop/models/</code> and <code>shop/admin/</code>,
+    Celery tasks into <code>shop/tasks/</code>. Also the storefront revalidation (<code>revalidation.py</code>), order
+    locking and the signals.</td></tr>
+  <tr><td><code>integrations/</code></td><td>Marketplaces and payment: <code>ozon</code>, <code>ym</code> (Yandex
+    Market), <code>wb</code> (Wildberries), <code>sber</code> (Sber Megamarket), <code>yookassa</code> (online
+    payment). Their callbacks are under <code>/integrations/&lt;app&gt;/</code>.</td></tr>
+  <tr><td><code>blog/</code>, <code>forum/</code></td><td>Content. The forum is read-only over legacy tables.</td></tr>
+  <tr><td><code>deploy/</code></td><td>Server documentation, the Ansible playbook and roles (nginx, units, scripts), the
+    backup host's scripts.</td></tr>
+  <tr><td><code>tests/</code></td><td>Django test cases; they need PostgreSQL.</td></tr>
+  <tr><td><code>postman/</code></td><td>Scripts of the Postman collection that covers every endpoint.</td></tr>
+</table>
+
+<h3>Processes on the server</h3>
+<table>
+  <tr><th>Unit</th><th>What runs</th></tr>
+  <tr><td><code>uwsgi@prod</code></td><td>The public API and callbacks: 6 processes × 4 threads.</td></tr>
+  <tr><td><code>uwsgi@admin</code></td><td>The admin site (same code, started with <code>ADMIN=True</code>, which loads
+    <code>.env.admin</code> over <code>.env</code> and turns on two-factor login).</td></tr>
+  <tr><td><code>asgi@admin_events</code></td><td>Server-sent events that push instant notices to open admin pages
+    ("someone took the lock of this order").</td></tr>
+  <tr><td><code>celery@prod</code></td><td>Celery workers, one node per queue: <code>priority</code> (SMS, staff notices, order updates),
+    <code>integrations</code> (marketplaces), <code>revalidation</code> (storefront caches), <code>default</code>.</td></tr>
+  <tr><td><code>celery_drain@prod-import</code></td><td>The <code>import</code> queue worker for the 1C import. A deploy
+    lets a running import finish instead of killing it.</td></tr>
+  <tr><td><code>celery_beat@prod</code></td><td>The periodic task scheduler. Its schedule is stored in the database and
+    edited in the admin, not in code.</td></tr>
+  <tr><td>timers</td><td><code>health_check@…</code> every 2 minutes, <code>db_backup@…</code> hourly, certbot,
+    Docker cleanup.</td></tr>
+</table>
+
+<h3>Configuration</h3>
+<ul>
+  <li><b>Secrets</b> (database URL, API keys of every integration, tokens) are in <code>.env</code> and
+    <code>.env.admin</code> of the checkout, readable only by root and the service user. Their source is the
+    Ansible vault: change the vault and run the playbook, never edit the files on the server.</li>
+  <li><b>Business settings</b> that staff change (SMS provider, thresholds, texts) are in the admin, through
+    django-constance. Celery's schedules are in the admin too.</li>
+  <li>Everything else is code in <code>sewingworld/settings/</code>.</li>
+</ul>
+
+<h3>Model saves trigger work</h3>
+<p>Much of the behaviour is in signal handlers (<code>shop/signals.py</code> and each integration's
+<code>signals.py</code>): saving an order or a product queues SMS, mail, marketplace updates, cash-terminal sync and
+storefront revalidation as Celery tasks, after the transaction commits. When you change a model, check which handlers
+react to it.</p>
+
+<h2 id="storefronts">6. The storefronts</h2>
+<ul>
+  <li>Next.js App Router, React, TypeScript, TanStack Query, Tailwind CSS. Built as a standalone server in a Docker
+    image; nginx serves the static assets and proxies the rest to the container.</li>
+  <li><b>Pages are static</b>. In production builds, every product, category and content page is rendered ahead and
+    cached. Personal data (session, basket, favourites, orders) is loaded only in the browser, so a cached page never
+    contains anyone's data.</li>
+  <li><b>Revalidation by tags</b>. Each API request a page makes carries cache tags (<code>product:&lt;code&gt;</code>,
+    <code>category:&lt;id&gt;</code>, <code>catalog</code>…). When data changes, the backend works out the touched tags and
+    calls the storefront's <code>/api/revalidate</code>; the next visitor gets a fresh page. Time-based revalidation
+    (an hour to a day) catches anything the signals miss. The tag lists in <code>shop/revalidation.py</code> and the
+    storefronts' <code>src/lib/queries/cache-tags.ts</code> must match.</li>
+  <li><b>An API proxy in the storefront</b> (<code>src/app/api/v0/[...path]/route.ts</code>): the browser never calls the
+    API host directly. Its writes go to the storefront's own <code>/api/v0/…</code>, which forwards cookies, the CSRF
+    token, the client's address and the frontend key to Django.</li>
+  <li><b>No configuration in images</b>. Each deployment directory on the server has its own
+    <code>.env.storefront</code>, mounted into the container. The same content is the <code>ENV_FILE</code> secret of
+    the branch's GitHub environment, which the build needs. Both come from the vault.</li>
+  <li><b>XML product feeds</b> for marketplaces and price aggregators (<code>/xml/&lt;name&gt;.xml</code>) are rendered by
+    the sworld storefront from EJS templates in <code>templates/xml/</code>. On the server those templates live in the
+    site directory, so they can be edited without a new build.</li>
+  <li>Search on sewing-world.ru uses an external search service (Diginetica), not the backend.</li>
+</ul>
+
+<h2 id="flows">7. Key flows</h2>
+
+<h3>A page view and a change</h3>
+<figure>
+<svg viewBox="0 0 1000 500" role="img" aria-labelledby="sq-title">
+  <title id="sq-title">Sequence: the browser asks nginx for a page, nginx proxies to Next.js, which serves the cached
+  page or asks the Django API with the frontend key; changes from the browser go through the storefront's API proxy to
+  Django.</title>
+  <rect class="x" x="15"  y="15" width="150" height="40" rx="8"/><text class="t h" x="90"  y="40">Browser</text>
+  <rect class="b" x="215" y="15" width="150" height="40" rx="8"/><text class="t h" x="290" y="40">nginx</text>
+  <rect class="b" x="415" y="15" width="150" height="40" rx="8"/><text class="t h" x="490" y="40">Next.js storefront</text>
+  <rect class="b" x="615" y="15" width="150" height="40" rx="8"/><text class="t h" x="690" y="40">Django API</text>
+  <rect class="x" x="815" y="15" width="150" height="40" rx="8"/><text class="t h" x="890" y="40">PostgreSQL</text>
+  <path class="ll" d="M90 55 V490 M290 55 V490 M490 55 V490 M690 55 V490 M890 55 V490"/>
+
+  <path class="a" d="M90 85 H288"/><text class="s" x="190" y="78">GET /catalog/sewing/</text>
+  <path class="a" d="M290 115 H488"/><text class="s" x="390" y="108">proxy to the container</text>
+  <rect class="b" x="500" y="128" width="185" height="40" rx="6"/>
+  <text class="s" x="592" y="144">cached page? serve it,</text>
+  <text class="s" x="592" y="160">otherwise render it:</text>
+  <path class="a" d="M490 190 H688"/><text class="s" x="590" y="183">GET /api/v0/… + X-Frontend-Key</text>
+  <path class="a" d="M690 215 H888"/><text class="s" x="790" y="208">SQL</text>
+  <path class="ad" d="M890 240 H692"/>
+  <path class="ad" d="M690 265 H492"/><text class="s" x="590" y="258">JSON</text>
+  <path class="ad" d="M490 290 H92"/><text class="s" x="190" y="283">HTML (static, no personal data)</text>
+
+  <text class="tl h" x="20" y="330">In the browser: personal data and changes</text>
+  <path class="a" d="M90 365 H288"/><text class="s" x="190" y="358">POST /api/v0/basket/…</text>
+  <path class="a" d="M290 390 H488"/><text class="s" x="390" y="383">to the proxy route, with cookies, CSRF</text>
+  <path class="a" d="M490 415 H688"/><text class="s" x="590" y="408">+ X-Frontend-Key, X-Real-IP</text>
+  <path class="a" d="M690 435 H888"/>
+  <path class="ad" d="M690 465 H92"/><text class="s" x="390" y="458">JSON + Set-Cookie, back through the proxy</text>
+</svg>
+<figcaption>Static assets (<code>/_next/static/</code>, <code>/media/</code>) are served by nginx itself. Optimized
+images (<code>/_next/image</code>) are cached by nginx for 30 days.</figcaption>
+</figure>
+
+<h3>Keeping cached pages fresh</h3>
+<figure>
+<svg viewBox="0 0 1000 150" role="img" aria-labelledby="rv-title">
+  <title id="rv-title">Revalidation: a change in the admin is turned into cache tags by a Django signal, a Celery task
+  posts them to each affected storefront after the commit, and the storefront renders the tagged pages again.</title>
+  <rect class="b" x="10"  y="30" width="170" height="80" rx="8"/>
+  <text class="t h" x="95" y="62">A change</text><text class="s" x="95" y="82">admin edit, 1C import,</text><text class="s" x="95" y="97">new order (stock)</text>
+  <rect class="b" x="210" y="30" width="170" height="80" rx="8"/>
+  <text class="t h" x="295" y="62">Django signal</text><text class="s" x="295" y="82">collects cache tags,</text><text class="s" x="295" y="97">e.g. product:&lt;code&gt;</text>
+  <rect class="b" x="410" y="30" width="170" height="80" rx="8"/>
+  <text class="t h" x="495" y="62">After commit</text><text class="s" x="495" y="82">Celery task on the</text><text class="s" x="495" y="97">revalidation queue</text>
+  <rect class="b" x="610" y="30" width="170" height="80" rx="8"/>
+  <text class="t h" x="695" y="62">POST /api/revalidate</text><text class="s" x="695" y="82">to the storefronts of</text><text class="s" x="695" y="97">the sites it touches</text>
+  <rect class="b" x="810" y="30" width="180" height="80" rx="8"/>
+  <text class="t h" x="900" y="62">Next.js</text><text class="s" x="900" y="82">expires tagged pages; the</text><text class="s" x="900" y="97">next visit renders them</text>
+  <path class="a" d="M180 70 H208"/><path class="a" d="M380 70 H408"/><path class="a" d="M580 70 H608"/><path class="a" d="M780 70 H808"/>
+</svg>
+<figcaption>Edits and price changes expire pages at once. Stock changes refresh in the background, and only when the
+availability a visitor sees changes. The 1C import sends one batch, never product by product.</figcaption>
+</figure>
+
+<h3>Orders</h3>
+<figure>
+<svg viewBox="0 0 1000 330" role="img" aria-labelledby="or-title">
+  <title id="or-title">Orders come from storefront checkouts, from marketplaces through Celery, and are paid through
+  YooKassa; once saved, Celery sends SMS, mail, Telegram, cash terminal and analytics updates; staff process orders in
+  the admin.</title>
+  <rect class="x" x="10" y="30" width="170" height="70" rx="8"/>
+  <text class="t h" x="95" y="60">Customer checks out</text><text class="s" x="95" y="80">in a storefront</text>
+  <rect class="b" x="220" y="30" width="190" height="70" rx="8"/>
+  <text class="t h" x="315" y="60">POST /api/v0/orders/</text><text class="s" x="315" y="80">Idempotency-Key: basket</text>
+
+  <rect class="x" x="10" y="140" width="170" height="70" rx="8"/>
+  <text class="t h" x="95" y="170">Online payment</text><text class="s" x="95" y="190">YooKassa</text>
+  <rect class="b" x="220" y="140" width="190" height="70" rx="8"/>
+  <text class="t h" x="315" y="170">Payment webhook</text><text class="s" x="315" y="190">/integrations/yookassa/</text>
+
+  <rect class="x" x="10" y="250" width="170" height="70" rx="8"/>
+  <text class="t h" x="95" y="280">Marketplaces</text><text class="s" x="95" y="300">Ozon, YM, WB, Sber MM</text>
+  <rect class="b" x="220" y="250" width="190" height="70" rx="8"/>
+  <text class="t h" x="315" y="280">Celery: polling and</text><text class="s" x="315" y="300">push notifications</text>
+
+  <rect class="b" x="460" y="110" width="170" height="100" rx="8"/>
+  <text class="t h" x="545" y="150">Order</text><text class="s" x="545" y="170">saved in PostgreSQL;</text><text class="s" x="545" y="186">signals fire</text>
+  <rect class="b" x="460" y="250" width="170" height="70" rx="8"/>
+  <text class="t h" x="545" y="280">Staff in the admin</text><text class="s" x="545" y="300">statuses, order lock</text>
+
+  <rect class="x" x="720" y="20"  width="270" height="44" rx="8"/><text class="tl" x="735" y="47">SMS to the customer and managers</text>
+  <rect class="x" x="720" y="78"  width="270" height="44" rx="8"/><text class="tl" x="735" y="105">Mail, once the email is verified</text>
+  <rect class="x" x="720" y="136" width="270" height="44" rx="8"/><text class="tl" x="735" y="163">Telegram staff channel</text>
+  <rect class="x" x="720" y="194" width="270" height="44" rx="8"/><text class="tl" x="735" y="221">ModulPOS cash terminal of a store</text>
+  <rect class="x" x="720" y="252" width="270" height="44" rx="8"/><text class="tl" x="735" y="279">Yandex Metrika: order upload</text>
+
+  <path class="a" d="M180 65 H218"/><path class="a" d="M180 175 H218"/><path class="a" d="M180 285 H218"/>
+  <path class="a" d="M410 65 H435 V130 H458"/>
+  <path class="a" d="M410 175 H458"/>
+  <path class="a" d="M410 285 H435 V195 H458"/>
+  <path class="a" d="M545 250 V212"/>
+  <path class="l" d="M630 160 H680 M680 42 V274"/>
+  <path class="a" d="M680 42 H718"/><path class="a" d="M680 100 H718"/><path class="a" d="M680 158 H718"/>
+  <path class="a" d="M680 216 H718"/><path class="a" d="M680 274 H718"/>
+  <text class="sl" x="636" y="152">Celery</text>
+</svg>
+<figcaption>Orders of marketplace integrations that use the API (<code>uses_api</code>) skip customer notifications:
+the marketplace talks to its customer. Staff edit an order under a lock; background changes go through
+<code>update_order</code>, never a plain save.</figcaption>
+</figure>
+
+<h3>Stock and prices from 1C</h3>
+<figure>
+<svg viewBox="0 0 1000 260" role="img" aria-labelledby="ic-title">
+  <title id="ic-title">1C import: 1C exports to Yandex Disk, a scheduled task fetches the export, the import worker
+  loads stock and prices into PostgreSQL, then posts to the staff channel, revalidates storefronts and updates
+  marketplace stock.</title>
+  <rect class="x" x="10"  y="30" width="170" height="80" rx="8"/>
+  <text class="t h" x="95" y="62">1C</text><text class="s" x="95" y="82">the accounting system</text><text class="s" x="95" y="97">exports stock, prices</text>
+  <rect class="x" x="210" y="30" width="170" height="80" rx="8"/>
+  <text class="t h" x="295" y="62">Yandex Disk</text><text class="s" x="295" y="82">the export file</text>
+  <rect class="b" x="410" y="30" width="170" height="80" rx="8"/>
+  <text class="t h" x="495" y="62">Celery beat</text><text class="s" x="495" y="82">starts update_1c_stocks,</text><text class="s" x="495" y="97">which fetches the file</text>
+  <rect class="b" x="610" y="30" width="170" height="80" rx="8"/>
+  <text class="t h" x="695" y="62">Import worker</text><text class="s" x="695" y="82">import1c, 15–20 min;</text><text class="s" x="695" y="97">products locked meanwhile</text>
+  <rect class="x" x="810" y="30" width="180" height="80" rx="8"/>
+  <text class="t h" x="900" y="62">PostgreSQL</text><text class="s" x="900" y="82">stock and prices</text>
+  <path class="a" d="M180 70 H208"/><path class="a" d="M380 70 H408"/><path class="a" d="M580 70 H608"/><path class="a" d="M780 70 H808"/>
+
+  <path class="l" d="M695 110 V150 M495 150 H895"/>
+  <path class="a" d="M495 150 V178"/><path class="a" d="M695 150 V178"/><path class="a" d="M895 150 V178"/>
+  <rect class="b" x="410" y="180" width="170" height="60" rx="8"/>
+  <text class="t" x="495" y="206">Staff channel</text><text class="s" x="495" y="225">start, result, failure</text>
+  <rect class="b" x="610" y="180" width="170" height="60" rx="8"/>
+  <text class="t" x="695" y="206">Storefronts</text><text class="s" x="695" y="225">revalidated in one batch</text>
+  <rect class="b" x="810" y="180" width="180" height="60" rx="8"/>
+  <text class="t" x="900" y="206">Marketplace stock</text><text class="s" x="900" y="225">updated by Celery</text>
+</svg>
+<figcaption>Each run is an <code>ImportRun</code> row; the admin's top bar shows its stage. The customer bonus programme
+and its import from 1C are retired, though some code remains.</figcaption>
+</figure>
+
+<h3>Marketplaces</h3>
+<p>Each sales channel is an <code>Integration</code> in the admin: which site it belongs to, which products it sells
+(with its own prices), its API credentials and settings. Product feeds go out as XML (see the storefronts). Orders and
+their statuses come in through the marketplace APIs, polled by Celery beat and, for Ozon, Yandex Market and Sber Megamarket, pushed to
+<code>/integrations/…</code> callbacks. Every marketplace exchange records its outcome as a health check, so a channel
+that stops working is raised (see <a href="#ops">monitoring</a>). <code>deploy/INTEGRATIONS.md</code> has the setup
+steps of the callbacks.</p>
+
+<h2 id="delivery">8. Delivery: CI, deploys, server setup</h2>
+<figure>
+<svg viewBox="0 0 1000 270" role="img" aria-labelledby="dl-title">
+  <title id="dl-title">Deployment pipelines. Backend: push to main, Tests workflow, Backend deploy run by hand, ssh to
+  the deploy account, deploy-backend on the server. Storefront: push to the branch, Frontend CI builds and pushes an
+  image, deploy run by hand, ssh to the deploy account, deploy-frontend starts the container.</title>
+  <text class="tl h" x="10" y="20">Backend (branch main)</text>
+  <rect class="b" x="10"  y="32" width="170" height="80" rx="8"/>
+  <text class="t h" x="95" y="66">Push to main</text><text class="s" x="95" y="86">protected branch</text>
+  <rect class="b" x="210" y="32" width="170" height="80" rx="8"/>
+  <text class="t h" x="295" y="60">Tests workflow</text><text class="s" x="295" y="80">flake8, Django tests</text><text class="s" x="295" y="95">on PostgreSQL 16</text>
+  <rect class="x" x="410" y="32" width="170" height="80" rx="8"/>
+  <text class="t h" x="495" y="60">Backend deploy</text><text class="s" x="495" y="80">Run workflow, by hand;</text><text class="s" x="495" y="95">an older commit rolls back</text>
+  <rect class="b" x="610" y="32" width="170" height="80" rx="8"/>
+  <text class="t h" x="695" y="60">ssh: deploy account</text><text class="s" x="695" y="80">its key can only run</text><text class="s" x="695" y="95">deploy-backend</text>
+  <rect class="b" x="810" y="32" width="180" height="80" rx="8"/>
+  <text class="t h" x="900" y="56">deploy-backend</text><text class="s" x="900" y="75">checkout, uv sync, check,</text><text class="s" x="900" y="90">migrate, collectstatic,</text><text class="s" x="900" y="105">reload, verify</text>
+  <path class="a" d="M180 72 H208"/><path class="a" d="M380 72 H408"/><path class="a" d="M580 72 H608"/><path class="a" d="M780 72 H808"/>
+
+  <text class="tl h" x="10" y="160">Storefront (one branch per site)</text>
+  <rect class="b" x="10"  y="172" width="170" height="80" rx="8"/>
+  <text class="t h" x="95" y="206">Push to the branch</text><text class="s" x="95" y="226">e.g. sworld</text>
+  <rect class="b" x="210" y="172" width="170" height="80" rx="8"/>
+  <text class="t h" x="295" y="200">Frontend CI</text><text class="s" x="295" y="220">lint, types, image build;</text><text class="s" x="295" y="235">sworld: Playwright tests</text>
+  <rect class="b" x="410" y="172" width="170" height="80" rx="8"/>
+  <text class="t h" x="495" y="200">Image in GHCR</text><text class="s" x="495" y="220">tag: date-commit;</text><text class="s" x="495" y="235">sworld: auto to stage</text>
+  <rect class="x" x="610" y="172" width="170" height="80" rx="8"/>
+  <text class="t h" x="695" y="200">Run workflow</text><text class="s" x="695" y="220">by hand, production;</text><text class="s" x="695" y="235">re-run an old run = rollback</text>
+  <rect class="b" x="810" y="172" width="180" height="80" rx="8"/>
+  <text class="t h" x="900" y="200">deploy-frontend</text><text class="s" x="900" y="220">pulls the image,</text><text class="s" x="900" y="235">docker compose up</text>
+  <path class="a" d="M180 212 H208"/><path class="a" d="M380 212 H408"/><path class="a" d="M580 212 H608"/><path class="a" d="M780 212 H808"/>
+</svg>
+<figcaption>Beige steps are decisions a person takes. Nothing reaches production by a push alone.</figcaption>
+</figure>
+<ul>
+  <li><b>Backend</b>: <code>deploy-backend</code> puts the previous commit back if anything fails before the restart. A
+    rollback does not undo migrations. It also works on the server by hand: <code>sudo deploy-backend [commit]</code>.
+    Emergency fixes made right on the server survive a deploy (see "Emergency amendments").</li>
+  <li><b>Storefronts</b>: an API change the storefront depends on must be deployed on the backend first; sworld's CI
+    checks the storefront against the production API schema.</li>
+  <li><b>What a code deploy does not cover</b>: changes of nginx, systemd units, timers or the storefront list are
+    applied by the Ansible playbook (<code>--tags nginx</code>, <code>--tags deployment</code>…), and secrets by
+    editing the vault and running it.</li>
+</ul>
+
+<h3>The server is code too</h3>
+<p><code>deploy/ansible/site.yml</code> describes the whole production server and the backup host: packages, users and
+ssh with two-factor logins, firewall, nginx and TLS certificates, uWSGI/ASGI/Celery units, storefront deployments,
+backups, Prometheus and Grafana. It needs two files kept outside git: <code>inventory.yml</code> (host names, users,
+public keys) and the vault <code>group_vars/*/secrets.yml</code>, encrypted with a vault password. With those, a new
+server is set up by one script in about half an hour, and uploaded files are restored from backups by themselves.</p>
+<div class="note">The repository is public. Never commit the inventory, the vault, keys, password hashes, or notes about
+the live server's weaknesses. The <code>.gitignore</code> already lists the known ones.</div>
+
+<h2 id="ops">9. Backups, monitoring and alerts</h2>
+<figure>
+<svg viewBox="0 0 1000 380" role="img" aria-labelledby="mo-title">
+  <title id="mo-title">Backups go hourly to an append-only restic server on the backup host, whose maintenance leaves
+  status snapshots that the health check reads. The health check also watches Celery, beat, marketplaces, database
+  connections and Grafana, and reports in the admin, Telegram and mail. Grafana alerts reach Telegram through the
+  backend's webhook and Celery.</title>
+  <text class="tl h" x="10" y="20">Backups</text>
+  <rect class="b" x="10"  y="30" width="170" height="80" rx="8"/>
+  <text class="t h" x="95" y="62">backup_db</text><text class="s" x="95" y="82">hourly on production:</text><text class="s" x="95" y="97">database, config, media</text>
+  <rect class="x" x="210" y="30" width="170" height="80" rx="8"/>
+  <text class="t h" x="295" y="62">restic rest-server</text><text class="s" x="295" y="82">backup host; append-only,</text><text class="s" x="295" y="97">encrypted</text>
+  <rect class="x" x="410" y="30" width="170" height="80" rx="8"/>
+  <text class="t h" x="495" y="62">maintain.sh</text><text class="s" x="495" y="82">freshness, retention,</text><text class="s" x="495" y="97">weekly test restore</text>
+  <rect class="x" x="610" y="30" width="170" height="80" rx="8"/>
+  <text class="t h" x="695" y="62">Status snapshots</text><text class="s" x="695" y="82">the outcome of each job,</text><text class="s" x="695" y="97">in the repository</text>
+  <path class="a" d="M180 70 H208"/><path class="a" d="M380 70 H408"/><path class="a" d="M580 70 H608"/>
+  <path class="a" d="M695 110 V148"/>
+
+  <text class="tl h" x="10" y="140">Health check</text>
+  <rect class="b" x="230" y="150" width="350" height="80" rx="8"/>
+  <text class="t" x="405" y="178">Also watched: Celery queues and beat, marketplace</text>
+  <text class="t" x="405" y="196">operations and tokens, database connection slots,</text>
+  <text class="t" x="405" y="214">the Grafana watchdog</text>
+  <rect class="b" x="610" y="150" width="170" height="80" rx="8"/>
+  <text class="t h" x="695" y="182">check_health</text><text class="s" x="695" y="202">systemd timer, every</text><text class="s" x="695" y="217">2 minutes, outside Celery</text>
+  <rect class="x" x="810" y="150" width="180" height="80" rx="8"/>
+  <text class="t" x="900" y="178">Admin top-bar lights</text><text class="t" x="900" y="196">Telegram staff channel</text><text class="t" x="900" y="214">managers' mail</text>
+  <path class="a" d="M580 190 H608"/><path class="a" d="M780 190 H808"/>
+
+  <text class="tl h" x="10" y="270">Metrics and alerts</text>
+  <rect class="b" x="10"  y="280" width="170" height="80" rx="8"/>
+  <text class="t h" x="95" y="312">Prometheus</text><text class="s" x="95" y="332">host, nginx, Django,</text><text class="s" x="95" y="347">Docker, Celery</text>
+  <rect class="b" x="210" y="280" width="170" height="80" rx="8"/>
+  <text class="t h" x="295" y="312">Grafana</text><text class="s" x="295" y="332">dashboards, alert rules</text><text class="s" x="295" y="347">(provisioned from git)</text>
+  <rect class="b" x="410" y="280" width="170" height="80" rx="8"/>
+  <text class="t h" x="495" y="312">Webhook</text><text class="s" x="495" y="332">/integrations/grafana/</text>
+  <rect class="b" x="610" y="280" width="170" height="80" rx="8"/>
+  <text class="t h" x="695" y="312">Celery</text><text class="s" x="695" y="332">notify_alerts, retries</text><text class="s" x="695" y="347">for up to six hours</text>
+  <rect class="x" x="810" y="280" width="180" height="80" rx="8"/>
+  <text class="t h" x="900" y="312">Telegram</text><text class="s" x="900" y="332">alerts channel</text>
+  <path class="a" d="M180 320 H208"/><path class="a" d="M380 320 H408"/><path class="a" d="M580 320 H608"/><path class="a" d="M780 320 H808"/>
+</svg>
+<figcaption>Alerts that mean the backend itself is down (Django, Celery, a whole site) bypass the webhook: Grafana
+posts them to Telegram and mails them directly. Server errors captured in the admin's error log are posted to the
+alerts channel too.</figcaption>
+</figure>
+<ul>
+  <li><b>Two Telegram channels</b>: the staff channel (new orders, the 1C import, integration and Celery problems) and
+    the alerts channel (Grafana, server errors). One bot posts to both.</li>
+  <li><b>Backups</b> are ours in case the database provider is lost; the provider keeps its own too. Kinds: a full
+    daily dump (kept 14 days, 8 weeks, 12 months), the order and user tables every other hour, the secret files, and
+    the uploaded media. Without the repository password, which is in the vault, backups cannot be read.</li>
+  <li><b>Logs</b>: nginx in <code>/var/log/nginx/</code>; uWSGI, Celery, Django and backups in the site's
+    <code>logs/</code>; deploys in <code>journalctl -t deploy-backend</code>; captured exceptions in the admin's error
+    log.</li>
+</ul>
+
+<h2 id="start">10. Getting started</h2>
+<ol>
+  <li>Read <code>AGENTS.md</code> on <code>main</code>, then skim <code>deploy/README.md</code> (it is long: read the
+    "Quick setup", "Backend deployment" and "Frontend deployment" sections first).</li>
+  <li>Backend locally: PostgreSQL (16, as in production and CI) with a role that can create databases, Redis and
+    memcached, and <a href="https://docs.astral.sh/uv/">uv</a>. Then:
+<pre><code>uv sync --locked
+# a .env in the repository root: tests/settings.py lists the keys and their defaults
+uv run --no-sync python manage.py check --settings=tests.settings
+uv run --no-sync python manage.py test tests errors filemanager --settings=tests.settings
+make lint</code></pre>
+    For a working copy with data, load a recent dump of the production database (made with <code>pg_dump</code>, or
+    restored from the backups, see "Restore" in <code>deploy/README.md</code>). It holds real integration and SMS
+    settings: a local Celery worker can send real messages and touch real marketplace accounts.</li>
+  <li>Storefront locally: check out its branch, <code>npm ci</code>, and run
+    <code>API_SERVER=http://127.0.0.1:8000 npm run dev</code> against your local backend. Without the override its
+    environment file points at production.</li>
+  <li>Get access: a GitHub account with write access to the repository, your user with an ssh key in the inventory
+    (then run the playbook), an admin account in Django. The vault password and the inventory come from the
+    business owner.</li>
+</ol>
+
+<h2 id="rules">11. Rules that are easy to break</h2>
+<ul>
+  <li>Never merge <code>main</code> into a storefront branch or back. Never commit secrets: the repository is public.</li>
+  <li>Change nginx, units and server settings in the Ansible role, not on the server; change secrets in the vault.</li>
+  <li>Keep Celery task names (<code>shop.tasks.…</code>, <code>integrations.&lt;app&gt;.tasks.…</code>): stored schedules
+    and results refer to them by name.</li>
+  <li>API code uses <code>request.site</code>. A new product-list parameter must be declared in the filter set and the
+    OpenAPI schema, or the storefronts' contract tests fail.</li>
+  <li>A model shown on a static page needs revalidation tags on both sides.</li>
+  <li>A migration that renames or drops a column breaks the old workers for the minute or two of a rolling reload:
+    split it into a later deploy.</li>
+  <li>Phone numbers are Russian (<code>+7</code>) only, registration needs an SMS code, customer mail needs a verified
+    email. These are business decisions, not oversights.</li>
+</ul>
+
+<h2 id="docs">12. Where to read more</h2>
+<table>
+  <tr><th>Document</th><th>What is in it</th></tr>
+  <tr><td><code>AGENTS.md</code> (<code>main</code>)</td><td>Backend rules: structure, verification, API, accounts,
+    signals and tasks, operations, pending compatibility work with dates.</td></tr>
+  <tr><td><code>deploy/README.md</code></td><td>The server in full: quick setup of a new server, nginx, TLS, uWSGI,
+    Celery, the import worker, health check, ASGI, environment, backend and frontend deployment, GitHub settings,
+    backups and restore, monitoring, Grafana alerts.</td></tr>
+  <tr><td><code>deploy/ansible/README.md</code></td><td>How to run the playbook, the vault and its contents, a new
+    production server, a new backup host.</td></tr>
+  <tr><td><code>deploy/INTEGRATIONS.md</code></td><td>Setting up the Yandex Market and Ozon order notifications.</td></tr>
+  <tr><td><code>sewingworld/api/README.md</code></td><td>API rules: sites, product filters, serializers, performance,
+    testing against the storefronts.</td></tr>
+  <tr><td><code>postman/README.md</code></td><td>The Postman collection of the API and how to regenerate it.</td></tr>
+  <tr><td><code>AGENTS.md</code> and <code>tests/AGENTS.md</code> (<code>sworld</code>)</td><td>Storefront
+    architecture, data layer, caching and revalidation, styling, the files shared with the other storefronts, release
+    and deploy, the Playwright tests.</td></tr>
+  <tr><td>Module docstrings</td><td>Most modules start with a docstring that explains why they work as they do.</td></tr>
+</table>
+
+</main>
+</body>
+</html>
