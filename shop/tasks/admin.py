@@ -121,8 +121,8 @@ def notify_alerts(self, text, received=None):
 def notify_health(notices, raised):
     """
     Tells the managers about problems that shop/health.py raised, or about their end: by mail to the managers of the
-    channels (of the main site for checks without an integration), and in the staff channel through notify_staff, so
-    that a Telegram failure never repeats the mail
+    channels (of the main site for checks without an integration, none for the system's), and in the staff channel
+    through notify_staff, so that a Telegram failure never repeats the mail
     """
     notice = health.render_notice(notices, raised)
     if notice.recipients:

@@ -1,10 +1,13 @@
 """
 Health, shop/health.py: failures counted per operation and raised as problems, their notices, staleness, Wildberries
-token expiry, SMS sending, Celery's queues, broker and beat, the check_health command and the admin's indicators.
+token expiry, SMS sending, Celery's queues, broker and beat, the backup host's maintenance, the check_health command
+and the admin's indicators.
 """
 import base64
 import json
-from datetime import datetime, timedelta
+import os
+import subprocess
+from datetime import datetime, timedelta, timezone as dt_timezone
 from importlib import import_module
 from io import BytesIO, StringIO
 from unittest.mock import Mock, patch
@@ -40,6 +43,8 @@ STOCKS = 'integrations.ozon.tasks.notify_product_stocks'
 WB_ORDERS = 'integrations.wb.tasks.get_integration_new_orders'
 
 urlpatterns = [path('admin/', admin.site.urls)]
+# Before HealthTestCase patches it
+BACKUPS_CONFIGURED = health.backups_configured
 
 
 def http_error(status, body):
@@ -74,6 +79,8 @@ class HealthTestCase(TestCase):
         self.config = mock_constance(self)
         self.queued = self.enterContext(patch.object(notify_health, 'delay'))
         self.published = self.enterContext(patch.object(heartbeat, 'apply_async'))
+        # Whatever the local .env says, see BackupTests
+        self.enterContext(patch('shop.health.backups_configured', return_value=False))
 
     def failure(self, operation=POLL, error='HTTP 400: Invalid filter', integration=None):
         with self.captureOnCommitCallbacks(execute=True):
@@ -184,7 +191,7 @@ class PublishTests(HealthTestCase):
             heartbeat.run('priority')
         self.status.assert_not_called()
 
-    def test_command_publishes_both_groups(self):
+    def test_command_publishes_every_group(self):
         with patch('sewingworld.telegram.send_message'):
             call_command('check_health', stdout=StringIO())
         self.assertEqual({group for _, group, _ in self.statuses()}, set(health.GROUPS))
@@ -264,6 +271,26 @@ class NoticeTests(HealthTestCase):
         self.assertEqual(mail.outbox[0].to, ['main@shop.test'])
         self.assertEqual(mail.outbox[0].subject, 'Восстановлено: Wildberries, получение новых заказов')
         self.assertIn('Не работала с', post.call_args.args[0])
+
+    def test_the_system_is_posted_only_and_left_out_of_the_managers_mail(self):
+        main = Site.objects.get_current()
+        SiteProfile.objects.create(site=main, manager_emails='main@shop.test')
+        self.enterContext(patch('shop.tasks.common.get_default_site', return_value=main))
+        system = health.raise_problem(None, health.DB_CONNECTIONS, 'Занято 85 из 100', notify=False)
+        with patch('shop.tasks.admin.notify_staff.delay') as post:
+            notify_health.run([system], True)
+        self.assertEqual(mail.outbox, [])
+        self.assertIn('подключения к базе данных', post.call_args.args[0])
+
+        for _ in range(3):
+            notice = self.failure()
+        with patch('shop.tasks.admin.notify_staff.delay') as post:
+            notify_health.run([system, notice], True)
+        message = mail.outbox[0]
+        self.assertEqual((message.subject, message.to), ('Сбой: Ozon, получение заказов', ['boss@shop.test', 'ozon@shop.test']))
+        self.assertNotIn('подключения к базе данных', message.body)
+        self.assertIn('подключения к базе данных', post.call_args.args[0])
+        self.assertIn('получение заказов', post.call_args.args[0])
 
 
 class StaleTests(HealthTestCase):
@@ -410,17 +437,17 @@ class QueueTests(HealthTestCase):
     def test_a_check_that_stops_running_shows(self):
         self.run_check()
         HealthCheck.objects.filter(operation=health.MONITOR).update(last_success_at=timezone.now() - timedelta(minutes=20))
-        status = health.summary(health.QUEUES_GROUP)
+        status = health.summary(health.SYSTEM_GROUP)
         self.assertEqual(status['level'], health.PROBLEM)
         self.assertIn('Проверка состояния не запускалась', status['title'])
 
     def test_a_check_that_never_ran_shows(self):
-        status = health.summary(health.QUEUES_GROUP)
+        status = health.summary(health.SYSTEM_GROUP)
         self.assertEqual(status['level'], health.PROBLEM)
         self.assertEqual(status['title'], f'проверка состояния (check_health): {health.NEVER_MONITORED}')
         self.run_check()
-        self.assertEqual(health.summary(health.QUEUES_GROUP)['level'], health.OK)
-        # The integrations have no such check
+        self.assertEqual(health.summary(health.SYSTEM_GROUP)['level'], health.OK)
+        # The other groups have no such check
         self.assertEqual(health.summary(health.INTEGRATIONS)['level'], health.OK)
 
     def test_heartbeat_has_no_task_result_rows(self):
@@ -438,8 +465,9 @@ class QueuesGroupTests(TestCase):
         created = set(HealthCheck.objects.filter(integration=None).values_list('operation', flat=True))
         self.assertEqual(created, set(migration.OPERATIONS))
         self.assertIn(health.MONITOR, created)
-        # Queues added since are the command's to create
-        self.assertLessEqual(created, set(health.operations(health.QUEUES_GROUP)))
+        # Queues added since are the command's to create. MONITOR has moved to the system's group.
+        self.assertLessEqual(created, set(health.operations(health.QUEUES_GROUP)) | {health.MONITOR})
+        self.assertEqual(health.group(health.MONITOR), health.SYSTEM_GROUP)
 
 
 class ConnectionTests(HealthTestCase):
@@ -489,15 +517,15 @@ class ConnectionTests(HealthTestCase):
             post = self.run_check()
         self.assertIn('Занято 85 из 100', post.call_args.args[0])
         self.assertIn('uvicorn admin: 34', post.call_args.args[0])
-        self.assertEqual(mail.outbox[-1].subject, 'Сбой: подключения к базе данных')
-        self.assertEqual(health.summary(health.QUEUES_GROUP)['problems'][0]['error'],
+        self.assertEqual(mail.outbox, [])  # the system's, for the staff channel only
+        self.assertEqual(health.summary(health.SYSTEM_GROUP)['problems'][0]['error'],
                          'Занято 85 из 100 подключений к серверу базы данных')
 
         with self.holding(50, uvicorn=24):  # still raised, with who holds them now, and told once
-            self.run_check()
+            post = self.run_check()
         self.assertIsNotNone(self.check().raised_at)
         self.assertIn('uvicorn admin: 24', self.check().error)
-        self.assertEqual(len(mail.outbox), 1)
+        post.assert_not_called()
 
         with self.holding(50, uvicorn=5):
             post = self.run_check()
@@ -615,6 +643,11 @@ class AdminTests(HealthTestCase):
         self.assertIn('class="sw-level" style="color: red">&#9670;</span> <a href="/admin/shop/healthcheck/?group=integrations">Интеграции</a>', content)
         self.assertIn('id="health_queues" data-group="queues" title="Очереди Celery в порядке"', content)
         self.assertIn('?group=queues', content)
+        # The system's indicator comes before the queues'
+        system = content.index('id="health_system" data-group="system" title="Проверка состояния, оповещения, база данных и резервные копии в порядке"')
+        self.assertLess(content.index('id="health_integrations"'), system)
+        self.assertLess(system, content.index('id="health_queues"'))
+        self.assertIn('<a href="/admin/shop/healthcheck/?group=system">Система</a>', content)
         # The 1C import's name links to its runs, without the date
         self.assertIn('<a href="/admin/shop/importrun/"><span class="sw-wide">Актуализация склада</span><span class="sw-narrow">Склад</span></a>: <span id="import1c_date">', content)
 
@@ -623,7 +656,8 @@ class AdminTests(HealthTestCase):
         self.failure()
         response = model_admin.status_view(self.request(self.superuser))
         levels = {group: status['level'] for group, status in json.loads(response.content).items()}
-        self.assertEqual(levels, {health.INTEGRATIONS: health.WARNING, health.QUEUES_GROUP: health.OK})
+        self.assertEqual(levels, {health.INTEGRATIONS: health.WARNING, health.SYSTEM_GROUP: health.OK,
+                                  health.QUEUES_GROUP: health.OK})
 
         staff = ShopUser.objects.create(phone='+79990000001', is_staff=True)
         staff.is_verified = lambda: True
@@ -703,7 +737,7 @@ class GrafanaWatchdogTests(HealthTestCase):
         self.beat()
         HealthCheck.objects.filter(operation=health.GRAFANA).update(
             last_success_at=timezone.now() - timedelta(minutes=16))
-        problems = health.summary(health.QUEUES_GROUP)['problems']
+        problems = health.summary(health.SYSTEM_GROUP)['problems']
         self.assertIn('Grafana не присылала проверочное оповещение', next(
             item['error'] for item in problems if item['name'] == 'оповещения Grafana'))
         with patch('sewingworld.telegram.send_message') as post:
@@ -715,3 +749,190 @@ class GrafanaWatchdogTests(HealthTestCase):
         self.assertIsNone(self.grafana().raised_at)
         self.queued.assert_called_once()
         self.assertEqual(self.queued.call_args.args[0][0]['operation'], health.GRAFANA)
+
+
+def maintenance(job, ok=True, ago=timedelta(minutes=5), snapshot=None):
+    """ A status snapshot of maintain.sh as restic lists it, with nanoseconds and the backup host's offset """
+    time = (timezone.now() - ago).astimezone(dt_timezone(timedelta(hours=3)))
+    return {
+        'id': snapshot or f'{job}{int(time.timestamp())}', 'hostname': 'uno', 'paths': ['/maintenance.log'],
+        'time': time.strftime('%Y-%m-%dT%H:%M:%S.%f') + '789+03:00',
+        'tags': ['maintenance', f'job:{job}', f'status:{"ok" if ok else "failed"}'],
+    }
+
+
+class FakeRestic:
+    """ restic for shop.health: the snapshots it lists, the logs it dumps by snapshot, or a failure """
+    def __init__(self):
+        self.snapshots, self.logs, self.calls = [], {}, []
+        self.fail = self.dump_fail = None
+
+    def __call__(self, cmd, **kwargs):
+        self.calls.append(cmd)
+        command = cmd[2]
+        fail = self.fail or (self.dump_fail if command == 'dump' else None)
+        if isinstance(fail, Exception):
+            raise fail
+        if fail:
+            return subprocess.CompletedProcess(cmd, 1, '', fail)
+        if command == 'snapshots':
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(self.snapshots), '')
+        return subprocess.CompletedProcess(cmd, 0, self.logs.get(cmd[3], ''), '')
+
+    def dumps(self):
+        return [cmd for cmd in self.calls if cmd[2] == 'dump']
+
+
+class BackupTests(HealthTestCase):
+    """ The backup host's maintenance, read from the repository by check_health, see the description of shop/health.py """
+
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch('shop.health.backups_configured', return_value=True))
+        self.restic = FakeRestic()
+        self.enterContext(patch('shop.health.subprocess.run', self.restic))
+        main = Site.objects.get_current()
+        SiteProfile.objects.create(site=main, manager_emails='main@shop.test')
+        self.enterContext(patch('shop.tasks.common.get_default_site', return_value=main))
+
+    def run_check(self, later=True):
+        """ check_health, the repository's last reading moved back past BACKUP_INTERVAL first """
+        if later:
+            past = timezone.now() - health.BACKUP_INTERVAL - timedelta(minutes=1)
+            for field in ('last_success_at', 'last_failed_at'):
+                HealthCheck.objects.filter(operation=health.BACKUP_REPOSITORY, **{f'{field}__isnull': False}) \
+                    .update(**{field: past})
+        with patch('sewingworld.telegram.send_message') as post:
+            call_command('check_health', stdout=StringIO())
+        return post
+
+    def job(self, job):
+        return HealthCheck.objects.get(integration=None, operation=f'backup.{job}')
+
+    def test_only_a_site_with_a_repository_watches_the_backups(self):
+        with patch.dict(os.environ, {'RESTIC_REPOSITORY': '', 'RESTIC_REPOSITORY_FILE': ''}):
+            self.assertFalse(BACKUPS_CONFIGURED())
+        with patch.dict(os.environ, {'RESTIC_REPOSITORY': 'rest:https://uno:8000/sworld/'}):
+            self.assertTrue(BACKUPS_CONFIGURED())
+        with patch('shop.health.backups_configured', return_value=False):
+            self.run_check()
+        self.assertEqual(self.restic.calls, [])
+        self.assertFalse(HealthCheck.objects.filter(operation__in=health.BACKUP_OPERATIONS).exists())
+
+    def test_outcomes_are_successes_dated_when_the_jobs_ran(self):
+        fresh = maintenance('fresh', ago=timedelta(minutes=40))
+        self.restic.snapshots = [maintenance('fresh', ago=timedelta(hours=2)), fresh,
+                                 maintenance('prune', ago=timedelta(hours=5)), maintenance('verify', ago=timedelta(days=2)),
+                                 # not maintain.sh's
+                                 {**maintenance('other'), 'tags': ['maintenance', 'job:other', 'status:failed']}]
+        self.run_check()
+        self.assertEqual(self.restic.calls, [['restic', '--no-lock', 'snapshots', '--json', '--tag', 'maintenance']])
+        self.assertEqual(self.job('fresh').last_success_at, datetime.fromisoformat(fresh['time'][:26] + '+03:00'))
+        self.assertEqual(health.summary(health.SYSTEM_GROUP)['level'], health.OK)
+        self.assertEqual(health.level(HealthCheck.objects.get(operation=health.BACKUP_REPOSITORY), timezone.now()), health.OK)
+        self.assertEqual(health.subject(self.job('verify')), 'резервные копии')
+
+    def test_the_repository_is_read_every_ten_minutes(self):
+        self.run_check()
+        self.run_check(later=False)
+        self.assertEqual(len(self.restic.calls), 1)
+        self.run_check()
+        self.assertEqual(len(self.restic.calls), 2)
+
+    def test_a_failed_job_is_raised_with_its_log_once_and_its_return_told(self):
+        failed = maintenance('fresh', ok=False, snapshot='f1')
+        self.restic.snapshots = [maintenance('fresh', ago=timedelta(hours=1)), failed]
+        self.restic.logs['f1'] = 'sworld has no database snapshots\n'
+        post = self.run_check()
+        self.assertEqual(self.restic.dumps(), [['restic', '--no-lock', 'dump', 'f1', '/maintenance.log']])
+        self.assertEqual(mail.outbox, [])  # the system's, for the staff channel only
+        self.assertIn('поступление резервных копий', post.call_args.args[0])
+        self.assertIn('sworld has no database snapshots', post.call_args.args[0])
+        error = self.job('fresh').error
+        self.assertTrue(error.startswith('maintain.sh fresh завершился с ошибкой '), error)
+        self.assertTrue(error.endswith(' на uno\nsworld has no database snapshots'), error)
+        self.assertEqual(health.summary(health.SYSTEM_GROUP)['level'], health.PROBLEM)
+
+        # The same failure is neither read nor told again
+        post = self.run_check()
+        self.assertEqual(len(self.restic.dumps()), 1)
+        post.assert_not_called()
+
+        self.restic.snapshots.append(maintenance('fresh', ago=timedelta(0)))
+        post = self.run_check()
+        self.assertTrue(post.call_args.args[0].startswith('Восстановлено'))
+        self.assertIn('поступление резервных копий', post.call_args.args[0])
+        self.assertEqual(mail.outbox, [])
+        self.assertIsNone(self.job('fresh').raised_at)
+
+    def test_a_log_that_cannot_be_read_still_raises_the_failure(self):
+        self.restic.snapshots = [maintenance('verify', ok=False, snapshot='v1')]
+        self.restic.dump_fail = 'Fatal: unable to load snapshot v1'
+        self.run_check()
+        self.assertIn('Журнал не прочитан: restic dump завершился с кодом 1\nFatal: unable to load snapshot v1',
+                      self.job('verify').error)
+        self.assertIsNotNone(self.job('verify').raised_at)
+
+    def test_a_long_log_keeps_its_end(self):
+        status = health.JobStatus(timezone.now(), False, 'uno', 'x', 'начало\n' + 'x' * 5000 + '\nконец')
+        error = health.job_failure('verify', status)
+        self.assertEqual(len(error), health.MAX_ERROR)
+        self.assertTrue(error.startswith('maintain.sh verify завершился с ошибкой'))
+        self.assertNotIn('начало', error)
+        self.assertTrue(error.endswith('конец'))
+
+    def test_a_job_that_stops_running_is_raised_from_its_last_run(self):
+        self.restic.snapshots = [maintenance('fresh', ago=timedelta(hours=4)), maintenance('prune'),
+                                 maintenance('verify')]
+        post = self.run_check()
+        self.assertIn('Обслуживание резервных копий (fresh) не завершалось успешно с', post.call_args.args[0])
+        self.assertIn('db-backup@fresh.timer', post.call_args.args[0])
+        self.assertIsNotNone(self.job('fresh').raised_at)
+
+        # Read again, the same run neither ends the problem nor tells it again
+        post = self.run_check()
+        post.assert_not_called()
+        self.assertIsNotNone(self.job('fresh').raised_at)
+
+        self.restic.snapshots.append(maintenance('fresh'))
+        post = self.run_check()
+        self.assertIn('поступление резервных копий', post.call_args.args[0])
+        self.assertTrue(post.call_args.args[0].startswith('Восстановлено'))
+        self.assertIsNone(self.job('fresh').raised_at)
+
+    def test_a_job_that_never_reports_goes_stale_from_the_first_reading(self):
+        self.run_check()
+        self.assertEqual(health.summary(health.SYSTEM_GROUP)['level'], health.OK)
+        HealthCheck.objects.filter(operation='backup.fresh').update(created_at=timezone.now() - timedelta(hours=4))
+        problems = health.summary(health.SYSTEM_GROUP)['problems']
+        self.assertEqual([item['name'] for item in problems], ['поступление резервных копий'])
+
+    def test_a_repository_that_cannot_be_read_is_raised_after_failures_without_its_password(self):
+        self.restic.fail = ('Fatal: unable to open config file: Stat: Get "https://sworld:s3cret@uno.test:8000/sworld/config":'
+                            ' dial tcp 192.0.2.1:8000: connect: connection refused')
+        self.run_check()
+        self.run_check()
+        repository = HealthCheck.objects.get(operation=health.BACKUP_REPOSITORY)
+        self.assertEqual(health.level(repository, timezone.now()), health.WARNING)
+        post = self.run_check()
+        self.assertIn('хранилище резервных копий (restic-rest-server)', post.call_args.args[0])
+        repository.refresh_from_db()
+        self.assertIsNotNone(repository.raised_at)
+        self.assertNotIn('s3cret', repository.error)
+        self.assertIn('https://sworld:***@uno.test:8000/', repository.error)
+        self.assertTrue(repository.error.startswith('restic snapshots завершился с кодом 1\nFatal: unable to open config'))
+        # The jobs are only watched, unread
+        self.assertEqual(health.level(self.job('fresh'), timezone.now()), health.OK)
+
+        self.restic.fail = None
+        post = self.run_check()
+        self.assertTrue(post.call_args.args[0].startswith('Восстановлено'))
+
+    def test_a_restic_that_hangs_or_is_missing(self):
+        self.restic.fail = subprocess.TimeoutExpired(['restic'], health.BACKUP_TIMEOUT)
+        self.run_check()
+        self.assertEqual(HealthCheck.objects.get(operation=health.BACKUP_REPOSITORY).error,
+                         'Нет ответа: restic snapshots не завершился за 60 с')
+        self.restic.fail = FileNotFoundError(2, 'No such file or directory', 'restic')
+        self.run_check()
+        self.assertIn('restic не запускается', HealthCheck.objects.get(operation=health.BACKUP_REPOSITORY).error)

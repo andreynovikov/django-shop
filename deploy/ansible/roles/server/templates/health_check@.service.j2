@@ -10,4 +10,7 @@ User={{ server_app_user }}
 # Not www-data: the app must not write what people share through that group
 Group={{ server_app_user }}
 WorkingDirectory=/www/%i
+# restic's cache for reading the backup host's maintenance outcomes, see shop/health.py
+CacheDirectory=health_check
+Environment=RESTIC_CACHE_DIR=%C/health_check
 ExecStart=/www/%i/.venv/bin/python manage.py check_health

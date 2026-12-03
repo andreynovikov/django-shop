@@ -70,6 +70,19 @@ jobs:
           bunzip2 restic.bz2
           sudo install -m 755 restic /usr/local/bin/restic
 
+      - name: Install rest-server
+        # tests/test_backup_maintain.py reads the repository through an append-only rest-server, as the production
+        # server does. The version of Debian 13, the backup host's.
+        working-directory: ${{ runner.temp }}
+        env:
+          VERSION: 0.13.0
+          SHA256: b7f357628a2cf9bdbce56a44b0ae7125de79b72af55b232a5c1aec3f732f3a49
+        run: |
+          curl -fsSL -o rest-server.tar.gz "https://github.com/restic/rest-server/releases/download/v$VERSION/rest-server_${VERSION}_linux_amd64.tar.gz"
+          echo "$SHA256  rest-server.tar.gz" | sha256sum -c -
+          tar xzf rest-server.tar.gz
+          sudo install -m 755 "rest-server_${VERSION}_linux_amd64/rest-server" /usr/local/bin/rest-server
+
       - name: Install Python packages
         run: uv sync --locked
 

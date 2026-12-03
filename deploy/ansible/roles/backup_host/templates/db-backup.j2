@@ -3,6 +3,8 @@ RESTIC_PASSWORD_FILE=/etc/db-backup/restic-password
 DB_HOSTS="{{ backup_host_db_hosts }}"
 CONFIG_HOSTS="{{ backup_host_config_hosts }}"
 MEDIA_HOSTS="{{ backup_host_media_hosts }}"
+{% if backup_host_alert_email %}
 ALERT_EMAIL={{ backup_host_alert_email }}
+{% endif %}
 PGHOST=/var/run/postgresql
 TMPDIR=/var/tmp  # restore tests unpack a full dump here, /tmp is in memory on Debian 13

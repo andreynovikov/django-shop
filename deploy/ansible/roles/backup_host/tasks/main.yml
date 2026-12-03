@@ -43,13 +43,17 @@
       - restic
       - jq
       - apache2-utils
-      - bsd-mailx
       - postgresql
       # not listed in deploy/README.md: Ansible needs acl to become an unprivileged user
       - acl
       - openssl
     update_cache: true
     cache_valid_time: 3600
+
+- name: Install mail for the alarms
+  ansible.builtin.apt:
+    name: bsd-mailx
+  when: backup_host_alert_email | length > 0
 
 - name: Create the repository directory
   ansible.builtin.file:

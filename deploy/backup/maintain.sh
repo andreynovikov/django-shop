@@ -6,15 +6,20 @@
 #   maintain.sh prune    daily: forget the snapshots that the retention policy drops and free their space
 #   maintain.sh verify   weekly: read back a part of the data and test a restore of every database
 #
+# Each run leaves its outcome in the repository, as a snapshot of the end of its log tagged maintenance, job:<command>
+# and status:ok or status:failed. The production server's manage.py check_health reads them through rest-server and
+# raises a problem when a job failed or stopped running (shop/health.py), so that alarms need no mail from here.
+#
 # Settings come from /etc/default/db-backup, or the file in DB_BACKUP_SETTINGS, and the environment:
 #   RESTIC_REPOSITORY, RESTIC_PASSWORD_FILE   the repository, a local path rather than the rest-server URL
 #   DB_HOSTS          restic hosts of database snapshots (DB_BACKUP HOST), separated by spaces
 #   CONFIG_HOSTS      restic hosts of config snapshots (DB_BACKUP CONFIG_HOST), separated by spaces
 #   MEDIA_HOSTS       restic hosts of media snapshots (DB_BACKUP CONFIG_HOST of the deployments with full dumps)
-#   ALERT_EMAIL       who gets the alarms by mail(1), or else
-#   ALERT_CMD         a shell command that gets the subject as $1 and the text on stdin
+#   ALERT_EMAIL       who also gets the alarms by mail(1), if anyone, or else
+#   ALERT_CMD         a shell command that also gets them, with the subject as $1 and the text on stdin
 #   PGHOST, PGUSER, ...   the PostgreSQL server for restore tests, the user must be able to create databases
-#   KEEP_FULL, KEEP_HOT, KEEP_CONFIG, KEEP_MEDIA, *_MAX_AGE_HOURS, CHECK_SUBSET   see their defaults below
+#   KEEP_FULL, KEEP_HOT, KEEP_CONFIG, KEEP_MEDIA, KEEP_MAINTENANCE, *_MAX_AGE_HOURS, CHECK_SUBSET   see their defaults
+#                     below
 set -euo pipefail
 
 DB_BACKUP_SETTINGS=${DB_BACKUP_SETTINGS:-/etc/default/db-backup}
@@ -29,6 +34,8 @@ KEEP_FULL=${KEEP_FULL:---keep-daily 14 --keep-weekly 8 --keep-monthly 12}
 KEEP_HOT=${KEEP_HOT:---keep-within 48h}  # counted back from the newest hot snapshot, not from now
 KEEP_CONFIG=${KEEP_CONFIG:---keep-daily 14 --keep-monthly 12}
 KEEP_MEDIA=${KEEP_MEDIA:---keep-daily 14 --keep-weekly 8 --keep-monthly 12}  # as full, whose rows link to the files
+# the outcomes of the jobs, by job and status, counted back from the newest of each, which is always kept
+KEEP_MAINTENANCE=${KEEP_MAINTENANCE:---keep-within 7d}
 # alarm when the newest snapshot is older
 DB_MAX_AGE_HOURS=${DB_MAX_AGE_HOURS:-2}
 FULL_MAX_AGE_HOURS=${FULL_MAX_AGE_HOURS:-26}
@@ -55,7 +62,8 @@ stale() {
     local host=$1 max=$2 kind=$3 tags=() tag hours
     shift 3
     for tag; do tags+=(--tag "$tag"); done
-    hours=$(restic snapshots --json --host "$host" "${tags[@]}" | jq -r --argjson now "$(date +%s)" "$EPOCH"'
+    # Without a lock, which the exclusive one of a long prune would refuse
+    hours=$(restic snapshots --no-lock --json --host "$host" "${tags[@]}" | jq -r --argjson now "$(date +%s)" "$EPOCH"'
         map(.time | epoch) | max // empty | ($now - .) / 3600 | floor')
     if [ -z "$hours" ]; then
         echo "$host has no $kind snapshots"
@@ -89,6 +97,7 @@ prune() {
         restic forget --retry-lock 1h --tag hot $KEEP_HOT
         restic forget --retry-lock 1h --tag config $KEEP_CONFIG
         restic forget --retry-lock 1h --tag media $KEEP_MEDIA
+        restic forget --retry-lock 1h --tag maintenance --group-by host,tags $KEEP_MAINTENANCE
     }
     restic prune --retry-lock 1h
 }
@@ -107,7 +116,7 @@ case ${1:-} in
     *) usage ;;
 esac
 DB_HOSTS=${DB_HOSTS:?set DB_HOSTS, see $0}
-[ -n "${ALERT_CMD:-}" ] || ALERT_CMD='mail -s "$1" "$ALERT_EMAIL"'
+[ -n "${ALERT_CMD:-}" ] || [ -z "${ALERT_EMAIL:-}" ] || ALERT_CMD='mail -s "$1" "$ALERT_EMAIL"'
 export ALERT_EMAIL=${ALERT_EMAIL:-}
 
 LOG=$(mktemp)
@@ -118,7 +127,17 @@ set +e
 status=$?
 set -e
 cat "$LOG"
-if [ $status -ne 0 ]; then
+outcome=ok
+[ $status -eq 0 ] || outcome=failed
+# restic refuses an empty stdin, which a quiet run leaves
+[ -s "$LOG" ] || echo "(no output)" > "$LOG"
+if ! tail -n 200 "$LOG" | restic backup --quiet --retry-lock 1h --stdin --stdin-filename maintenance.log \
+        --host "$(hostname)" --tag maintenance --tag "job:$1" --tag "status:$outcome"; then
+    # The production server sees the job go stale
+    echo "Could not leave the outcome in the repository" | tee -a "$LOG" >&2
+    status=1
+fi
+if [ $status -ne 0 ] && [ -n "${ALERT_CMD:-}" ]; then
     tail -n 200 "$LOG" | sh -c "$ALERT_CMD" alert "Database backup: $1 failed on $(hostname)"
 fi
 exit $status

@@ -65,8 +65,8 @@ class GroupFilter(admin.SimpleListFilter):
 @admin.register(HealthCheck)
 class HealthCheckAdmin(admin.ModelAdmin):
     """
-    The health of the integrations and of Celery, kept by shop/health.py: read only. "Reset" clears a check, such as
-    one of an operation that no longer runs.
+    The health of the integrations, the system and Celery, kept by shop/health.py: read only. "Reset" clears a check,
+    such as one of an operation that no longer runs.
     """
     list_display = ['subject', 'operation_label', 'level_display', 'failures', 'first_failed_at', 'last_success_at']
     list_filter = [GroupFilter, LevelFilter, ('integration', RelatedDropdownFilter)]

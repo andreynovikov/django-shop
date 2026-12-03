@@ -711,11 +711,17 @@ minutes. The command:
 - raises Grafana when its watchdog stopped beating, see [Grafana alerts](#grafana-alerts);
 - raises the database server's connections at 80% of the slots ordinary roles may use (a warning from 70%), counted
   across all its databases, with what holds them by `application_name` (set per process in
-  [sewingworld/settings/\_\_init\_\_.py](../sewingworld/settings/__init__.py)). It ends below 70%.
+  [sewingworld/settings/\_\_init\_\_.py](../sewingworld/settings/__init__.py)). It ends below 70%;
+- on a site whose `.env` has a restic repository, reads the outcomes of the [backup host](#backup-host)'s maintenance
+  from it every 10 minutes, through its rest-server. A job that failed is raised with the end of its log; one that
+  hasn't succeeded for too long (`fresh` 3 hours, `prune` 30, `verify` 8 days) is raised as stopped; a repository
+  that can't be read three times in a row, because the backup host or its rest-server doesn't answer, is raised too.
 
 It mails the managers and posts to the staff channel directly, so it still works when Celery, Redis or beat is down.
-The admin's top bar shows the integrations and the queues apart, and shows when this check itself stops running.
-`--dry-run` only reports, the connections' holders included.
+The admin's top bar has an indicator for each group: the integrations; the system, that is this check itself (raised
+when it stops running), Grafana, the database connections and the backups; and Celery's queues. The system's
+problems are posted to the staff channel only, not mailed to the managers. `--dry-run` only
+reports, the connections' holders included.
 
 `/etc/systemd/system/health_check@.service`:
 
@@ -730,6 +736,8 @@ Type=oneshot
 User=sworld
 Group=sworld
 WorkingDirectory=/www/%i
+CacheDirectory=health_check
+Environment=RESTIC_CACHE_DIR=%C/health_check
 ExecStart=/www/%i/.venv/bin/python manage.py check_health
 ```
 
@@ -1161,7 +1169,9 @@ The database provider keeps its own backups, these are ours in case the provider
 server runs `manage.py backup_db`, which streams `pg_dump` output into a [restic](https://restic.net) repository
 on our backup host, and once a day it adds the uploaded files of `media/`, which only the server has. restic encrypts, compresses and deduplicates it, so a daily full dump costs only what changed.
 The production server can only add snapshots to the repository. `deploy/backup/maintain.sh` on the backup host
-applies the retention policy, checks the repository, test-restores it weekly and raises alarms.
+applies the retention policy, checks the repository and test-restores it weekly. It leaves the outcome of each run in
+the repository, where the production server's [health check](#health-check) reads it, so that its alarms need no mail
+from the backup host.
 
 The repository is encrypted with its password. Keep it in the password manager and on paper: without it the backups
 cannot be read.
@@ -1184,11 +1194,11 @@ There are three kinds of snapshots, with settings in `sewingworld/settings/backu
 
 Any Debian machine of ours with enough disk for about twice the database plus the size of `media/` (`du -sh` it
 on the production server) and room for its growth. Besides the server it needs the tools for
-maintenance and restore tests, and a mail transport for `mail`. `postgresql` must be at least the major version
-of the production server, take it from apt.postgresql.org if Debian's is older:
+maintenance and restore tests. `postgresql` must be at least the major version of the production server, take it
+from apt.postgresql.org if Debian's is older:
 
 ```sh
-apt install restic-rest-server restic jq apache2-utils bsd-mailx postgresql
+apt install restic-rest-server restic jq apache2-utils postgresql
 ```
 
 The packaged service runs as the `restic-rest-server` user. Maintenance runs as the same user, so that it can delete
@@ -1243,10 +1253,24 @@ RESTIC_PASSWORD_FILE=/etc/db-backup/restic-password
 DB_HOSTS="sworld"
 CONFIG_HOSTS="www.sewing-world.ru"
 MEDIA_HOSTS="www.sewing-world.ru"
-ALERT_EMAIL=admin@sewing-world.ru
 PGHOST=/var/run/postgresql
 TMPDIR=/var/tmp  # restore tests unpack a full dump here, /tmp is in memory on Debian 13
 ```
+
+Each run saves the end of its log as a snapshot tagged `maintenance`, `job:fresh` (`prune`, `verify`) and
+`status:ok` or `status:failed`, under the backup host's name. `prune` keeps those of the last 7 days
+(`KEEP_MAINTENANCE`), and always the newest of each job and status. To see them, as `restic-rest-server` with
+the settings above:
+
+```sh
+restic snapshots --tag maintenance
+restic dump latest /maintenance.log --tag job:verify
+```
+
+The production server reads them and raises the problems, see [Health check](#health-check). A backup host that can
+send mail can also mail them: `ALERT_EMAIL` (with `bsd-mailx` and a mail transport), or a command in `ALERT_CMD`
+that gets the subject as `$1` and the log on stdin. The `backup_host` role sets `ALERT_EMAIL` from
+`backup_host_alert_email`, empty by default.
 
 `/etc/systemd/system/db-backup@.service`:
 
@@ -1368,8 +1392,9 @@ Add the `RESTIC_*` settings to the site's `.env` before enabling its timer.
    copies of these units named `db_backup_config@`, with `backup_db --kind config` and `OnCalendar=daily`. Add
    its directory name to `CONFIG_HOSTS` on the backup host.
 
-Failures are logged to `logs/backup.log` and mailed to `ADMINS`. The backup host raises its own alarm when
-snapshots stop coming, even if the production server is down.
+Failures are logged to `logs/backup.log` and mailed to `ADMINS`. The backup host's `fresh` checks that snapshots
+keep coming, and the production server's [health check](#health-check) raises a problem when it fails, when
+maintenance stops, or when the backup host doesn't answer.
 
 ## Restore
 
@@ -1712,5 +1737,5 @@ exporter other than Django's, whose rules then see nothing.
 Nothing in Grafana notices that Grafana or Prometheus stopped, so its "Watchdog" rule always fires, reading
 Prometheus, and its contact point "Grafana watchdog" beats every five minutes at
 `https://www.sewing-world.ru/integrations/grafana/watchdog/`, with the same token, which posts nothing. Once the first
-beat came, `check_health` raises a problem when none came for 15 minutes, "оповещения Grafana" in the admin's queues
+beat came, `check_health` raises a problem when none came for 15 minutes, "оповещения Grafana" in the admin's system
 indicator, and tells when they come again.

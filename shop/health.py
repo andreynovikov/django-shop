@@ -1,29 +1,42 @@
 """
-Health of what the shop depends on, a HealthCheck per operation: the integrations' exchange with the marketplaces'
-APIs and the SMS provider ("Интеграции" in the admin's top bar), and Celery's queues, broker and beat, with the
-database server's connections ("Очереди").
+Health of what the shop depends on, a HealthCheck per operation, in three groups with an indicator each in the
+admin's top bar: the integrations' exchange with the marketplaces' APIs and the SMS provider ("Интеграции"); the
+system around the app, that is the check itself, Grafana, the database server's connections and the backups
+("Система"); and Celery's queues, broker and beat ("Очереди").
 
 A task wraps its exchange in monitor(integration, self.name), or monitor(None, operation) for one without an
 integration, such as sending an SMS. An exception counts a failure, with a description such as the body of the API's
 4xx reply, and finishing without one clears them. The first failure is a warning, gold in the top bar.
 config.sw_integration_failures failures in a row raise a problem: red, and the managers get a notice by Telegram and
-mail, once. The next success clears it and tells them that the operation is restored. Operations count apart, so that
-stocks sent every two minutes don't hide orders that fail to come.
+mail, once; the system's problems (SYSTEM_GROUP) go to the staff channel only. The next success clears it and tells
+them that the operation is restored. Operations count apart, so that stocks sent every two minutes don't hide orders
+that fail to come.
 
 Operations with a max_age in OPERATIONS succeed on schedule whatever happens, so not succeeding for longer means that
 they stopped. The check_health command, run every two minutes by a systemd timer rather than by Celery, sends a
 heartbeat task through each queue (QUEUES), whose success is the queue's, and checks beat and the broker. summary()
 shows stale operations as problems right away, and the command raises them and sends the notices itself, so that they
 go out while Celery is down. A command that stops running shows as a stale MONITOR, one that never ran as a problem
-of the queues' group without a MONITOR check. A migration creates the group's checks, so that its list shows them.
+of the system's group without a MONITOR check. A migration created the checks of the queues and MONITOR, so that the
+lists show them.
 
-Open admin pages hear of a change of a group's level at once (publish()), and the command publishes both groups on
+The backup host can't send mail, and the production server can only add to the restic repository through its
+restic-rest-server. Its deploy/backup/maintain.sh leaves the outcome of each job in the repository as a snapshot
+tagged maintenance, job:<job> and status:ok or status:failed, with the end of its log. Every BACKUP_INTERVAL the
+command reads them through rest-server (read_backups()): a listing that fails counts a failure of BACKUP_REPOSITORY, a
+failed job raises a problem with its log, and an ok one is a success dated when the job ran, so that a job which
+stops running goes stale like any scheduled operation. Sites without a repository in their .env watch none of this.
+
+Open admin pages hear of a change of a group's level at once (publish()), and the command publishes every group on
 each run, which covers what goes stale with time.
 """
 import base64
 import binascii
 import json
 import logging
+import os
+import re
+import subprocess
 from contextlib import contextmanager
 from datetime import UTC, datetime, time, timedelta
 from typing import NamedTuple
@@ -36,6 +49,7 @@ from django.db import DatabaseError, connection, transaction
 from django.db.models import Q
 from django.template.loader import render_to_string
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from django.utils.formats import date_format
 from django.views.decorators.debug import sensitive_variables
 
@@ -50,9 +64,14 @@ OK, WARNING, PROBLEM = 'ok', 'warning', 'problem'
 LEVELS = (OK, WARNING, PROBLEM)  # by severity
 # The colours of the admin's top bar, as its 1C import indicator's, see templates/admin/base_site.html
 COLORS = {OK: 'limegreen', WARNING: 'gold', PROBLEM: 'red'}
-INTEGRATIONS, QUEUES_GROUP = 'integrations', 'queues'
-GROUPS = {INTEGRATIONS: 'Интеграции', QUEUES_GROUP: 'Очереди'}
-ALL_WELL = {INTEGRATIONS: 'Обмен с маркетплейсами и SMS в порядке', QUEUES_GROUP: 'Очереди Celery в порядке'}
+INTEGRATIONS, SYSTEM_GROUP, QUEUES_GROUP = 'integrations', 'system', 'queues'
+# In the order of the top bar's indicators
+GROUPS = {INTEGRATIONS: 'Интеграции', SYSTEM_GROUP: 'Система', QUEUES_GROUP: 'Очереди'}
+ALL_WELL = {
+    INTEGRATIONS: 'Обмен с маркетплейсами и SMS в порядке',
+    SYSTEM_GROUP: 'Проверка состояния, оповещения, база данных и резервные копии в порядке',
+    QUEUES_GROUP: 'Очереди Celery в порядке',
+}
 MAX_ERROR = 4000
 # While all is well, a success refreshes last_success_at at most this often
 SUCCESS_THROTTLE = timedelta(minutes=1)
@@ -92,6 +111,19 @@ QUEUES = {
     'import': timedelta(hours=3),
 }
 QUEUES_OPERATIONS = {f'celery.{queue}' for queue in QUEUES}
+# The restic repository that backup_db fills, read through the backup host's restic-rest-server, and the jobs of
+# deploy/backup/maintain.sh there with how long each may go without succeeding: their timers are backup_host_timers of
+# the Ansible role backup_host, hourly, daily and weekly, and a run may take hours.
+BACKUP_REPOSITORY = 'backup.repository'
+BACKUP_JOBS = {
+    'fresh': ('поступление резервных копий', timedelta(hours=3)),
+    'prune': ('удаление старых резервных копий', timedelta(hours=30)),
+    'verify': ('проверка восстановления из резервных копий', timedelta(days=8)),
+}
+BACKUP_OPERATIONS = {BACKUP_REPOSITORY} | {f'backup.{job}' for job in BACKUP_JOBS}
+# How often the command reads the repository, and how long a restic command may take
+BACKUP_INTERVAL = timedelta(minutes=10)
+BACKUP_TIMEOUT = 60
 ONEC_OPERATIONS = {DOWNLOAD, IMPORT, IMPORT_FRESH}
 
 
@@ -121,9 +153,11 @@ OPERATIONS = {
     IMPORT_FRESH: Operation('новые выгрузки 1С'),
     BROKER: Operation('брокер Celery (Redis)', group=QUEUES_GROUP),
     BEAT: Operation('запуск задач по расписанию (beat)', group=QUEUES_GROUP),
-    MONITOR: Operation('проверка состояния (check_health)', timedelta(minutes=10), QUEUES_GROUP),
-    GRAFANA: Operation('оповещения Grafana', timedelta(minutes=15), QUEUES_GROUP),
-    DB_CONNECTIONS: Operation('подключения к базе данных', group=QUEUES_GROUP),
+    MONITOR: Operation('проверка состояния (check_health)', timedelta(minutes=10), SYSTEM_GROUP),
+    GRAFANA: Operation('оповещения Grafana', timedelta(minutes=15), SYSTEM_GROUP),
+    DB_CONNECTIONS: Operation('подключения к базе данных', group=SYSTEM_GROUP),
+    BACKUP_REPOSITORY: Operation('хранилище резервных копий (restic-rest-server)', group=SYSTEM_GROUP),
+    **{f'backup.{job}': Operation(job_label, max_age, SYSTEM_GROUP) for job, (job_label, max_age) in BACKUP_JOBS.items()},
     **{f'celery.{queue}': Operation(f'очередь {queue}', max_age, QUEUES_GROUP) for queue, max_age in QUEUES.items()},
 }
 
@@ -151,6 +185,8 @@ def subject(check):
         return choices.get(config.sw_sms_provider, config.sw_sms_provider)
     if check.operation in ONEC_OPERATIONS:
         return '1С'
+    if check.operation in BACKUP_OPERATIONS:
+        return 'резервные копии'
     return None
 
 
@@ -227,6 +263,10 @@ def stale_message(check, since):
         return f'Grafana не присылала проверочное оповещение с {when}: Grafana или Prometheus не работают, оповещений о сервере не будет'
     if check.operation in QUEUES_OPERATIONS:
         return f'Очередь не обработала проверочную задачу с {when}: обработчики Celery остановлены или заняты'
+    if check.operation in BACKUP_OPERATIONS:
+        job = check.operation.removeprefix('backup.')
+        return (f'Обслуживание резервных копий ({job}) не завершалось успешно с {when}: таймер db-backup@{job}.timer'
+                ' на сервере резервных копий не работает')
     return f'Нет успешного обмена с {when}'
 
 
@@ -261,7 +301,7 @@ def summary(group_name, now=None):
         lines = status_text(check, now).splitlines()
         items.append({'name': name(check), 'level': check_level, 'error': lines[0][:200] if lines else ''})
         worst = max(worst, check_level, key=LEVELS.index)
-    if group_name == QUEUES_GROUP and MONITOR not in seen:
+    if group_name == SYSTEM_GROUP and MONITOR not in seen:
         # Without the command's own check, which a migration creates and the command keeps, nothing could go stale
         items.append({'name': label(MONITOR), 'level': PROBLEM, 'error': NEVER_MONITORED})
         worst = PROBLEM
@@ -311,8 +351,11 @@ def expect(integration, operation):
     HealthCheck.objects.get_or_create(integration_id=_pk(integration), operation=operation)
 
 
-def record_success(integration, operation, *, notify=True):
-    """ Clears the check's failures. Returns the notice that a raised problem is gone, queued unless notify is off. """
+def record_success(integration, operation, *, notify=True, at=None):
+    """
+    Clears the check's failures. Returns the notice that a raised problem is gone, queued unless notify is off. at is
+    when the operation succeeded, if not now.
+    """
     now = timezone.now()
     current = HealthCheck.objects.filter(integration_id=_pk(integration), operation=operation) \
         .values('failures', 'error', 'raised_at', 'last_success_at').first()
@@ -328,7 +371,7 @@ def record_success(integration, operation, *, notify=True):
         check.failures = 0
         check.error = ''
         check.first_failed_at = check.raised_at = None
-        check.last_success_at = now
+        check.last_success_at = at or now
         check.save()
         _publish_change(check, before)
         if notice and notify:
@@ -357,14 +400,19 @@ def record_failure(integration, operation, error, *, notify=True):
     return notice
 
 
-def raise_problem(integration, operation, error, *, notify=True):
-    """ Raises a problem at once. Returns its notice when it wasn't raised yet, queued unless notify is off. """
+def raise_problem(integration, operation, error, *, notify=True, at=None):
+    """
+    Raises a problem at once. Returns its notice when it wasn't raised yet, queued unless notify is off. at is when
+    the operation failed, if it should be kept.
+    """
     now = timezone.now()
     with transaction.atomic():
         check = _locked(integration, operation)
         before = level(check, now)
         check.error = truncate(error)
-        check.first_failed_at = check.first_failed_at or now
+        check.first_failed_at = check.first_failed_at or at or now
+        if at is not None:
+            check.last_failed_at = at
         notice = None
         if check.raised_at is None:
             check.raised_at = now
@@ -609,6 +657,151 @@ def check_tokens(now=None):
     return raised, restored
 
 
+REPOSITORY_PASSWORD = re.compile(r'(://[^/:@\s]+:)[^@\s]+@')
+
+
+def redact(text):
+    """ Hides the password in a rest-server URL, should restic's messages show one """
+    return REPOSITORY_PASSWORD.sub(r'\1***@', text)
+
+
+class BackupFailure(Exception):
+    pass
+
+
+class JobStatus(NamedTuple):
+    """ The newest outcome of a maintenance job on the backup host, see the module's description """
+    time: datetime
+    ok: bool
+    host: str
+    snapshot: str
+    log: str = ''
+
+
+class BackupState(NamedTuple):
+    """ What read_backups() found: the jobs' newest outcomes by job, or why the repository couldn't be read """
+    jobs: dict
+    error: str = ''
+
+
+def backups_configured():
+    """ Whether the site has a restic repository, which settings/__init__.py loads from .env like backup_db """
+    return bool(os.environ.get('RESTIC_REPOSITORY') or os.environ.get('RESTIC_REPOSITORY_FILE'))
+
+
+@sensitive_variables()
+def _restic(*args):
+    """ restic's output, read only: without a lock, which an exclusive one of the backup host's prune would refuse """
+    cmd = [settings.DB_BACKUP['RESTIC'], '--no-lock', *args]
+    try:
+        result = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=BACKUP_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise BackupFailure(f'Нет ответа: restic {args[0]} не завершился за {BACKUP_TIMEOUT} с') from None
+    except OSError as exc:
+        raise BackupFailure(f'restic не запускается: {exc}') from None
+    if result.returncode:
+        messages = '\n'.join(result.stderr.strip().splitlines()[-10:])
+        raise BackupFailure(redact(f'restic {args[0]} завершился с кодом {result.returncode}\n{messages}'.strip()))
+    return result.stdout
+
+
+def _newest_jobs(snapshots):
+    jobs = {}
+    for snapshot in snapshots:
+        tags = snapshot.get('tags') or []
+        job = next((tag.removeprefix('job:') for tag in tags if tag.startswith('job:')), None)
+        when = parse_datetime(snapshot.get('time', ''))
+        if job not in BACKUP_JOBS or when is None:
+            continue
+        if job not in jobs or when > jobs[job].time:
+            jobs[job] = JobStatus(when, 'status:ok' in tags, snapshot.get('hostname', ''), snapshot['id'])
+    return jobs
+
+
+def read_backups(now=None):
+    """
+    The outcomes of the backup host's maintenance jobs, read from the repository through its restic-rest-server, with
+    the log of each failure not seen yet; None when the site has no repository or it was read less than
+    BACKUP_INTERVAL ago. Outside a transaction, as it may wait for restic for minutes.
+    """
+    if not backups_configured():
+        return None
+    now = now or timezone.now()
+    checked = HealthCheck.objects.filter(integration=None, operation=BACKUP_REPOSITORY) \
+        .values_list('last_success_at', 'last_failed_at').first()
+    last = max(filter(None, checked or ()), default=None)
+    if last is not None and now - last < BACKUP_INTERVAL:
+        return None
+    try:
+        jobs = _newest_jobs(json.loads(_restic('snapshots', '--json', '--tag', 'maintenance') or '[]'))
+    except BackupFailure as exc:
+        return BackupState({}, str(exc))
+    except ValueError as exc:
+        return BackupState({}, f'restic snapshots: непонятный ответ: {exc}')
+    seen = dict(HealthCheck.objects.filter(integration=None, operation__in=[f'backup.{job}' for job in jobs])
+                .values_list('operation', 'last_failed_at'))
+    for job, status in jobs.items():
+        last_failed = seen.get(f'backup.{job}')
+        if status.ok or (last_failed is not None and status.time <= last_failed):
+            continue
+        try:
+            log = _restic('dump', status.snapshot, '/maintenance.log')
+        except BackupFailure as exc:
+            log = f'Журнал не прочитан: {exc}'
+        jobs[job] = status._replace(log=redact(log))
+    return BackupState(jobs)
+
+
+def job_failure(job, status):
+    """ The problem of a failed job: when and where it failed, then the end of its log that fits """
+    when = date_format(timezone.localtime(status.time), 'd.m.Y H:i')
+    head = f'maintain.sh {job} завершился с ошибкой {when} на {status.host or "сервере резервных копий"}'
+    log = status.log.strip()
+    room = MAX_ERROR - len(head) - 1
+    if len(log) > room:
+        log = '…' + log[-(room - 1):]
+    return f'{head}\n{log}' if log else head
+
+
+def check_backups(state, now=None):
+    """
+    Records what read_backups() found, see the module's description; returns the notices of raised problems and of
+    those that are gone, to send
+    """
+    if state is None:
+        return [], []
+    now = now or timezone.now()
+    for job in BACKUP_JOBS:
+        expect(None, f'backup.{job}')
+    if state.error:
+        notice = record_failure(None, BACKUP_REPOSITORY, state.error, notify=False)
+        return [notice] if notice else [], []
+    raised, restored = [], []
+    notice = record_success(None, BACKUP_REPOSITORY, notify=False)
+    if notice:
+        restored.append(notice)
+    checks = {check.operation: check for check in
+              HealthCheck.objects.filter(integration=None, operation__in=[f'backup.{job}' for job in state.jobs])}
+    for job, status in state.jobs.items():
+        operation = f'backup.{job}'
+        check = checks[operation]
+        if status.ok:
+            if check.last_success_at is not None and status.time <= check.last_success_at:
+                continue  # seen
+            if now - status.time <= BACKUP_JOBS[job][1]:
+                notice = record_success(None, operation, notify=False, at=status.time)
+                if notice:
+                    restored.append(notice)
+            elif check.raised_at is None:
+                # A run too old to end a problem, which raise_stale() raises, as if the job had been watched since
+                HealthCheck.objects.filter(pk=check.pk).update(last_success_at=status.time)
+        elif check.last_failed_at is None or status.time > check.last_failed_at:
+            notice = raise_problem(None, operation, job_failure(job, status), notify=False, at=status.time)
+            if notice:
+                raised.append(notice)
+    return raised, restored
+
+
 def _manager_emails(site):
     profile = getattr(site, 'profile', None)
     return profile.manager_emails if profile is not None else ''
@@ -624,7 +817,9 @@ class Notice(NamedTuple):
 def render_notice(notices, raised):
     """
     The texts of a notice about raised problems, or about their end, and who gets its mail: the managers of the
-    integrations' channels, and of the main site for those without a channel or an integration
+    integrations' channels, and of the main site for those without a channel or an integration. The system's checks
+    (SYSTEM_GROUP) are for the staff channel only, neither in the mail nor making one: without other checks, the
+    notice has no recipients.
     """
     from shop.tasks.common import get_default_site  # the tasks import this module
 
@@ -644,10 +839,12 @@ def render_notice(notices, raised):
             'error': notice.get('error', ''),
             'failures': notice.get('failures', 0),
             'since': since,
+            'system': group(notice['operation']) == SYSTEM_GROUP,
         })
 
+    mailed = [item for item in items if not item['system']]
     recipients = set()
-    for item in items:
+    for item in mailed:
         emails = _manager_emails(item['integration'].source_site) if item['integration'] else ''
         if not emails:
             try:
@@ -656,17 +853,17 @@ def render_notice(notices, raised):
                 pass
         recipients.update(email.strip() for email in emails.split(',') if email.strip())
 
-    if len(items) == 1:
-        item = items[0]
+    if len(mailed) == 1:
+        item = mailed[0]
         subject = f'{item["integration"]}, {item["label"]}' if item['integration'] else item['label']
         subject = f'Сбой: {subject}' if raised else f'Восстановлено: {subject}'
     else:
-        subject = f'Сбои ({len(items)})' if raised else f'Восстановлено ({len(items)})'
+        subject = f'Сбои ({len(mailed)})' if raised else f'Восстановлено ({len(mailed)})'
     context = {'items': items, 'raised': raised, 'now': timezone.now()}
     return Notice(
         subject,
         render_to_string('telegram/health.txt', context),
-        render_to_string('mail/shop/health.txt', context),
+        render_to_string('mail/shop/health.txt', {**context, 'items': mailed}) if mailed else '',
         sorted(recipients),
     )
 
