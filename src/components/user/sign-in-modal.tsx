@@ -4,6 +4,7 @@ import { Tabs } from '@base-ui/react/tabs'
 import { IconLockOpen, IconUser } from '@tabler/icons-react'
 
 import { Modal, ModalHeader, ModalBody } from '@/components/ui/modal'
+import { tabClass } from '@/components/ui/nav'
 import LoginForm from '@/components/user/login-form'
 import RegistrationForm from '@/components/user/registration-form'
 
@@ -13,8 +14,6 @@ interface SignInModalProps {
   onHide: () => void
 }
 
-// Cartzilla's tabs: the active one is primary and underlined
-const tabClass = 'relative flex items-center px-5 py-3 font-medium text-gray-700 transition-colors hover:text-primary data-active:pointer-events-none data-active:text-primary before:absolute before:bottom-0 before:left-5 before:h-px before:w-[calc(100%-2.5rem)] before:transition-colors data-active:before:bg-primary'
 const tabIcon = { size: 18, stroke: 1.5, className: 'me-2' }
 
 export default function SignInModal({ ctx: modalCtx, show, onHide }: SignInModalProps) {

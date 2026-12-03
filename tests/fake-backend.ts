@@ -1,6 +1,6 @@
 import { APIRequestContext, Page, Route } from '@playwright/test'
 
-import type { AnonymousUser, Basket, BasketItem, BasketItemProduct, Order, OrderInfo, OrderItem, PaginatedResult, ProductInfo, ReserveAvailability, User } from '@/lib/types'
+import type { AnonymousUser, Basket, BasketItem, BasketItemProduct, Order, OrderInfo, OrderItem, PaginatedResult, ProductInfo, Reservation, ReserveAvailability, StoreInfo, StoreReservations, User } from '@/lib/types'
 import {
   DELIVERY_SELF,
   DELIVERY_UNKNOWN,
@@ -42,6 +42,8 @@ const NOT_ENOUGH_IN_STORE = 'Недостаточно товара на скла
 const STORE_NEEDED = 'Укажите магазин'
 const NOT_YOUR_STORE = 'Вы не продавец этого магазина, или он не связан со складом'
 const PAST_DATE = 'Дата резерва уже прошла'
+const RESERVATION_CLOSED = 'Резерв уже снят'  // sewingworld/api/orders.py
+const RESERVATION_OUTCOME = 'Укажите, выдан резерв или отменён'
 const REQUIRED = 'Обязательное поле.'
 
 const STATUS_TEXTS: Record<number, string> = {
@@ -49,6 +51,7 @@ const STATUS_TEXTS: Record<number, string> = {
   [STATUS_COLLECTED]: 'собран',
   [STATUS_DONE]: 'завершён',
   [STATUS_RESERVED]: 'в резерве',
+  [STATUS_CANCELED]: 'отменен',
 }
 
 const PAYMENT_TEXTS: Record<number, string> = {
@@ -179,6 +182,8 @@ export class FakeBackend {
   private signedBaskets = new Map<string, number>()
   // what the store assistants' stores have of each product to reserve, see setReserveAvailability()
   private reserveAvailability = new Map<number, ReserveAvailability[]>()
+  // the stores of every store assistant, see setAssistantStores()
+  private assistantStores: StoreInfo[] = []
 
   constructor(private request: APIRequestContext) { }
 
@@ -242,6 +247,25 @@ export class FakeBackend {
   // What the store assistant's stores have of the product, as GET orders/reserve/ answers; the same for any assistant
   setReserveAvailability(product: number, rows: ReserveAvailability[]) {
     this.reserveAvailability.set(product, rows.map(row => ({ ...row })))
+  }
+
+  // The stores whose reservations GET orders/reservations/ lists, as assisted_stores() finds them; the same for any assistant
+  setAssistantStores(stores: StoreInfo[]) {
+    this.assistantStores = stores
+  }
+
+  // The order as the backend has it now, of any user, e.g. a reservation that an assistant closed
+  order(id: number) {
+    const order = this.orders.find(order => order.id === id)
+    return order && this.orderJson(order)
+  }
+
+  // Changes the order's status behind the page's back, as a manager in the admin would
+  setOrderStatus(id: number, status: number) {
+    const order = this.orders.find(order => order.id === id)
+    if (order === undefined)
+      throw new Error(`No order ${id}`)
+    Object.assign(order, { status, status_text: STATUS_TEXTS[status] ?? '' })
   }
 
   // The receipt that OrderViewSet.receipt finds at YooKassa for a paid order that has no receipt_url yet
@@ -805,8 +829,70 @@ export class FakeBackend {
         return { status: 403, body: { detail: PERMISSION_DENIED } }
       return method === 'GET' ? this.reserveAvailabilityOf(query) : this.reserve(body)
     }
+    if (id === 'reservations' && action === undefined && method === 'GET') {
+      if (!user)
+        return notAuthenticated()
+      if (!user.store_assistant)
+        return { status: 403, body: { detail: PERMISSION_DENIED } }
+      return ok(this.reservations())
+    }
+    if (/^\d+$/.test(id ?? '') && action === 'reservation' && method === 'POST') {
+      if (!user)
+        return notAuthenticated()
+      if (!user.store_assistant)
+        return { status: 403, body: { detail: PERMISSION_DENIED } }
+      return this.closeReservation(+id, body)
+    }
     // preorders and payments are not faked
     return undefined
+  }
+
+  // Follows OrderViewSet.reservations: the reserved orders of each of the assistant's stores, by collection date
+  private reservations(): StoreReservations[] {
+    return this.assistantStores.map(store => ({
+      store,
+      orders: this.orders
+        .filter(order => order.status === STATUS_RESERVED && order.store?.id === store.id)
+        .toSorted((a, b) => (a.delivery_handing_date ?? '9999').localeCompare(b.delivery_handing_date ?? '9999') || a.id - b.id)
+        .map((order): Reservation => ({
+          id: order.id,
+          created: order.created,
+          name: order.name,
+          phone: order.phone,
+          total: order.total,
+          delivery_handing_date: order.delivery_handing_date,
+          items: order.items.map(item => ({
+            // ReservedProductSerializer leaves out empty fields
+            product: {
+              id: item.product.id,
+              code: item.product.code,
+              title: item.product.title,
+              ...(item.product.whatis && { whatis: item.product.whatis }),
+              ...(item.product.article && { article: item.product.article }),
+            },
+            product_price: item.product_price,
+            quantity: item.quantity,
+            discount: item.discount,
+            discount_text: item.discount_text,
+            price: item.price,
+          })),
+        })),
+    }))
+  }
+
+  // Follows OrderViewSet.reservation: an order reserved at one of the assistant's stores is done or canceled
+  private closeReservation(id: number, body: Body) {
+    const statuses: Record<string, number> = { done: STATUS_DONE, canceled: STATUS_CANCELED }
+    const status = statuses[String(body.status)]
+    if (status === undefined)
+      return { status: 400, body: { detail: RESERVATION_OUTCOME } }
+    const order = this.orders.find(order => order.id === id && this.assistantStores.some(store => store.id === order.store?.id))
+    if (order === undefined)
+      return notFound()
+    if (order.status !== STATUS_RESERVED)
+      return { status: 400, body: { detail: RESERVATION_CLOSED } }
+    Object.assign(order, { status, status_text: STATUS_TEXTS[status] ?? '' })
+    return noContent()
   }
 
   // Follows OrderViewSet.reserve: GET, what the assistant's stores have of the product

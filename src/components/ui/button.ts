@@ -7,6 +7,7 @@ const variants = {
   'primary': 'border-primary bg-primary text-white hover:border-primary-hover hover:bg-primary-hover hover:text-white',
   'accent': 'border-accent bg-accent text-white hover:border-accent-hover hover:bg-accent-hover hover:text-white',
   'success': 'border-success bg-success text-white hover:border-success-hover hover:bg-success-hover hover:text-white',
+  'danger': 'border-danger bg-danger text-white hover:border-danger-hover hover:bg-danger-hover hover:text-white',
   'info': 'border-info bg-info text-white hover:border-info-hover hover:bg-info-hover hover:text-white',
   'dark': 'border-dark bg-dark text-white hover:border-dark-hover hover:bg-dark-hover hover:text-white',
   'amaranth': 'border-amaranth bg-amaranth text-white hover:border-amaranth-hover hover:bg-amaranth-hover hover:text-white',
@@ -25,6 +26,7 @@ const shadows: Partial<Record<ButtonVariant, string>> = {
   'primary': 'shadow-[0_.5rem_1.125rem_-.5rem_--alpha(var(--color-primary)/90%)] hover:shadow-none',
   'accent': 'shadow-[0_.5rem_1.125rem_-.5rem_--alpha(var(--color-accent)/90%)] hover:shadow-none',
   'success': 'shadow-[0_.5rem_1.125rem_-.5rem_--alpha(var(--color-success)/90%)] hover:shadow-none',
+  'danger': 'shadow-[0_.5rem_1.125rem_-.5rem_--alpha(var(--color-danger)/90%)] hover:shadow-none',
   'amaranth': 'shadow-[0_.5rem_1.125rem_-.5rem_--alpha(var(--color-amaranth)/90%)] hover:shadow-none',
   'secondary': 'shadow-[0_.5rem_1.125rem_-.5rem_--alpha(var(--color-secondary)/90%)] hover:shadow-none',
 }
