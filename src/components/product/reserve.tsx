@@ -102,6 +102,7 @@ function ReserveForm({ id, stores }: { id: number, stores: ReserveAvailability[]
       setOrder(order)
       queryClient.invalidateQueries({ queryKey: orderKeys.reserve(id) })
       queryClient.invalidateQueries({ queryKey: productKeys.stock(id) })
+      queryClient.invalidateQueries({ queryKey: orderKeys.reservations() })
     },
     onError: (error) => {
       setErrors(getErrors(error))
