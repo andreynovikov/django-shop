@@ -1176,7 +1176,7 @@ from the backup host.
 The repository is encrypted with its password. Keep it in the password manager and on paper: without it the backups
 cannot be read.
 
-There are three kinds of snapshots, with settings in `sewingworld/settings/backup.py`:
+There are four kinds of snapshots, with settings in `sewingworld/settings/backup.py`:
 
 - **full**: once a day at 03:00, or on the first run after it, and after migrations. It holds the whole database with
   its schema, but not the rows of the `errors` and `django_celery_results` tables. Kept 14 days, 8 weeks and
