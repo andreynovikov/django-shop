@@ -268,6 +268,14 @@ export class FakeBackend {
     Object.assign(order, { status, status_text: STATUS_TEXTS[status] ?? '' })
   }
 
+  // Marks the order paid behind the page's back, as YooKassa's callback does a moment after the bank sends the buyer back
+  setOrderPaid(id: number) {
+    const order = this.orders.find(order => order.id === id)
+    if (order === undefined)
+      throw new Error(`No order ${id}`)
+    order.paid = true
+  }
+
   // The receipt that OrderViewSet.receipt finds at YooKassa for a paid order that has no receipt_url yet
   setReceiptLookup(orderId: number, url: string) {
     this.receiptLookups.set(orderId, url)
@@ -813,6 +821,17 @@ export class FakeBackend {
       }
       return ok(this.orderJson(order))
     }
+    // follows OrderViewSet.pay, with a bank that sends the buyer straight back; the payment itself comes later, see
+    // setOrderPaid(). The page is kept on this server, as return_url starts with the site profile's url_prefix, which
+    // names the real storefront.
+    if (method === 'POST' && /^\d+$/.test(id ?? '') && action === 'pay') {
+      if (!user)
+        return notAuthenticated()
+      if (!orders.some(order => order.id === +id))
+        return notFound()
+      const back = new URL(String(body.return_url ?? ''))
+      return ok({ location: back.pathname + back.search })
+    }
     // follows OrderViewSet.receipt: a paid order's receipt_url, or what YooKassa has
     if (method === 'GET' && /^\d+$/.test(id ?? '') && action === 'receipt') {
       if (!user)
@@ -843,7 +862,7 @@ export class FakeBackend {
         return { status: 403, body: { detail: PERMISSION_DENIED } }
       return this.closeReservation(+id, body)
     }
-    // preorders and payments are not faked
+    // preorders are not faked
     return undefined
   }
 

@@ -1,5 +1,5 @@
-import { MouseEvent } from 'react'
-import { useMutation, useQuery } from "@tanstack/react-query"
+import { MouseEvent, useEffect } from 'react'
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
 import { apiFetch, loadOrder, orderKeys } from "@/lib/queries"
 import { useSite } from '@/lib/site'
@@ -10,14 +10,64 @@ import { PAYMENT_CREDIT } from '@/components/order/status-badge'
 import { buttonClass, rowIconClass } from '@/components/ui/button'
 import Tooltip from '@/components/ui/tooltip'
 
+// YooKassa sends the buyer back to the page they paid from at once, but the payment reaches the order through its
+// callback and a Celery task, so the page usually loads before the order is paid. The button marks the trip to the bank
+// in the tab's sessionStorage, and the page that comes back polls the order for a while.
+const PAYMENT_RETURN_KEY = 'paymentReturn'
+const PAYMENT_TRIP = 30 * 60 * 1000 // longest time at the bank, from the click
+const PAYMENT_WAIT = 2 * 60 * 1000 // how long a page waits for the payment, from its load
+const PAYMENT_POLL = 3000
+
+function paymentReturn(): { id: number, at: number } | null {
+  try {
+    const marker = JSON.parse(sessionStorage.getItem(PAYMENT_RETURN_KEY) ?? 'null')
+    return typeof marker?.id === 'number' && typeof marker?.at === 'number' ? marker : null
+  } catch {
+    return null
+  }
+}
+
+function forgetPaymentReturn() {
+  sessionStorage.removeItem(PAYMENT_RETURN_KEY)
+}
+
+// Whether the page came back from paying the order a moment ago. performance.now() counts from the page's load, which
+// coming back from the bank is.
+function awaitingPayment(orderId: number) {
+  if (typeof window === 'undefined')
+    return false
+  const marker = paymentReturn()
+  if (marker === null)
+    return false
+  if (Date.now() - marker.at > PAYMENT_TRIP || performance.now() > PAYMENT_WAIT) {
+    forgetPaymentReturn()
+    return false
+  }
+  return marker.id === orderId
+}
+
 export default function OrderPaymentButton({ orderId, iconOnly = false }: { orderId: number, iconOnly?: boolean }) {
 
   const { site } = useSite()
 
+  const queryClient = useQueryClient()
+
+  // Hidden tabs aren't polled
   const { data: order, isSuccess } = useQuery({
     queryKey: orderKeys.detail(orderId),
     queryFn: () => loadOrder(orderId),
+    refetchInterval: (query) => !query.state.data?.paid && awaitingPayment(orderId) ? PAYMENT_POLL : false,
   })
+
+  // The order lists decide where the button is shown: the orders list's rows and the topbar's unpaid order. On the
+  // order's page the button goes as soon as it is paid, so this may not run there, but the page needs no list.
+  const paid = order?.paid === true
+  useEffect(() => {
+    if (paid && paymentReturn()?.id === orderId) {
+      forgetPaymentReturn()
+      queryClient.invalidateQueries({ queryKey: orderKeys.lists() })
+    }
+  }, [paid, orderId, queryClient])
 
   // A failure is told in a toast without a title, as the backend's message says the payment failed, and the button
   // may be an icon in the order list
@@ -26,10 +76,14 @@ export default function OrderPaymentButton({ orderId, iconOnly = false }: { orde
       body: { 'return_url': returnUrl }
     }),
     // The API returns the payment URL in JSON so the browser can navigate there.
-    onSuccess: (result) => window.location.assign(result.location),
+    onSuccess: (result) => {
+      sessionStorage.setItem(PAYMENT_RETURN_KEY, JSON.stringify({ id: orderId, at: Date.now() }))
+      window.location.assign(result.location)
+    },
   })
 
-  if (!isSuccess || site?.url_prefix === undefined)
+  // a paid order is no longer offered for payment, also before the list that shows the button learns it
+  if (!isSuccess || order.paid || site?.url_prefix === undefined)
     return null
 
   const handlePayment = (event: MouseEvent<HTMLButtonElement>) => {

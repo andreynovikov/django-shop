@@ -1,10 +1,10 @@
-import { Page } from '@playwright/test'
+import { Locator, Page } from '@playwright/test'
 
 import type { Order, StoreInfo } from '@/lib/types'
 import { DELIVERY_SELF, PAYMENT_CARD, PAYMENT_TRANSFER, STATUS_COLLECTED } from '@/components/order/status-badge'
 
 import { findSewingMachines } from './api'
-import { test, expect } from './fixtures'
+import { test, expect, gotoHydrated } from './fixtures'
 
 let order: Order
 
@@ -132,6 +132,51 @@ test('collected bank-transfer order links to its bill', async ({ page, backend }
   // the backend renders the bill, through the API proxy
   await expect(page.getByRole('link', { name: 'Скачать счёт для оплаты в любом банке' }))
     .toHaveAttribute('href', `/api/v0/orders/${transfer.id}/bill/`)
+})
+
+// The bank sends the buyer straight back to the page they paid from (see the fake's pay/), and the order is paid only
+// after the page has loaded, as YooKassa's callback reaches Django a moment later
+async function payAndComeBack(page: Page, button: Locator) {
+  // the page that is left has loaded, so the next load is the page that comes back
+  await page.waitForLoadState('load')
+  const back = page.waitForEvent('load')
+  await button.click()
+  await back
+}
+
+test('order page shows the payment that arrives after the buyer is back from the bank', async ({ page, backend }) => {
+  await gotoHydrated(page, `/user/orders/${order.id}/`)
+  // the order's details have the button at any width; the topbar's comes first, and from the md breakpoint only
+  await payAndComeBack(page, page.getByRole('button', { name: 'Оплатить заказ' }).last())
+  await expect(page).toHaveURL(`/user/orders/${order.id}/`)
+  await expect(page.getByRole('button', { name: 'Оплатить заказ' }).last()).toBeVisible()
+
+  backend.setOrderPaid(order.id)
+  await expect(page.getByText('Статус: оплачен')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Оплатить заказ' })).toHaveCount(0)
+})
+
+test('orders list drops the payment buttons once the order is paid after the bank', async ({ page, backend, isMobile }) => {
+  test.skip(isMobile, 'The sum column with the button is hidden on small screens')
+  await gotoHydrated(page, '/user/orders/')
+  const row = page.locator('tbody tr', { hasText: order.id.toString() })
+  await payAndComeBack(page, row.getByRole('button', { name: 'Оплатить заказ' }))
+  await expect(page).toHaveURL('/user/orders/')
+  await waitForPayment(page)
+  await expect(row.getByRole('button', { name: 'Оплатить заказ' })).toBeVisible()
+
+  backend.setOrderPaid(order.id)
+  await expect(row.getByRole('button', { name: 'Оплатить заказ' })).toHaveCount(0)
+  await expect(page.getByRole('banner').getByRole('button', { name: 'Оплатить заказ' })).toHaveCount(0)
+})
+
+test('order page waits for a payment only after the bank', async ({ page, backend }) => {
+  await gotoHydrated(page, `/user/orders/${order.id}/`)
+  await expect(page.getByRole('button', { name: 'Оплатить заказ' }).last()).toBeVisible()
+  const loads = backend.requestsTo('GET', `orders/${order.id}/`).length
+  // longer than the polling interval after a payment
+  await page.waitForTimeout(4000)
+  expect(backend.requestsTo('GET', `orders/${order.id}/`)).toHaveLength(loads)
 })
 
 const RECEIPT_URL = 'https://consumer.1-ofd.ru/ticket?s=25000&fn=7380440903283577&i=2018&fp=3921617603&n=1'
