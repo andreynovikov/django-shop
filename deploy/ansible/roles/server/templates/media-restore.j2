@@ -1,0 +1,45 @@
+#!/bin/sh
+# {{ ansible_managed }}
+# Puts the uploaded files of deployment $1 back into its empty media/ from its latest media snapshot, see "Uploaded
+# files" in deploy/README.md. media_restore@.service runs it, which the playbook starts and leaves the marker for.
+# The marker holds the snapshot once chosen, so a restore that stops goes on with the same snapshot; backup_db saves
+# no media/ until the marker is gone.
+set -eu
+site=$1
+cd "/www/$site"
+marker=.media-restore
+
+# The repository settings of .env, without the rest of it
+set -f
+# shellcheck disable=SC2046
+export $(grep -E '^RESTIC_[A-Z_]+=' .env)
+set +f
+
+snapshot=$(cat "$marker")
+if [ -z "$snapshot" ]; then
+    # The ID and the path of the latest one, empty without any
+    snapshots=$(restic snapshots --json --host "$site" --tag media --latest 1)
+    snapshot=$(printf '%s' "$snapshots" | python3 -c '
+import json, sys
+snapshots = json.load(sys.stdin)
+if snapshots:
+    latest = max(snapshots, key=lambda snapshot: snapshot["time"])
+    print(latest["id"], latest["paths"][0])
+')
+    if [ -z "$snapshot" ]; then
+        echo "There is no media snapshot of $site, nothing to restore"
+        rm "$marker"
+        exit 0
+    fi
+    echo "$snapshot" > "$marker"
+fi
+id=${snapshot%% *}
+path=${snapshot#* }
+
+echo "Restoring $path of snapshot $id into $PWD/media"
+install -d -o {{ server_app_user }} -g www-data -m {{ server_app_directories.media }} media
+# Files restored before are skipped, so a restore that stopped goes on where it was
+restic restore "$id:$path" --target media
+chown -R {{ server_app_user }}:www-data media
+rm "$marker"
+echo "media/ of $site is restored"

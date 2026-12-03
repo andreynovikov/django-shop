@@ -227,6 +227,17 @@ class CommandTests(TestCase):
         tags = [next(arg for arg in cmd if arg.startswith('--tag=')) for cmd in restic.backups()]
         self.assertEqual(tags, ['--tag=full', '--tag=config'])
 
+    def test_media_being_restored_is_skipped(self):
+        base = tempfile.TemporaryDirectory()
+        self.addCleanup(base.cleanup)
+        open(os.path.join(base.name, '.media-restore'), 'w').close()
+        restic = FakeRestic()
+        with override_settings(BASE_DIR=base.name), self.assertLogs('backup', 'WARNING'):
+            self.run_command(restic, kind='full')
+            self.run_command(restic, kind='media')
+        tags = [next(arg for arg in cmd if arg.startswith('--tag=')) for cmd in restic.backups()]
+        self.assertEqual(tags, ['--tag=full', '--tag=config'])
+
     def test_password_stays_out_of_the_command(self):
         restic = FakeRestic()
         with mock.patch.dict(connection.settings_dict, {'PASSWORD': 's3cr:et'}):

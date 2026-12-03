@@ -7,6 +7,8 @@
     backups_skipped: >-
       {{ server_db_backup_deployments | length > 0 and vault_restic_password is not defined
          and (server_backup_password_host | length == 0 or ansible_connection == 'local') }}
+    # New sites whose media/ isn't being restored
+    media_missing: "{{ backend_new_sites | default([]) | difference(rollout_media_restores | default([])) }}"
     notes: >-
       {{ (rollout_certificates_waiting | default([])
           | map('regex_replace', '^', 'Certificate ') | map('regex_replace', '$', ' is missing, its sites are off')
@@ -40,7 +42,12 @@
          + (['GitHub Actions cannot deploy the backend: set server_backend_deploy_ssh_public_key in inventory.yml,'
              ~ ' see "Backend deployment" in deploy/README.md, and run the deployment tag.']
             if rollout_backend_deploy_key_missing | default(false) else [])
-         + (['New backend sites ' ~ backend_new_sites | join(', ')
-             ~ ' have no uploaded files yet: copy media/ from the old server, see "Quick setup with Ansible"'
+         + (rollout_media_restores | default([])
+            | map('regex_replace', '^(.*)$', 'media/ of \1 is being restored in the background from its latest'
+                  ~ ' media snapshot, if there is one (journalctl -fu media_restore@\1). While the backup'
+                  ~ ' host does not let this server in, it retries every 5 minutes, see "Uploaded files" in'
+                  ~ ' deploy/README.md.') | list)
+         + (['New backend sites ' ~ media_missing | join(', ')
+             ~ ' have no uploaded files yet: copy media/ from the old server, see "Uploaded files"'
              ~ ' in deploy/README.md.']
-            if backend_new_sites | default([]) else []) }}
+            if media_missing else []) }}

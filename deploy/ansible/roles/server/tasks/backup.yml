@@ -96,3 +96,79 @@
   when: not rollout_backup_password_missing
   loop: "{{ server_db_backup_config_deployments }}"
 
+# "Uploaded files" in deploy/README.md: a backed up site whose media/ is empty, on a new server, gets it back from its
+# latest media snapshot. That can take hours, so it runs in the background. The marker stays until it is done, and
+# the next run starts an unfinished restore again.
+- name: Install the media restore script
+  ansible.builtin.template:
+    src: media-restore.j2
+    dest: /usr/local/sbin/media-restore
+    owner: root
+    group: root
+    mode: "0755"
+    validate: sh -n %s
+
+- name: Install the media restore unit
+  ansible.builtin.copy:
+    src: media_restore@.service
+    dest: /etc/systemd/system/
+    mode: "0644"
+  notify: Reload systemd
+
+- name: Find the secrets of the backed up sites
+  ansible.builtin.stat:
+    path: /www/{{ item }}/.env
+  loop: "{{ server_db_backup_deployments }}"
+  register: backup_site_env
+  when: not rollout_backup_password_missing
+
+- name: Look for uploaded files
+  ansible.builtin.find:
+    paths: /www/{{ item.item }}/media
+    file_type: any
+    hidden: true
+  loop: "{{ backup_site_env.results | selectattr('stat.exists', 'defined') | selectattr('stat.exists') | list }}"
+  loop_control:
+    label: /www/{{ item.item }}/media
+  register: backup_site_media
+
+- name: Mark empty media/ for restore
+  ansible.builtin.copy:
+    dest: /www/{{ item.item.item }}/.media-restore
+    content: ""
+    force: false
+    mode: "0644"
+  loop: "{{ backup_site_media.results | selectattr('matched', 'defined') | selectattr('matched', 'eq', 0) | list }}"
+  loop_control:
+    label: /www/{{ item.item.item }}/media
+
+- name: Find the media restores to run
+  ansible.builtin.stat:
+    path: /www/{{ item }}/.media-restore
+  loop: "{{ server_db_backup_deployments }}"
+  register: media_restore_markers
+  when: not rollout_backup_password_missing
+
+- name: Remember the media restores
+  ansible.builtin.set_fact:
+    rollout_media_restores: >-
+      {{ media_restore_markers.results | selectattr('stat.exists', 'defined') | selectattr('stat.exists')
+         | map(attribute='item') | list }}
+
+- name: Check the media restores
+  ansible.builtin.command:
+    cmd: systemctl show --property=SubState --value media_restore@{{ item }}.service
+  loop: "{{ rollout_media_restores }}"
+  register: media_restore_states
+  changed_when: false
+  check_mode: false
+
+# One that waits to retry after a failure starts again now, one that runs goes on
+- name: Restore media/ in the background
+  ansible.builtin.systemd_service:
+    name: media_restore@{{ item.item }}.service
+    state: "{{ 'restarted' if item.stdout == 'auto-restart' else 'started' }}"
+    daemon_reload: true
+  loop: "{{ media_restore_states.results }}"
+  loop_control:
+    label: "{{ item.item }}"

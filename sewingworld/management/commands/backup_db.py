@@ -9,7 +9,8 @@ Each run saves one snapshot of pg_dump output in the custom format:
 --kind auto makes a full dump once a day at FULL_HOUR or the first run after it, when the last full one is older than
 FULL_MAX_AGE_HOURS, or when the migrations changed since it, as hot rows only fit the schema of their full dump.
 Otherwise it makes a hot one. A full run also saves DB_BACKUP CONFIG_FILES and MEDIA_ROOT, the uploaded files, each
-in a snapshot of its own; --kind config and --kind media save only those.
+in a snapshot of its own; --kind config and --kind media save only those. MEDIA_ROOT is skipped while it is being
+restored.
 
 The repository is append-only for this server, so retention and pruning are done on the backup host by
 deploy/backup/maintain.sh.
@@ -50,6 +51,9 @@ PG_OPTIONS_ENV = {
 RESTIC_PASSWORD_VARS = ('RESTIC_PASSWORD', 'RESTIC_PASSWORD_FILE', 'RESTIC_PASSWORD_COMMAND')
 # a run waits this long for the backup host to finish pruning, which locks the repository
 RESTIC_RETRY_LOCK = '1h'
+# In BASE_DIR while the server's media-restore script puts MEDIA_ROOT back from the backups, see "Uploaded files" in
+# deploy/README.md. Until it is done MEDIA_ROOT is incomplete, and a snapshot of it would become the latest one.
+MEDIA_RESTORE_MARKER = '.media-restore'
 
 
 class ResticError(CommandError):
@@ -238,8 +242,13 @@ class Command(BaseCommand):
             log.warning('MEDIA_ROOT %s does not exist', media)
             self.stderr.write('MEDIA_ROOT %s does not exist, media is not saved' % media)
             return
+        base = os.path.abspath(settings.BASE_DIR)
+        if os.path.exists(os.path.join(base, MEDIA_RESTORE_MARKER)):
+            log.warning('MEDIA_ROOT %s is being restored, it is not saved', media)
+            self.stderr.write(f'MEDIA_ROOT {media} is being restored from the backups ({MEDIA_RESTORE_MARKER}), media is not saved')
+            return
         excluded = ['--exclude=%s' % pattern for pattern in self.conf['MEDIA_EXCLUDE']]
-        host = self.conf['CONFIG_HOST'] or os.path.basename(os.path.abspath(settings.BASE_DIR))
+        host = self.conf['CONFIG_HOST'] or os.path.basename(base)
         self.restic_backup(host, ['media'], ['--exclude-caches', *excluded, '--', media])
 
     def last_full(self, host):

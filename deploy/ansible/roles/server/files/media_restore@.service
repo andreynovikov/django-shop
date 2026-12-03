@@ -1,0 +1,15 @@
+[Unit]
+Description=Restore of the uploaded files of %i from the backups
+Wants=network-online.target
+After=network-online.target
+# The playbook leaves it for a site whose media/ is empty, the script removes it when done
+ConditionPathExists=/www/%i/.media-restore
+
+[Service]
+Type=exec
+CacheDirectory=media_restore
+Environment=RESTIC_CACHE_DIR=%C/media_restore
+ExecStart=/usr/local/sbin/media-restore %i
+# A lost connection, or a backup host that doesn't let this server in yet
+Restart=on-failure
+RestartSec=5min

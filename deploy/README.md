@@ -50,13 +50,23 @@ The steps:
      sudo /root/django-shop/deploy/ansible/setup-server.sh
      ```
 
-   - **Uploaded files**: product pictures and the files of the admin's file manager are not in git or the vault.
-     Copy them from the old server while it still runs, or restore the latest media snapshot (see
-     [Restore](#restore)) when it doesn't. `ssh -A` lets the new server use your key to log in to the old one, and
-     the last command gives the files to the service, which manages them:
+   - <a id="uploaded-files"></a>**Uploaded files**: product pictures and the files of the admin's file manager are
+     not in git or the vault. With backups set up (`server_db_backup_deployments`), the setup puts them back from
+     the latest media snapshot when a site's `media/` is empty, and the summary says that it does. It runs in the
+     background and can take hours, as fast as the backup host sends. The backup host must let the new server in:
+     add its address to `backup_host_rest_server_clients` and run the playbook for the backup host (see
+     [ansible/README.md](ansible/README.md#new-backup-host)). Until then the restore retries every 5 minutes. Follow
+     it with `journalctl -fu media_restore@www.sewing-world.ru`. While `/www/www.sewing-world.ru/.media-restore`
+     is there, the restore isn't done, and the hourly backups don't save `media/`. A run of the setup starts an
+     unfinished restore again, where it stopped.
+
+     While the old server still runs, copying from it is faster and has the newest files. Stop the restore first,
+     if it runs. `ssh -A` lets the new server use your key to log in to the old one, and the last command gives the
+     files to the service, which manages them:
 
      ```sh
      ssh -A nikolays@SERVER
+     sudo systemctl stop media_restore@www.sewing-world.ru && sudo rm -f /www/www.sewing-world.ru/.media-restore
      rsync -a nikolays@OLD_SERVER:/www/www.sewing-world.ru/media/ /www/www.sewing-world.ru/media/
      sudo chown -R sworld:www-data /www/www.sewing-world.ru/media
      ```
@@ -1380,7 +1390,8 @@ is not created until the rows are fixed. Then point `DATABASE_URL` of every depl
 restart uWSGI and Celery.
 
 The uploaded files come back from the media snapshot of the same day, under the target directory with their full
-path. Restore them as the service user, or give them to it afterwards:
+path. On a new server the playbook restores the latest one by itself, see [Uploaded files](#uploaded-files).
+Otherwise restore them as the service user, or give them to it afterwards:
 
 ```sh
 restic restore latest --tag media --host www.sewing-world.ru --target /var/tmp/media-restore
