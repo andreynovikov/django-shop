@@ -4,10 +4,12 @@ Orders, serial numbers of the products bought and warranty cards. See settings.p
 import copy
 import re
 import threading
+import uuid
 from base64 import b64decode
 from types import SimpleNamespace
 from unittest import mock
 
+from django.contrib.admin.models import LogEntry
 from django.contrib.auth.models import Group, Permission
 from django.contrib.sites.models import Site
 from django.db import connection, transaction
@@ -18,10 +20,11 @@ from rest_framework.authtoken.models import Token
 from yookassa import Configuration
 from yookassa.domain.exceptions.bad_request_error import BadRequestError
 
-from sewingworld.api.orders import BASKET_EMPTY, BASKET_GONE, ORDER_FAILED, PAYMENT_FAILED
+from sewingworld.api.orders import BASKET_EMPTY, BASKET_GONE, ORDER_FAILED, PAYMENT_FAILED, RESERVATION_CLOSED, RESERVATION_OUTCOME
 from sewingworld.models import SiteProfile
 from shop.models import Basket, Contractor, Courier, Integration, Order, PosTerminal, Product, ProductSet, Serial, ShopUser, \
     Stock, Store, Supplier
+from shop.tasks.workflow import RESERVATION_EXPIRED_ALERT, alert_expired_reservations
 
 from .clients import StorefrontClient, add_storefront_key, api_reader, count_queries, signed_in, token_client
 from .fixtures import add_city, add_marketplace_sites, add_product
@@ -474,8 +477,8 @@ class PreorderTests(Base):
         self.assertFalse(Basket.objects.exists())
 
 
-class ReserveTests(Base):
-    """ A store assistant reserves a product of the store's supplier for a customer """
+class Assistant(Base):
+    """ A store assistant of a store tied to a supplier that has the machine """
 
     def setUp(self):
         super().setUp()
@@ -496,6 +499,10 @@ class ReserveTests(Base):
     def reserve(self, client=None, **body):
         body = {'product': self.machine.pk, 'quantity': 1, 'name': 'Иван', 'phone': '+7 916 765-43-21', 'date': self.date.isoformat(), **body}
         return (client or self.assistant_client).post('/api/v0/orders/reserve/', body, format='json')
+
+
+class ReserveTests(Assistant):
+    """ A store assistant reserves a product of the store's supplier for a customer """
 
     def test_reservation_of_a_new_customer(self):
         with self.captureOnCommitCallbacks(execute=False) as callbacks:
@@ -638,6 +645,171 @@ class ReserveTests(Base):
         self.assertIsNone(flag(StorefrontClient()))  # anonymous
         Store.objects.filter(pk=self.store.pk).update(supplier=None)  # nothing to reserve from
         self.assertIs(flag(signed_in(self.assistant)), False)
+
+
+class ReservationsTests(Assistant):
+    """ A store assistant lists the orders reserved at their stores and closes them """
+
+    def setUp(self):
+        super().setUp()
+        self.publish = mock.patch('sewingworld.notifications.publish').start()
+        self.addCleanup(mock.patch.stopall)
+        ShopUser.objects.create(phone='000')  # the system user of automatic changes
+
+    def reserved(self, store=None, date=None, **fields):
+        """ An order reserved at the store, collected on the date, of a machine at a discount """
+        store = store or self.store
+        fields.setdefault('status', Order.STATUS_RESERVED)
+        order = self.order(store=store, reserve_supplier=store.supplier, delivery=Order.DELIVERY_SELF, name='Иван',
+                           phone='+79167654321', delivery_handing_date=date or self.date, **fields)
+        order.items.create(product=self.machine, product_price=20000, val_discount=1000, quantity=2)
+        return order
+
+    def reservations(self, client=None):
+        return (client or self.assistant_client).get('/api/v0/orders/reservations/')
+
+    def close(self, order, status='done', client=None):
+        return (client or self.assistant_client).post(f'/api/v0/orders/{order if isinstance(order, (int, str)) else order.pk}/reservation/',
+                                                      {'status': status}, format='json')
+
+    def test_reservations_of_own_stores_by_date(self):
+        other = Supplier.objects.create(code='м2', code1c='m2', name='Другой склад', order=2)
+        second = self.add_store('Мира, 2', other)
+        second.assistants.add(self.assistant)
+        self.add_store('Мира, 3').assistants.add(self.assistant)  # no supplier
+        stranger = self.add_store('Мира, 4', other)
+        later = self.reserved(date=self.date + timezone.timedelta(days=1))
+        sooner = self.reserved()
+        self.reserved(store=stranger)  # not theirs
+        self.reserved(status=Order.STATUS_CANCELED)  # closed
+        self.order(store=self.store, status=Order.STATUS_NEW)  # a pickup order, not a reservation
+        response = self.reservations()
+        self.assertEqual(response.status_code, 200, response.content)
+        rows = response.json()
+        self.assertEqual([(row['store']['address'], [order['id'] for order in row['orders']]) for row in rows],
+                         [('Ленина, 1', [sooner.pk, later.pk]), ('Мира, 2', [])])
+        self.assertNotIn('assistants', rows[0]['store'])
+        order = rows[0]['orders'][0]
+        self.assertEqual(
+            {key: order[key] for key in ('name', 'phone', 'total', 'delivery_handing_date')},
+            {'name': 'Иван', 'phone': '+79167654321', 'total': 38000, 'delivery_handing_date': self.date.isoformat()})
+        self.assertIn('created', order)
+        self.assertEqual(order['items'], [{
+            'product': {'id': self.machine.pk, 'code': self.machine.code, 'title': 'Janome 1225s'},
+            'product_price': 20000, 'quantity': 2, 'discount': 1000, 'discount_text': '1000 руб.', 'price': 38000,
+        }])
+
+    def test_queries_do_not_grow_with_the_reservations(self):
+        self.reserved()
+        few = count_queries(self.reservations)
+        for _ in range(3):
+            self.reserved()
+        self.assertEqual(count_queries(self.reservations), few)
+
+    def test_role_is_needed(self):
+        order = self.reserved()
+        superuser = ShopUser.objects.create(phone='+79160000011', is_staff=True, is_superuser=True)
+        self.store.assistants.add(superuser)
+        for client in (self.client, token_client(superuser), StorefrontClient()):
+            with self.subTest(client=client):
+                self.assertIn(self.reservations(client).status_code, (401, 403))
+                self.assertIn(self.close(order, client=client).status_code, (401, 403))
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.STATUS_RESERVED)
+
+    def test_done(self):
+        order = self.reserved(alert=f'{RESERVATION_EXPIRED_ALERT}\nПозвонить', manager_comment='Резерв в магазине')
+        with self.captureOnCommitCallbacks(execute=False):
+            response = self.close(order)
+        self.assertEqual(response.status_code, 204, response.content)
+        order.refresh_from_db()
+        self.assertEqual((order.status, order.alert), (Order.STATUS_DONE, 'Позвонить'))
+        self.assertEqual(order.manager_comment, 'Резерв в магазине\nРезерв выдан покупателю в магазине. Продавец: Продавец Мария')
+        entry = LogEntry.objects.get(object_id=str(order.pk))
+        self.assertEqual(entry.user, self.assistant)
+        self.assertIn('завершён', entry.change_message)
+        self.assertEqual(self.reservations().json()[0]['orders'], [])
+
+    def test_canceled_frees_the_stock(self):
+        order = self.reserved()
+        self.assertEqual(self.availability().json()[0]['available'], 0)  # the stock, 3 - 1, less the 2 reserved
+        self.assertEqual(self.close(order, 'canceled').status_code, 204)
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.STATUS_CANCELED)
+        self.assertEqual(order.manager_comment, 'Резерв отменён в магазине. Продавец: Продавец Мария')
+        self.assertEqual(self.availability().json()[0]['available'], 2)
+
+    def availability(self):
+        return self.assistant_client.get('/api/v0/orders/reserve/', {'product': self.machine.pk})
+
+    def test_closed_once(self):
+        order = self.reserved()
+        self.assertEqual(self.close(order).status_code, 204)
+        response = self.close(order, 'canceled')
+        self.assertEqual((response.status_code, response.json()), (400, {'detail': RESERVATION_CLOSED}))
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.STATUS_DONE)
+
+    def test_outcome_is_needed(self):
+        order = self.reserved()
+        for status in ('', 'finished', None):
+            with self.subTest(status):
+                response = self.close(order, status)
+                self.assertEqual((response.status_code, response.json()), (400, {'detail': RESERVATION_OUTCOME}))
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.STATUS_RESERVED)
+
+    def test_only_reservations_of_own_stores(self):
+        stranger = self.add_store('Мира, 4', self.supplier)
+        for order in (self.reserved(store=stranger), self.order(status=Order.STATUS_RESERVED), 999, 'x'):
+            with self.subTest(order):
+                self.assertEqual(self.close(order).status_code, 404)
+        self.assertFalse(Order.objects.exclude(status=Order.STATUS_RESERVED).exists())
+
+    def test_takes_the_lock_of_a_staff_page(self):
+        order = self.reserved()
+        manager = ShopUser.objects.create(phone='+79990000001', name='Анна', is_staff=True)
+        token = uuid.uuid4()
+        Order.objects.filter(pk=order.pk).update(owner=manager, lock_token=token, locked_until=timezone.now() + timezone.timedelta(minutes=3))
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(self.close(order).status_code, 204)
+        order.refresh_from_db()
+        self.assertEqual((order.status, order.owner, order.lock_token), (Order.STATUS_DONE, None, None))
+        notices = [call.args for call in self.publish.call_args_list]
+        self.assertTrue(any(data.get('token') == str(token) and 'продавцом Продавец Мария' in data.get('message', '')
+                            for _, data in notices), notices)
+
+
+class ExpiredReservationTests(Base):
+    """ The nightly alert on reservations whose collection date has passed """
+
+    def setUp(self):
+        super().setUp()
+        self.delay = mock.patch('shop.tasks.workflow.update_order.delay').start()
+        self.addCleanup(mock.patch.stopall)
+
+    def reserved(self, days, **fields):
+        fields.setdefault('status', Order.STATUS_RESERVED)
+        return self.order(delivery_handing_date=timezone.localdate() + timezone.timedelta(days=days), **fields)
+
+    def test_alerts_missed_dates_once(self):
+        missed = self.reserved(-1)
+        other_alert = self.reserved(-3, alert='Позвонить')
+        self.reserved(-1, alert=f'Позвонить\n{RESERVATION_EXPIRED_ALERT}')  # alerted already
+        self.reserved(0)  # collected today
+        self.reserved(-1, status=Order.STATUS_DONE)
+        self.order(status=Order.STATUS_RESERVED)  # no date
+        self.assertEqual(alert_expired_reservations(), 2)
+        self.assertCountEqual([call.args for call in self.delay.call_args_list], [
+            (missed.pk, {'alert': RESERVATION_EXPIRED_ALERT}),
+            (other_alert.pk, {'alert': f'{RESERVATION_EXPIRED_ALERT}\nПозвонить'}),
+        ])
+
+    def test_alert_fits_the_field(self):
+        order = self.reserved(-1, alert='x' * 255)
+        alert_expired_reservations()
+        [call] = self.delay.call_args_list
+        self.assertEqual(call.args, (order.pk, {'alert': f'{RESERVATION_EXPIRED_ALERT}\n{"x" * 255}'[:255]}))
 
 
 class PayTests(Base):

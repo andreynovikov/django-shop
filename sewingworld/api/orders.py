@@ -29,14 +29,15 @@ from integrations.yookassa.views import payment as yookassa_payment
 
 from constance import config
 
+from shop import order_lock
 from shop.models import Basket, Contractor, Order, OrderItem, PosTerminal, ShopUser, Serial, Stock
 from shop.tasks.user_interaction import notify_user_order_new_sms, notify_user_order_new_mail
-from shop.tasks.workflow import update_order
+from shop.tasks.workflow import RESERVATION_EXPIRED_ALERT, update_order, without_alert, write_order
 
 from sewingworld.serializers.common import ErrorDetailSerializer, validation_error_serializer
 from sewingworld.serializers.orders import OrderListSerializer, OrderSerializer, OrderActionSerializer, \
-    OrderFullSerializer, PreorderSerializer, ReservableSerializer, ReserveAvailabilitySerializer, ReserveSerializer, \
-    SerialSerializer
+    OrderFullSerializer, PreorderSerializer, ReservableSerializer, ReservationCloseSerializer, ReserveAvailabilitySerializer, \
+    ReserveSerializer, SerialSerializer, StoreReservationsSerializer
 
 from .common import FORBIDDEN, NOT_FOUND, READ_ORDERS, STORE_ASSISTANT, StandardResultsSetPagination, assisted_stores, \
     holds_api_permission, id_params, reads_all
@@ -55,6 +56,14 @@ BASKET_GONE = 'Корзина пуста или заказ по ней уже о
 BASKET_EMPTY = 'Корзина пуста'
 ORDER_FAILED = 'Не удалось оформить заказ, попробуйте ещё раз через несколько минут'
 PAYMENT_FAILED = 'Не удалось перейти к оплате, попробуйте ещё раз через несколько минут'
+# What a store assistant is told when closing a reservation fails, see OrderViewSet.reservation()
+RESERVATION_CLOSED = 'Резерв уже снят'
+RESERVATION_OUTCOME = 'Укажите, выдан резерв или отменён'
+# How a store assistant closes a reservation: the order's status and the line added to the manager's comment
+RESERVATION_OUTCOMES = {
+    'done': (Order.STATUS_DONE, 'Резерв выдан покупателю в магазине'),
+    'canceled': (Order.STATUS_CANCELED, 'Резерв отменён в магазине'),
+}
 # The buyer's own orders, or any order whole for the holder of the api_read_orders permission
 ORDER_LIST_ITEM = 'OrderListItem'
 ORDER_LIST = PolymorphicProxySerializer(
@@ -401,6 +410,60 @@ class OrderViewSet(viewsets.ModelViewSet):
                 quantity=quantity,
             )
         return Response(OrderSerializer(order, context=self.get_serializer_context()).data)
+
+    @extend_schema(
+        description='The orders reserved at the store assistant\'s stores (status 3), by store: each of their stores tied to '
+                    'a supplier, also one with no reservations, and its orders by collection date. Only for a store '
+                    'assistant, as orders/reserve/ is.',
+        responses={200: StoreReservationsSerializer(many=True), 403: FORBIDDEN},
+    )
+    @action(detail=False, methods=['get'], pagination_class=None)
+    def reservations(self, request):
+        if not holds_api_permission(request, STORE_ASSISTANT):
+            raise PermissionDenied()
+        stores = list(assisted_stores(request.user).select_related('city').order_by('city__name', 'address'))
+        # the totals and discounts of the items look up the order's site profile
+        orders = Order.objects.filter(status=Order.STATUS_RESERVED, store__in=stores).order_by('delivery_handing_date', 'id') \
+            .select_related('site__profile').prefetch_related(Prefetch('items', queryset=OrderItem.objects.select_related('product')))
+        by_store = {store.pk: [] for store in stores}
+        for order in orders:
+            by_store[order.store_id].append(order)
+        results = [{'store': store, 'orders': by_store[store.pk]} for store in stores]
+        return Response(StoreReservationsSerializer(results, many=True, context=self.get_serializer_context()).data)
+
+    @extend_schema(
+        description='A store assistant closes an order reserved at one of their stores: the customer has collected it '
+                    '(done), or it is canceled. Its stock is free again, the manager\'s comment says so, and the '
+                    'alert of a missed collection date goes. Nothing is sent to the customer. A staff page holding '
+                    'the order\'s lock loses it.',
+        request=ReservationCloseSerializer,
+        responses={
+            204: None,
+            400: OpenApiResponse(ErrorDetailSerializer, description='No outcome given, or the order is not reserved any more'),
+            403: FORBIDDEN,
+            404: NOT_FOUND,
+        },
+    )
+    @action(detail=True, methods=['post'])
+    def reservation(self, request, pk=None):
+        if not holds_api_permission(request, STORE_ASSISTANT):
+            raise PermissionDenied()
+        serializer = ReservationCloseSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response({'detail': RESERVATION_OUTCOME}, status=status.HTTP_400_BAD_REQUEST)
+        new_status, comment = RESERVATION_OUTCOMES[serializer.validated_data['status']]
+        if not str(pk).isdigit():
+            raise NotFound()
+        with transaction.atomic():
+            order = order_lock.locked_order(int(pk))
+            if order is None or order.store_id is None or not assisted_stores(request.user).filter(pk=order.store_id).exists():
+                raise NotFound()
+            if order.status != Order.STATUS_RESERVED:
+                return Response({'detail': RESERVATION_CLOSED}, status=status.HTTP_400_BAD_REQUEST)
+            assistant = request.user.name or request.user.phone
+            write_order(order, {'status': new_status, 'alert': without_alert(order.alert, RESERVATION_EXPIRED_ALERT)},
+                        {'manager_comment': f'{comment}. Продавец: {assistant}'}, request.user, f'продавцом {assistant}')
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     def reserve_availability(self, request):
         serializer = ReservableSerializer(data=request.query_params)

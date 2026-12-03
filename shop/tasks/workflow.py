@@ -75,56 +75,99 @@ def save_order_update(task, order_id, data, append):
         if holder is not None and task.request.retries < task.max_retries - 1:
             log.info('Locked by %s, retrying', holder)
             raise task.retry(countdown=600)  # 10 minutes
-        changed = {}
-        changes = []
-        for attr, new_val in data.items():
-            field = order._meta.get_field(attr)
-            if field.primary_key or isinstance(field, (ForeignObjectRel, RelatedField)):
-                continue
-            old_val = getattr(order, attr)
-            if old_val != new_val:
-                if isinstance(field, JSONField):  # Keep keys omitted by a partial marketplace update.
-                    if old_val:
-                        new_val = {**old_val, **new_val}
-                setattr(order, attr, new_val)
-                changed[attr] = new_val
-                changes.append(describe_change(field, data[attr]))
-        for attr, text in append.items():
-            if not text:
-                continue
-            field = order._meta.get_field(attr)
-            order_value = getattr(order, attr)
-            setattr(order, attr, '\n'.join(filter(None, [order_value, text])))
-            changed[attr] = getattr(order, attr)
-            changes.append(describe_change(field, text, appended=True))
-        if not changed:
-            return 'unchanged'
-        # Whoever's page holds the lock, even one whose lease has ended, has the order as it was and can't save it
-        if order.owner_id is not None or order.lock_token is not None:
-            if holder is not None:
-                log.warning('Locked by %s, force unlocking', holder)
-                changes.append(f'блокировка {holder} снята')
-            message = f'Заказ изменён автоматически ({"; ".join(changes)}).'
-            order_lock.tell_lost(order, message)
-            if order.owner_id is not None and order.owner.is_staff:
-                # the workers don't route the admin's URLs (settings.IS_ADMIN_SITE)
-                notify_user(order.owner_id, f'Заказ {order.pk}: {message}', 'warning', f'/admin/shop/order/{order.pk}/change/')
-            for attr, value in order_lock.UNLOCKED.items():
-                setattr(order, attr, value)
-            changed.update(order_lock.UNLOCKED)
-        try:
-            order.save(update_fields=changed.keys())
-        except Exception as e:
-            e.add_note("Failed to save info {}".format(str(data)))
-            raise
-        change_message = '; '.join(changes)
-        LogEntry.objects.log_actions(
-            user_id=ShopUser.objects.system_user().pk,
-            queryset=Order.objects.filter(id=order.id),
-            action_flag=CHANGE,
-            change_message=change_message
-        )
-        return change_message
+        return write_order(order, data, append, ShopUser.objects.system_user(), 'автоматически')
+
+
+def write_order(order, data, append, user, by):
+    """
+    Sets the fields of data and appends the lines of append to the order, which order_lock.locked_order() has locked
+    in the current transaction, saves the fields changed, and records the change in the order's admin history under
+    user. A staff page that holds the lock on the order, even one whose lease has ended, loses it and is told that the
+    order was changed by whom, `by` ('автоматически', 'продавцом …'). Returns the change message, or 'unchanged'.
+    """
+    changed = {}
+    changes = []
+    for attr, new_val in data.items():
+        field = order._meta.get_field(attr)
+        if field.primary_key or isinstance(field, (ForeignObjectRel, RelatedField)):
+            continue
+        old_val = getattr(order, attr)
+        if old_val != new_val:
+            if isinstance(field, JSONField):  # Keep keys omitted by a partial marketplace update.
+                if old_val:
+                    new_val = {**old_val, **new_val}
+            setattr(order, attr, new_val)
+            changed[attr] = new_val
+            changes.append(describe_change(field, data[attr]))
+    for attr, text in append.items():
+        if not text:
+            continue
+        field = order._meta.get_field(attr)
+        order_value = getattr(order, attr)
+        setattr(order, attr, '\n'.join(filter(None, [order_value, text])))
+        changed[attr] = getattr(order, attr)
+        changes.append(describe_change(field, text, appended=True))
+    if not changed:
+        return 'unchanged'
+    # Whoever's page holds the lock, even one whose lease has ended, has the order as it was and can't save it
+    if order.owner_id is not None or order.lock_token is not None:
+        holder = order.lock_holder
+        if holder is not None:
+            log.warning('Locked by %s, force unlocking', holder)
+            changes.append(f'блокировка {holder} снята')
+        message = f'Заказ изменён {by} ({"; ".join(changes)}).'
+        order_lock.tell_lost(order, message)
+        if order.owner_id is not None and order.owner.is_staff:
+            # the workers don't route the admin's URLs (settings.IS_ADMIN_SITE)
+            notify_user(order.owner_id, f'Заказ {order.pk}: {message}', 'warning', f'/admin/shop/order/{order.pk}/change/')
+        for attr, value in order_lock.UNLOCKED.items():
+            setattr(order, attr, value)
+        changed.update(order_lock.UNLOCKED)
+    try:
+        order.save(update_fields=changed.keys())
+    except Exception as e:
+        e.add_note("Failed to save info {}".format(str(data)))
+        raise
+    change_message = '; '.join(changes)
+    LogEntry.objects.log_actions(
+        user_id=user.pk,
+        queryset=Order.objects.filter(id=order.id),
+        action_flag=CHANGE,
+        change_message=change_message
+    )
+    return change_message
+
+
+# The managers' alert on a reservation whose collection date has passed, see alert_expired_reservations()
+RESERVATION_EXPIRED_ALERT = 'Резерв не выкуплен в срок'
+
+
+def with_alert(alert, line):
+    """ The order's alert with the line first, once, cut to the field's length """
+    if line in alert.splitlines():
+        return alert
+    return '\n'.join(filter(None, (line, alert)))[:Order._meta.get_field('alert').max_length]
+
+
+def without_alert(alert, line):
+    """ The order's alert without the line """
+    return '\n'.join(other for other in alert.splitlines() if other != line)
+
+
+@shared_task(name='shop.tasks.alert_expired_reservations')
+def alert_expired_reservations():
+    """
+    Run nightly by beat: reserved orders whose collection date has passed get an alert for the managers, once. A store
+    assistant who closes the reservation takes it off, see OrderViewSet.reservation().
+    """
+    orders = Order.objects.filter(status=Order.STATUS_RESERVED, delivery_handing_date__lt=timezone.localdate()).only('alert')
+    alerted = 0
+    for order in orders:
+        if RESERVATION_EXPIRED_ALERT not in order.alert.splitlines():
+            update_order.delay(order.pk, {'alert': with_alert(order.alert, RESERVATION_EXPIRED_ALERT)})
+            alerted += 1
+    log.info('Alerted %d expired reservations', alerted)
+    return alerted
 
 
 class StorefrontUnavailable(Exception):

@@ -2,9 +2,9 @@ from django.utils import timezone
 
 from rest_framework import serializers
 
-from shop.models import Order, OrderItem, PosTerminal, ProductSet, Serial, ShopUserManager
+from shop.models import Order, OrderItem, PosTerminal, Product, ProductSet, Serial, ShopUserManager
 
-from .common import NumberReadOnlyField
+from .common import NonNullModelSerializer, NumberReadOnlyField
 from .content import StoreListSerializer
 from .shopping import BasketItemProductSerializer, ComparisonSerializer
 from .users import PhoneValidator
@@ -165,3 +165,43 @@ class ReserveSerializer(ReservableSerializer):
         if value < timezone.localdate():
             raise serializers.ValidationError('Дата резерва уже прошла')
         return value
+
+
+class ReservedProductSerializer(NonNullModelSerializer):
+    """ What a store assistant needs to know of a reserved product: no prices or stock of the site """
+    class Meta:
+        model = Product
+        fields = ('id', 'code', 'title', 'whatis', 'article')
+
+
+class ReservationItemSerializer(serializers.ModelSerializer):
+    """ An item of a reservation at the price and discount fixed in the order when it was reserved """
+    product = ReservedProductSerializer(read_only=True)
+    discount = NumberReadOnlyField()
+    discount_text = serializers.ReadOnlyField()
+    price = NumberReadOnlyField(help_text='The item\'s sum with the discount')
+
+    class Meta:
+        model = OrderItem
+        fields = ('product', 'product_price', 'quantity', 'discount', 'discount_text', 'price')
+
+
+class ReservationSerializer(serializers.ModelSerializer):
+    """ An order reserved at one of the store assistant's stores, see GET orders/reservations/ """
+    items = ReservationItemSerializer(many=True, read_only=True)
+    total = NumberReadOnlyField()
+
+    class Meta:
+        model = Order
+        fields = ('id', 'created', 'name', 'phone', 'total', 'delivery_handing_date', 'items')
+
+
+class StoreReservationsSerializer(serializers.Serializer):
+    """ One of the store assistant's stores and the orders reserved there """
+    store = StoreListSerializer(read_only=True)
+    orders = ReservationSerializer(many=True, read_only=True)
+
+
+class ReservationCloseSerializer(serializers.Serializer):
+    """ How a reservation ends, see POST orders/{id}/reservation/ """
+    status = serializers.ChoiceField(choices=[('done', 'выдан покупателю'), ('canceled', 'отменён')])
