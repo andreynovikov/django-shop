@@ -8,6 +8,7 @@ const variants = {
   'outline-primary': 'border-primary text-primary hover:bg-primary hover:text-white',
   'warning': 'border-warning bg-warning text-white hover:border-warning-hover hover:bg-warning-hover',
   'success': 'border-success bg-success text-white hover:border-success-hover hover:bg-success-hover',
+  'danger': 'border-danger bg-danger text-white hover:border-danger-hover hover:bg-danger-hover',
   'outline-success': 'border-success text-success hover:bg-success hover:text-white',
   'link': 'border-transparent text-primary hover:text-primary-hover',
   'link-danger': 'border-transparent text-danger hover:underline',

@@ -6,7 +6,7 @@ import { usePathname, useRouter } from 'next/navigation'
 import { useQuery } from '@tanstack/react-query'
 
 import { Collapsible } from '@base-ui/react/collapsible'
-import { IconHeart, IconLogout2, IconMenu2, IconShoppingBag, IconUser } from '@tabler/icons-react'
+import { IconCalendarCheck, IconHeart, IconLogout2, IconMenu2, IconShoppingBag, IconUser } from '@tabler/icons-react'
 
 import { buttonClass } from '@/components/ui/button'
 import { navLinkClass } from '@/components/ui/nav'
@@ -18,7 +18,7 @@ import { formatPhone } from '@/lib/format'
 import useFavorites from '@/lib/favorites'
 import { useSession, SIGN_OUT_FAILED } from '@/lib/session'
 import { useSite } from '@/lib/site'
-import { orderKeys, loadOrders } from '@/lib/queries'
+import { orderKeys, loadOrders, loadReservations } from '@/lib/queries'
 import { User } from '@/lib/types'
 import { storefront } from '@/storefront'
 
@@ -63,6 +63,15 @@ export default function UserSidebar() {
     enabled: status === 'authenticated' && site.id !== undefined
   })
 
+  // a store assistant's reservations at their stores, the same query as the reservations page's
+  const assistant = storefront.reservations && !!user?.store_assistant
+  const { data: reservations } = useQuery({
+    queryKey: orderKeys.reservations(),
+    queryFn: loadReservations,
+    enabled: assistant,
+  })
+  const reserved = reservations?.reduce((count, { orders }) => count + orders.length, 0)
+
   if (status === 'loading' || !!!user) {
     return (
       <aside className="pt-6 lg:pt-0 xl:pe-8">
@@ -103,6 +112,14 @@ export default function UserSidebar() {
                 {orders !== undefined && orders.count > 0 && <span className="ms-auto text-sm text-muted">{orders.count}</span>}
               </Link>
             </li>
+            {assistant && (
+              <li className="border-b">
+                <Link className={`${navLinkClass({ active: pathname === '/user/reservations/' })} ${menuLinkClass}`} href="/user/reservations/" aria-current={pathname === '/user/reservations/' ? 'page' : undefined}>
+                  <IconCalendarCheck {...menuIcon} />Резервы
+                  {reserved !== undefined && reserved > 0 && <span className="ms-auto text-sm text-muted">{reserved}</span>}
+                </Link>
+              </li>
+            )}
             {storefront.favorites && (
               <li className="border-b">
                 <Link className={`${navLinkClass({ active: pathname === '/user/favorites/' })} ${menuLinkClass}`} href="/user/favorites/" aria-current={pathname === '/user/favorites/' ? 'page' : undefined}>
