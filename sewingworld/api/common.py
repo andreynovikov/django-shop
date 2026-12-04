@@ -44,6 +44,7 @@ class FilterBackend(DjangoFilterBackend):
 
 
 def ensure_session(request):
+    """ Save a newly created session so anonymous callers keep a stable session key. """
     if hasattr(request, 'session') and not request.session.session_key:
         request.session.save()
         request.session.modified = True
