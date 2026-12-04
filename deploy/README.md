@@ -1166,6 +1166,9 @@ Use the branch, deployment name, port and directory from the table.
   and the image production runs. Until `DELETE` in the workflow is `true`, a run only lists in its summary what it would
   delete. The workflow's token may delete only from packages that give this repository the Admin role: in each
   package's settings, Manage Actions access.
+- [PR review](../.github/workflows/pr-review.yml) runs automated code reviews on published pull requests using the
+  repository secret `GEMINI_API_KEY` (from Google AI Studio). When `GEMINI_API_KEY` is missing, the workflow emits a
+  warning and passes without blocking the pull request.
 - The `Protected branches` ruleset lists the frontend branches by name. Update it when a branch is added or renamed.
 
 # Database backups
