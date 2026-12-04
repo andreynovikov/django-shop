@@ -62,8 +62,23 @@ jobs:
         uses: google-github-actions/run-gemini-cli@v0
         env:
           GEMINI_CLI_TRUST_WORKSPACE: 'true'
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         with:
+          gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
+          settings: |
+            {
+              "model": {
+                "maxSessionTurns": 25
+              },
+              "tools": {
+                "core": [
+                  "read_file",
+                  "list_directory",
+                  "glob",
+                  "search_file_content",
+                  "grep_search"
+                ]
+              }
+            }
           prompt: |
             Perform an automated code review for pull request #${{ github.event.pull_request.number }}.
             PR metadata and diff are saved in `.pr-review-context/meta.json`, `.pr-review-context/files.txt`, and `.pr-review-context/diff.patch`.
