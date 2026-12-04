@@ -18,12 +18,14 @@
 <td class="print">Серийный номер</td>
 <td><span class="noprint">Серийный номер: </span><b>{{ serial_number }}</b></td>
 </tr>
-{% if order.seller.name %}
+{% with seller=order.seller|default:default_seller %}
+{% if seller.name %}
 <tr>
 <td class="print">Торговая организация</td>
-<td>{{ order.seller.name }}, ИНН&nbsp;{{ order.seller.inn }}</td>
+<td>{{ seller.name }}, ИНН&nbsp;{{ seller.inn }}</td>
 </tr>
 {% endif %}
+{% endwith %}
 </table>
 </td>
 <td style="width:27mm" class="center">

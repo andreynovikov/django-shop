@@ -22,7 +22,7 @@ from yookassa.domain.exceptions.bad_request_error import BadRequestError
 
 from sewingworld.api.orders import BASKET_EMPTY, BASKET_GONE, ORDER_FAILED, PAYMENT_FAILED, RESERVATION_CLOSED, RESERVATION_OUTCOME
 from sewingworld.models import SiteProfile
-from shop.models import Basket, Contractor, Courier, Integration, Order, PosTerminal, Product, ProductSet, Serial, ShopUser, \
+from shop.models import Basket, Contractor, Courier, Integration, Manufacturer, Order, PosTerminal, Product, ProductSet, Serial, ShopUser, \
     Stock, Store, Supplier
 from shop.tasks.workflow import RESERVATION_EXPIRED_ALERT, alert_expired_reservations
 
@@ -913,6 +913,21 @@ class WarrantyCardTests(Base):
         html = response.json()['html']
         for text in ('SN123', 'Janome 1225s', 'ООО Продавец'):
             self.assertIn(text, html)
+
+    def test_card_names_the_default_seller_when_the_order_has_none(self):
+        other = Contractor.objects.create(code='other', name='ООО Другой', inn='7700000001')
+        Contractor.objects.filter(pk=self.seller.pk).update(inn='7700000002')
+        self.order(seller=other).items.create(product=self.machine, product_price=20000, serial_number='OWN')
+        self.order(seller=None).items.create(product=self.machine, product_price=20000, serial_number='NONE')
+        family = add_product(3, title='Family 1', price=10000,
+                             manufacturer=Manufacturer.objects.create(code='Family', name='Family'))
+        self.order(seller=None).items.create(product=family, product_price=10000, serial_number='FAMILY')
+        own = StorefrontClient().get('/api/v0/warrantycard/OWN/').json()['html']
+        self.assertIn('ООО Другой, ИНН&nbsp;7700000001', own)
+        self.assertNotIn('ООО Продавец', own)
+        self.assertIn('ООО Продавец, ИНН&nbsp;7700000002', StorefrontClient().get('/api/v0/warrantycard/NONE/').json()['html'])
+        html = StorefrontClient().get('/api/v0/warrantycard/FAMILY/').json()['html']
+        self.assertIn('ООО Продавец<br>\nИНН 7700000002<br>', html)
 
     def test_video_qr_code_is_part_of_the_card(self):
         # the customer's browser prints the card, and could not load it from the API without a storefront key

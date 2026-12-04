@@ -19,8 +19,12 @@
 <td colspan="3">
 Интернет-магазин "Швейный Мир"<br>
 www.sewing-world.ru<br>
-{{ order.seller.name }}<br>
-ИНН {{ order.seller.inn }}<br>
+{% with seller=order.seller|default:default_seller %}
+{% if seller.name %}
+{{ seller.name }}<br>
+ИНН {{ seller.inn }}<br>
+{% endif %}
+{% endwith %}
 {{ owner_info.phone }}</td>
 </tr>
 <tr>

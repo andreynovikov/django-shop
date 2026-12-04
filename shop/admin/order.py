@@ -23,10 +23,8 @@ from django.utils.safestring import mark_safe
 from daterangefilter.filters import FutureDateRangeFilter, PastDateRangeFilter
 from more_admin_filters import ChoicesDropdownFilter, RelatedDropdownFilter
 
-from constance import config
-
 from shop import order_lock
-from shop.models import ShopUserManager, ShopUser, Supplier, Order, OrderItem, Box, Contractor, PosTerminal
+from shop.models import ShopUserManager, ShopUser, Supplier, Order, OrderItem, Box, PosTerminal
 from shop.tasks.user_interaction import send_message
 
 from .forms import WarrantyCardPrintForm, OrderAdminForm, OrderCombineForm, \
@@ -544,7 +542,7 @@ class OrderAdmin(admin.ModelAdmin):
         order = permitted_object(self, request, id)
         return render(request, 'shop/order/' + template + '.html', {
             'owner_info': getattr(settings, 'SHOP_OWNER_INFO', {}),
-            'default_seller': Contractor.objects.filter(pk=config.sw_default_seller).first(),
+            'default_seller': Order.default_seller(),
             'order': order,
             'opts': self.model._meta,
         })
@@ -589,7 +587,7 @@ class OrderAdmin(admin.ModelAdmin):
                     item.save()
                     context = {
                         'owner_info': getattr(settings, 'SHOP_OWNER_INFO', {}),
-                        'default_seller': Contractor.objects.filter(pk=config.sw_default_seller).first(),
+                        'default_seller': Order.default_seller(),
                         'order': order,
                         'product': item.product,
                         'serial_number': serial_number,

@@ -644,6 +644,8 @@ class WarrantyCardView(views.APIView):
 
         context = {
             'owner_info': getattr(settings, 'SHOP_OWNER_INFO', {}),
+            # Named on the card when the order has no seller of its own
+            'default_seller': Order.default_seller(),
             'order': item.order,
             'product': item.product,
             'serial_number': item.serial_number,
