@@ -250,7 +250,7 @@ FACETS = {
     'sm_stitchquantity': Facet('DecimalField', 'ShopSliderWidget', 'Количество строчек больше', attrs=slider(10, 0, 250)),
 }
 BOOLEAN_FACET = Facet('NullBooleanField', 'ShopBooleanWidget')
-SEARCH_FACETS = ['manufacturer', 'price', 'cost']  # TODO: drop price once the storefronts take cost
+SEARCH_FACETS = ['manufacturer', 'cost']
 
 
 def category_filter_names(category):

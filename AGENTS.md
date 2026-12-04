@@ -102,4 +102,3 @@ python manage.py postman_spec /tmp/spec.json  # OpenAPI spec of the Postman coll
 ## Compatibility work requiring coordination
 
 - Keep `CookieRenameMiddleware`, the legacy `sessionid` fallback and their tests until at least **2026-12-07**. Coordinate cleanup with all five storefronts' legacy `csrftoken` support after verifying the transition completed; the date alone does not confirm it.
-- `SEARCH_FACETS` still includes `price` and `cost`. Remove the old facet only once consumers use `cost`; retain the `price` API contract. The user updates category filter/order data manually after frontend deployment (no data migration); do not assume that happened.

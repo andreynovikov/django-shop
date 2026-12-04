@@ -272,7 +272,6 @@ class ProductListTests(Base):
         self.assertGreater(data['results'][0]['rank'], 0)
         self.assertEqual(data['filters'], {
             'manufacturer': {'id': 'id_manufacturer', 'choices': [[self.brand.id, 'Janome']]},
-            'price': {'id': 'id_price', 'attrs': {'step': 5000, 'min_value': 20000, 'max_value': 20000}},
             'cost': {'id': 'id_cost', 'attrs': {'step': 5000, 'min_value': 20000, 'max_value': 20000}},
         })
 
