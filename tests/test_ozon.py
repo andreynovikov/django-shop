@@ -118,8 +118,7 @@ class OzonTests(TestCase):
 
         other = Order.objects.get(integration=self.integration, integration_number='123-1-2')
         self.assertEqual(other.delivery, Order.DELIVERY_UNKNOWN)
-        # for the code before integration_number during the deploy, until migration 0291
-        self.assertEqual(other.delivery_tracking_number, '123-1-2')
+        self.assertEqual(other.delivery_tracking_number, '')  # left for a tracking code
         self.assertEqual(Basket.objects.filter(secondary=True).count(), 2)
 
     def test_updates_existing_posting_metadata_without_duplicating_items(self):

@@ -155,23 +155,7 @@ class YandexMarketOrderTests(TestCase):
         order = Order.objects.get(integration=self.integration, integration_number='789')
         self.assertEqual((order.status, order.items.get().product), (Order.STATUS_NEW, self.product))
         self.assertEqual(Basket.objects.filter(secondary=True).count(), 1)
-        # for the code before integration_number during the deploy, until migration 0291
-        self.assertEqual(order.delivery_tracking_number, '789')
-
-    def test_finds_orders_with_the_number_only_in_the_tracking_number(self):
-        # Orders that the code before integration_number registered, until migration 0291
-        self.integration.settings['notifications'] = True
-        self.integration.save(update_fields=['settings'])
-        order = self.local_order('', delivery_tracking_number='789')
-        self.expect_campaign()
-        self.expect_orders([market_order(items=[item('machine', 10)])], {'orderIds': [789]})
-        sync_integration_order.run(self.integration.pk, 123, 789)
-        self.assertEqual(list(Order.objects.all()), [order])
-
-        self.expect_campaign()
-        self.expect_orders([], {'orderIds': [789]})
-        self.expect_orders([], AWAITING_PACKING)
-        self.assertEqual(self.poll(), 0)
+        self.assertEqual(order.delivery_tracking_number, '')  # left for a tracking code
 
     def test_notification_sync_uses_current_market_status_and_detects_campaign_change(self):
         self.integration.settings['notifications'] = True

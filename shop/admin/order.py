@@ -161,8 +161,7 @@ class OrderAdmin(admin.ModelAdmin):
             comment.append(format_html('<span style="color: var(--error-fg)">{}</span><br/>', obj.alert))
         if obj.integration_number:
             comment.append(format_html('<span class="sw-c" style="--c: #2121ba">№{}</span> ', obj.integration_number))
-        # Until migration 0291 integration orders keep their number in delivery_tracking_number too
-        if obj.delivery_tracking_number and obj.delivery_tracking_number != obj.integration_number:
+        if obj.delivery_tracking_number:
             comment.append(format_html('<span class="sw-c" style="--c: #21baba">{}</span> ', obj.delivery_tracking_number))
         comment.append(format_html('{}<br/><em>{}</em>', obj.delivery_info, obj.manager_comment))
         return join_html(comment)

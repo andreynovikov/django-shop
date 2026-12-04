@@ -66,8 +66,7 @@ def notifications(request, integration_id):
     if message_type in POSTING_EVENTS:
         posting_number = data.get('posting_number')
         if (not isinstance(posting_number, str) or not posting_number or not posting_number.isprintable()
-                # Registration writes it into delivery_tracking_number too, until migration 0291
-                or len(posting_number) > Order._meta.get_field('delivery_tracking_number').max_length
+                or len(posting_number) > Order._meta.get_field('integration_number').max_length
                 or posting_number != posting_number.strip()):
             return _error(400, 'Invalid posting_number', code='ERROR_PARAMETER_VALUE_MISSED')
         try:

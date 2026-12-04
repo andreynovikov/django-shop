@@ -137,7 +137,7 @@ def get_integration_new_orders(self, account, target_site_id=None):
             if not order_number:
                 continue
 
-            order = Order.objects.filter(Order.integration_number_q(str(order_number)), integration=integration).first()
+            order = Order.objects.filter(integration=integration, integration_number=str(order_number)).first()
             if order is not None:
                 continue
 
@@ -166,8 +166,6 @@ def get_integration_new_orders(self, account, target_site_id=None):
             kwargs = {
                 'integration': integration,
                 'integration_number': str(order_number),
-                # for the code before integration_number during the deploy, until migration 0291
-                'delivery_tracking_number': str(order_number),
                 'status': status,
                 'comment': wb_order.get('comment')
             }
@@ -226,7 +224,7 @@ def get_integration_detached_orders(self, account, target_site_id=None):
             if not order_number:
                 continue
 
-            order = Order.objects.filter(Order.integration_number_q(str(order_number)), integration=integration).first()
+            order = Order.objects.filter(integration=integration, integration_number=str(order_number)).first()
             if order is not None:
                 continue
 
@@ -250,8 +248,6 @@ def get_integration_detached_orders(self, account, target_site_id=None):
             kwargs = {
                 'integration': integration,
                 'integration_number': str(order_number),
-                # for the code before integration_number during the deploy, until migration 0291
-                'delivery_tracking_number': str(order_number),
                 'status': Order.STATUS_DELIVERED_STORE,
                 'manager_comment': warehouses.get(warehouse_id),
                 'comment': wb_order.get('comment')
@@ -277,8 +273,7 @@ def get_detached_orders():
 def get_integration_order_statuses(self, account, target_site_id=None):
     integration = Integration.get_for_utm_source(account, target_site_id)
 
-    numbers = Order.objects.filter(integration=integration, status__lt=Order.STATUS_DONE).values_list('integration_number', 'delivery_tracking_number')
-    orders = [int(number or legacy) for number, legacy in numbers]
+    orders = list(map(lambda n: int(n), Order.objects.filter(integration=integration, status__lt=Order.STATUS_DONE).values_list('integration_number', flat=True)))
     if not orders:
         return 0
 
@@ -288,7 +283,7 @@ def get_integration_order_statuses(self, account, target_site_id=None):
         num = 0
         for wb_order in result.get('orders', []):
             order_number = wb_order.get('id', 0)
-            order = Order.objects.filter(Order.integration_number_q(str(order_number)), integration=integration).first()
+            order = Order.objects.filter(integration=integration, integration_number=str(order_number)).first()
             if order is None:
                 continue
 

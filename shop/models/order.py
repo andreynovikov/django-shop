@@ -4,7 +4,7 @@ from decimal import Decimal, ROUND_UP, ROUND_DOWN, ROUND_HALF_EVEN
 
 from django.contrib.sites.models import Site
 from django.db import models
-from django.db.models import Index, Q
+from django.db.models import Index
 from django.db.models.functions import Upper
 from django.utils import timezone
 from django.utils.formats import date_format
@@ -280,14 +280,6 @@ class Order(models.Model):
     @property
     def has_fiscal(self):
         return self.meta and 'fiscalInfo' in self.meta
-
-    @staticmethod
-    def integration_number_q(number):
-        """
-        The orders with the integration's number. Orders that the code before integration_number registered have it
-        only in delivery_tracking_number: the fallback goes once migration 0291 has moved their numbers.
-        """
-        return Q(integration_number=number) | Q(integration_number='', delivery_tracking_number=number)
 
     @staticmethod
     def register(basket, **kwargs):

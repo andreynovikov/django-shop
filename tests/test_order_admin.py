@@ -463,13 +463,9 @@ class ListTests(Base):
     def test_comments_show_the_integrations_number_and_the_tracking_number(self):
         self.order(integration=self.integration, integration_number='789', delivery_tracking_number='TRACK1')
         self.order(delivery_tracking_number='TRACK2')
-        # until migration 0291 integration orders have their number in delivery_tracking_number too
-        self.order(integration=self.integration, integration_number='790', delivery_tracking_number='790')
         html = self.changelist().content.decode()
         self.assertIn('<span class="sw-c" style="--c: #2121ba">№789</span> <span class="sw-c" style="--c: #21baba">TRACK1</span>', html)
         self.assertIn('<span class="sw-c" style="--c: #21baba">TRACK2</span>', html)
-        self.assertIn('№790</span>', html)
-        self.assertNotIn('>790</span>', html)
 
     def test_customer_data_is_escaped(self):
         self.order(name='<script>alert(1)</script>', delivery_info='"Доставка" <b>')

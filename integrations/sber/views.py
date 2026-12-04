@@ -65,7 +65,7 @@ def register_shipment(request, integration, shipment):
     shipment_id = shipment.get('shipmentId', None)
     # Sber repeats a notification whose answer it didn't get
     if shipment_id:
-        order = Order.objects.filter(Order.integration_number_q(shipment_id), integration__utm_source='sber').first()
+        order = Order.objects.filter(integration__utm_source='sber', integration_number=shipment_id).first()
         if order is not None:
             logger.info('Shipment %s is already order %s', shipment_id, order.id)
             return order
@@ -88,8 +88,6 @@ def register_shipment(request, integration, shipment):
     kwargs = {
         'integration': integration,
         'integration_number': shipment_id,
-        # for the code before integration_number during the deploy, until migration 0291
-        'delivery_tracking_number': shipment_id,
     }
     order = Order.register(basket, **kwargs)
 
@@ -127,7 +125,7 @@ def cancel_shipment(shipment):
     """ The order of a shipment that Sber cancelled, in whole or in part, with an alert for the managers """
     shipment_id = shipment.get('shipmentId', None)
     # Other marketplaces' orders keep their own numbers in integration_number
-    order = Order.objects.get(Order.integration_number_q(shipment_id), integration__utm_source='sber')
+    order = Order.objects.get(integration__utm_source='sber', integration_number=shipment_id)
     deleted_items = []
     # Sber can cancel individual items without canceling the shipment.
     for sber_item in shipment.get('items', []):

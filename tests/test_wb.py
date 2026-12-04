@@ -84,8 +84,7 @@ class WildberriesTests(TestCase):
         first = Order.objects.get(integration=self.integration, integration_number='555')
         self.assertEqual((first.user, first.site, first.status),
                          (self.user, self.integration.source_site, Order.STATUS_NEW))
-        # for the code before integration_number during the deploy, until migration 0291
-        self.assertEqual(first.delivery_tracking_number, '555')
+        self.assertEqual(first.delivery_tracking_number, '')  # left for a tracking code
         self.assertEqual(first.items.get().product, self.product)
         second = Order.objects.get(integration=self.integration, integration_number='556')
         self.assertEqual((second.status, second.manager_comment, second.comment),
@@ -168,20 +167,6 @@ class WildberriesTests(TestCase):
                     enqueue.assert_not_called()
                 else:
                     enqueue.assert_called_once_with(order.pk, update)
-
-    def test_finds_orders_with_the_number_only_in_the_tracking_number(self):
-        # Orders that the code before integration_number registered, until migration 0291
-        order = Order.objects.create(user=self.user, site=self.integration.source_site, integration=self.integration,
-                                     delivery_tracking_number='555', status=Order.STATUS_COLLECTING)
-        self.expect_status('ready_for_pickup')
-        with patch('integrations.wb.tasks.update_order.delay') as enqueue:
-            self.run_task(tasks.get_integration_order_statuses)
-        enqueue.assert_called_once_with(order.pk, {'status': Order.STATUS_DELIVERED_STORE})
-
-        self.expect_warehouses()
-        self.market.expect(ORDERS, NEW_ORDERS, 'GET', {'orders': [order_data(555, 101, self.product.gtin)]})
-        self.assertEqual(self.run_task(tasks.get_integration_new_orders), 0)
-        self.assertEqual(list(Order.objects.all()), [order])
 
     def test_queues_arrival_for_the_documented_pickup_status(self):
         order = self.local_order(555, status=Order.STATUS_COLLECTING)
