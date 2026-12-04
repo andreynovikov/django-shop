@@ -14,6 +14,7 @@ from functools import wraps
 from decimal import Decimal
 
 from django.conf import settings
+from django.db import transaction
 from django.contrib.auth import SESSION_KEY
 from django.http import JsonResponse, HttpResponseForbidden
 from django.views.decorators.http import require_POST
@@ -25,17 +26,6 @@ from shop.models import Product, Basket, BasketItem, Order, ShopUser, Integratio
 logger = logging.getLogger('sber')
 
 SBER_MARKET = getattr(settings, 'SBER_MARKET', {})
-
-
-def token_required(func):
-    @wraps(func)
-    def _wrapped_view(request, *args, **kwargs):
-        # Unset credentials are empty, and an empty header must not match them
-        token = SBER_MARKET.get('token', '')
-        if not token or not hmac.compare_digest(request.META.get('HTTP_AUTHORIZATION', '').encode(), token.encode()):
-            return HttpResponseForbidden()
-        return func(request, *args, **kwargs)
-    return _wrapped_view
 
 
 def auth_required(func):
@@ -61,6 +51,92 @@ def no_shipments():
     return JsonResponse({"success": 0, "meta": {}, "error": {"message": "Нет отправлений"}})
 
 
+def failure(error):
+    return JsonResponse({"success": 0, "meta": {}, "error": {"message": str(error)}})
+
+
+def orders_done(orders):
+    """ The answer naming the order of each shipment """
+    return JsonResponse({"data": {}, "meta": {"ids": [str(order.id) for order in orders]}, "success": 1})
+
+
+def register_shipment(request, integration, shipment):
+    """ The order of a shipment of a new order, accepted """
+    basket = Basket.objects.create(site=integration.source_site, session_id=request.session.session_key, utm_source='sber', secondary=True)
+
+    for sber_item in shipment.get('items', []):
+        item_index = sber_item.get('itemIndex', '-1')
+        offer_id = sber_item.get('offerId', '#NO_SKU#')
+        product = Product.objects.get(pk=offer_id)
+        price = sber_item.get('price', 0)
+        quantity = sber_item.get('quantity', 0)
+        item = BasketItem(basket=basket, product=product, quantity=quantity, meta={'itemIndex': item_index})
+        if product.price > price:
+            item.ext_discount = product.price - Decimal(price)
+        item.save()
+
+    basket.save()
+
+    kwargs = {
+        'integration': integration,
+        'delivery_tracking_number': shipment.get('shipmentId', None)
+    }
+    order = Order.register(basket, **kwargs)
+
+    full_address = []
+    delivery = shipment.get('label', {})
+    region = delivery.get('region', None)
+    if region:
+        full_address.append(region)
+    city = delivery.get('city', None)
+    if city:
+        if city != region:
+            full_address.append(city)
+        order.city = city
+    address = delivery.get('address', None)
+    if address:
+        full_address.append(address)
+
+    if full_address:
+        order.address = ', '.join(full_address)
+
+    full_name = delivery.get('fullName', None)
+    if full_name:
+        order.name = full_name
+
+    date = shipment.get('shipping', {}).get('shippingDate', None)
+    if date:
+        order.delivery_dispatch_date = datetime.strptime(date.split('T')[0], '%Y-%m-%d')
+
+    order.status = Order.STATUS_ACCEPTED  # The status-change signal initiates confirmation.
+    order.save(update_fields=['city', 'address', 'name', 'delivery_dispatch_date', 'status'])
+    return order
+
+
+def cancel_shipment(shipment):
+    """ The order of a shipment that Sber cancelled, in whole or in part, with an alert for the managers """
+    shipment_id = shipment.get('shipmentId', None)
+    # Other marketplaces' orders keep their own numbers in delivery_tracking_number
+    order = Order.objects.get(integration__utm_source='sber', delivery_tracking_number=shipment_id)
+    deleted_items = []
+    # Sber can cancel individual items without canceling the shipment.
+    for sber_item in shipment.get('items', []):
+        item_index = sber_item.get('itemIndex', '-1')
+        offer_id = sber_item.get('offerId', '#NO_SKU#')
+        item = order.items.get(meta__itemIndex=item_index)
+        if str(item.product.id) != offer_id:
+            raise Exception('Wrong product SKU')
+        deleted_items.append(item)
+    # The items stay in the order: the alert tells the managers what was cancelled
+    if order.items.count() == len(deleted_items):
+        order.alert = 'Заказ отменён'
+    else:
+        codes = ', '.join([item.product.code for item in deleted_items])
+        order.alert = 'Удалены некоторые позиции заказа: {}'.format(codes)
+    order.save(update_fields=['alert'])
+    return order
+
+
 @require_POST
 @csrf_exempt
 @auth_required
@@ -84,61 +160,18 @@ def new_order(request):
     request.session[SESSION_KEY] = user._meta.pk.value_to_string(user)
     request.session.save()
 
-    for shipment in shipments:
-        basket = Basket.objects.create(site=integration.source_site, session_id=request.session.session_key, utm_source='sber', secondary=True)
+    # One transaction for all the shipments: a notification that fails leaves no orders, so that Sber's retry
+    # doesn't place the shipments that went through a second time
+    orders = []
+    try:
+        with transaction.atomic():
+            for shipment in shipments:
+                orders.append(register_shipment(request, integration, shipment))
+    except Exception as e:
+        logger.exception(e)
+        return failure(e)
 
-        for sber_item in shipment.get('items', []):
-            try:
-                item_index = sber_item.get('itemIndex', '-1')
-                offer_id = sber_item.get('offerId', '#NO_SKU#')
-                product = Product.objects.get(pk=offer_id)
-                price = sber_item.get('price', 0)
-                quantity = sber_item.get('quantity', 0)
-                item = BasketItem(basket=basket, product=product, quantity=quantity, meta={'itemIndex': item_index})
-                if product.price > price:
-                    item.ext_discount = product.price - Decimal(price)
-                item.save()
-            except Exception as e:
-                logger.exception(e)
-                return JsonResponse({"success": 0, "meta": {}, "error": {"message": str(e)}})
-
-        basket.save()
-
-        kwargs = {
-            'integration': integration,
-            'delivery_tracking_number': shipment.get('shipmentId', None)
-        }
-        order = Order.register(basket, **kwargs)
-
-        full_address = []
-        delivery = shipment.get('label', {})
-        region = delivery.get('region', None)
-        if region:
-            full_address.append(region)
-        city = delivery.get('city', None)
-        if city:
-            if city != region:
-                full_address.append(city)
-            order.city = city
-        address = delivery.get('address', None)
-        if address:
-            full_address.append(address)
-
-        if full_address:
-            order.address = ', '.join(full_address)
-
-        full_name = delivery.get('fullName', None)
-        if full_name:
-            order.name = full_name
-
-        date = shipment.get('shipping', {}).get('shippingDate', None)
-        if date:
-            order.delivery_dispatch_date = datetime.strptime(date.split('T')[0], '%Y-%m-%d')
-
-        order.status = Order.STATUS_ACCEPTED  # The status-change signal initiates confirmation.
-        order.save(update_fields=['city', 'address', 'name', 'delivery_dispatch_date', 'status'])
-
-    return JsonResponse({"data": {}, "meta": {"id": str(order.id)}, "success": 1})
+    return orders_done(orders)
 
 
 @require_POST
@@ -153,28 +186,14 @@ def cancel_order(request):
     if not shipments:
         return no_shipments()
 
-    for shipment in shipments:
-        shipment_id = shipment.get('shipmentId', None)
-        try:
-            order = Order.objects.get(delivery_tracking_number=shipment_id)
-            deleted_items = []
-            # Sber can cancel individual items without canceling the shipment.
-            for sber_item in shipment.get('items', []):
-                item_index = sber_item.get('itemIndex', '-1')
-                offer_id = sber_item.get('offerId', '#NO_SKU#')
-                item = order.items.get(meta__itemIndex=item_index)
-                if str(item.product.id) != offer_id:
-                    raise Exception('Wrong product SKU')
-                deleted_items.append(item)
-            # The items stay in the order: the alert tells the managers what was cancelled
-            if order.items.count() == len(deleted_items):
-                order.alert = 'Заказ отменён'
-            else:
-                codes = ', '.join([item.product.code for item in deleted_items])
-                order.alert = 'Удалены некоторые позиции заказа: {}'.format(codes)
-            order.save(update_fields=['alert'])
-        except Exception as e:
-            logger.exception(e)
-            return JsonResponse({"success": 0, "meta": {}, "error": {"message": str(e)}})
+    # The alerts of all the shipments, or none of them
+    orders = []
+    try:
+        with transaction.atomic():
+            for shipment in shipments:
+                orders.append(cancel_shipment(shipment))
+    except Exception as e:
+        logger.exception(e)
+        return failure(e)
 
-    return JsonResponse({"data": {}, "meta": {"id": str(order.id)}, "success": 1})
+    return orders_done(orders)
