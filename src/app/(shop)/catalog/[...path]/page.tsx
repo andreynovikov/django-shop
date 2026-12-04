@@ -116,7 +116,8 @@ export default async function CategoryPage({ params }: PageProps<'/catalog/[...p
   const subcategories = category.children?.length ? category.children : undefined
   const filters = category.filters?.length ? category.filters : undefined
   const hasSidebar = subcategories !== undefined || filters !== undefined
-  const gridClassName = `sm:grid-cols-2 md:grid-cols-3 ${hasSidebar ? "" : "lg:grid-cols-4"}`
+  // the sidebar takes a column from lg up, leaving room for two products in a row
+  const gridClassName = `sm:grid-cols-2 md:grid-cols-3 ${hasSidebar ? "lg:grid-cols-2" : "lg:grid-cols-4"}`
 
   const breadcrumbs = [
     { label: 'Каталог', href: '/catalog/' },
