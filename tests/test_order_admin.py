@@ -807,6 +807,19 @@ class IntegrationNumberTests(Base):
                 self.assertNotIn('readonly', number)
                 self.assertNotIn('locked-text-input-unlock', html)
 
+    def test_tracking_number_is_in_the_delivery_row_and_the_integrations_number_in_a_row_of_its_own(self):
+        def rows(order):
+            [(_, main), *_] = self.admin.get_fieldsets(self.request(query={}), order)
+            return main['fields']
+
+        direct = rows(self.order())
+        self.assertEqual(direct[1], ['delivery', 'delivery_price', 'delivery_tracking_number', 'courier'])
+        self.assertNotIn([], direct)
+        self.assertEqual(rows(self.order(integration=self.market))[1], ['delivery', 'delivery_price', 'delivery_tracking_number'])
+        self.assertIn(['integration_number'], rows(self.order(integration=self.market)))
+        self.assertIn(['integration_number', 'delivery_barcode'],
+                      rows(self.order(integration=self.market, meta={'barcode': 'BARCODE'})))
+
     def test_orders_without_an_integration_have_only_the_tracking_number(self):
         _, inputs, _ = self.open(self.order(delivery_tracking_number='TRACK1'))
         self.assertEqual(list(inputs), ['delivery_tracking_number'])

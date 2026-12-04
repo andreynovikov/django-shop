@@ -311,15 +311,15 @@ class OrderAdmin(admin.ModelAdmin):
 
     def get_fieldsets(self, request, obj=None):
         fieldsets = (
-            (None, {'fields': [['status', 'manager', 'site', 'payment', 'paid'], ['delivery', 'delivery_price'],
-                               'delivery_dispatch_date', ['delivery_tracking_number'], 'delivery_info',
+            (None, {'fields': [['status', 'manager', 'site', 'payment', 'paid'], ['delivery', 'delivery_price', 'delivery_tracking_number'],
+                               'delivery_dispatch_date', [], 'delivery_info',
                                ['delivery_handing_date'], 'manager_comment', 'alert',
                                'products_price', 'total', 'id']}),
             ('1С', {'fields': (('buyer', 'seller'), ('wirehouse', 'wiring_date'))}),
             ('Покупатель', {'fields': []})
         )
         if obj and obj.integration:
-            fieldsets[0][1]['fields'][3].insert(0, 'integration_number')
+            fieldsets[0][1]['fields'][3].append('integration_number')
         if obj and obj.integration and obj.integration.uses_api:
             fieldsets[0][1]['fields'][0][2] = 'integration'
             fieldsets[2][1]['fields'].extend(obj.integration.admin_user_fields)
@@ -341,6 +341,8 @@ class OrderAdmin(admin.ModelAdmin):
                 fieldsets[2][1]['fields'].extend(('firm_address', 'firm_details'))
         if self.paid_with_receipt(obj):
             fieldsets[0][1]['fields'][0][fieldsets[0][1]['fields'][0].index('paid')] = 'paid_receipt'
+        if not fieldsets[0][1]['fields'][3]:  # the row of the integration's number, of an order without one
+            del fieldsets[0][1]['fields'][3]
         return fieldsets
 
     @staticmethod
