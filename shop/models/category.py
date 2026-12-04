@@ -29,7 +29,7 @@ class Category(MPTTModel):
     product_order = models.CharField('поле сортировки товаров', max_length=50, default='-cost')
 
     def get_api_path(self):
-        # TODO: refactor: remove mptt_urls get_path injection, use this instead
+        """ The slugs from under the root category down to this one, parent/child: the storefronts' category path """
         return '/'.join([item.slug for item in self.get_ancestors(include_self=True)[1:]])  # exclude root category
 
     def get_active_children(self):

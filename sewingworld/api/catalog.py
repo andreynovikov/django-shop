@@ -46,23 +46,12 @@ class CategoryViewSet(viewsets.ReadOnlyModelViewSet):
         # An id, or the path of slugs under the site's root category, see Category.get_api_path()
         if not key.isdigit():
             root_category = self.request.site.profile.root_category
-            # instance select taken from mptt_urls
-            instance = None
-            path = key  # path = '{}/'.format(key)  # we add trailing slash to conform .get_path() from mptt_urls
-            try:
-                instance_slug = path.split('/')[-1]  # [-2]  # slug of the instance
-                candidates = Category.objects.filter(slug=instance_slug)  # candidates to be the instance
-                for candidate in candidates:
-                    # here we compare each candidate's path to the path passed to this view
-                    if candidate.get_api_path() == path:
-                        if root_category != candidate.get_root():
-                            continue
-                        instance = candidate
-                        break
-                if instance:
-                    self.kwargs[self.lookup_field] = instance.pk
-            except IndexError:
-                pass  # let DRF issue the error
+            # The slug of the last one is shared by categories elsewhere in the tree and in other sites' trees.
+            # A path that names none of them stays the key, which DRF answers with 404.
+            for candidate in Category.objects.filter(slug=key.split('/')[-1]):
+                if candidate.get_api_path() == key and candidate.get_root() == root_category:
+                    self.kwargs[self.lookup_field] = candidate.pk
+                    break
         return super().get_object()
 
 
