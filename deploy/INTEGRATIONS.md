@@ -27,18 +27,15 @@ Apply the Ansible `nginx` tag after deploying to route the callback on
 `www.sewing-world.ru`. Keep the order polling schedule enabled to reconcile
 missed notifications.
 
-Generate a separate secret for each store and add it as `push_token` to the
-integration's existing JSON settings in Django admin.
-
-```sh
-uv run --no-sync python -c 'from secrets import token_urlsafe; print(token_urlsafe(32))'
-```
-
-Use the integration's numeric ID from its Django admin URL and keep the full
-callback URL private.
+Add `"notifications": true` to the integration's existing JSON settings in
+Django admin. Market appends `/notification` to the registered URL, so it
+carries no token: like Market's guide, the callback accepts only requests from
+Market's networks, and a notification merely names an order that the task then
+fetches from the API. Register the URL with the integration's numeric ID from
+its Django admin URL, without a trailing slash:
 
 ```text
-https://www.sewing-world.ru/integrations/ym/<integration-id>/notification?token=<push-token>
+https://www.sewing-world.ru/integrations/ym/<integration-id>
 ```
 
 In the seller cabinet, go to **Settings → APIs and modules → API notifications**.

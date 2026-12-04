@@ -2,8 +2,8 @@
 Yandex.Market FBS orders and stocks.
 
 get_orders polls every Market integration that uses the API: it syncs the open orders and registers the orders
-that wait for packing (PROCESSING/STARTED). An integration with a push_token also takes Market's notifications
-(views.notifications), each of which syncs one order. Both hold the integration's ORDER_SYNC_LOCK.
+that wait for packing (PROCESSING/STARTED). An integration with "notifications": true in its settings also takes
+Market's notifications (views.notification), each of which syncs one order. Both hold the integration's ORDER_SYNC_LOCK.
 When the admin marks an order collected, notify_order_status sends its boxes and READY_TO_SHIP; a failure
 that a retry can't mend puts the order into the problem status with the reason in delivery_info.
 The tasks record the health of their exchange with Market (shop/health.py). Packing that doesn't match Market's
@@ -396,7 +396,7 @@ def get_integration_orders(self, account, target_site_id=None):
 def sync_integration_order(self, integration_id, campaign_id, order_id):
     integration = Integration.objects.filter(pk=integration_id, enabled=True, uses_api=True).first()
     market_settings = (integration.settings or {}) if integration else {}
-    if not market_settings.get('push_token') or _positive_id(market_settings.get('ym_campaign')) != campaign_id:
+    if market_settings.get('notifications') is not True or _positive_id(market_settings.get('ym_campaign')) != campaign_id:
         return False
 
     # Polling and notifications must serialize imports and apply snapshots in fetch order.

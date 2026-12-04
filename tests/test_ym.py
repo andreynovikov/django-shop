@@ -151,7 +151,7 @@ class YandexMarketOrderTests(TestCase):
         signature.return_value.apply_async.assert_called_once()
 
     def test_notification_import_uses_the_same_order_as_polling(self):
-        self.integration.settings['push_token'] = 'test-push-token'
+        self.integration.settings['notifications'] = True
         self.integration.save(update_fields=['settings'])
         remote = market_order(items=[item('machine', 10)])
         for imported in (True, False):
@@ -168,7 +168,7 @@ class YandexMarketOrderTests(TestCase):
         self.assertEqual(Basket.objects.filter(secondary=True).count(), 1)
 
     def test_notification_sync_uses_current_market_status_and_detects_campaign_change(self):
-        self.integration.settings['push_token'] = 'test-push-token'
+        self.integration.settings['notifications'] = True
         self.integration.save(update_fields=['settings'])
         order = self.local_order()
         self.assertFalse(sync_integration_order.run(self.integration.pk, 124, 789))
@@ -181,7 +181,7 @@ class YandexMarketOrderTests(TestCase):
         self.assertFalse(Order.objects.filter(delivery_tracking_number='790').exists())
 
     def test_notification_retries_when_polling_holds_the_import_lock(self):
-        self.integration.settings['push_token'] = 'test-push-token'
+        self.integration.settings['notifications'] = True
         self.integration.save(update_fields=['settings'])
         with patch('integrations.ym.tasks.Lock') as lock, patch.object(sync_integration_order, 'retry', side_effect=lambda *, exc, **kw: exc) as retry:
             lock.return_value.locked = False
@@ -406,7 +406,7 @@ class YandexMarketOrderTests(TestCase):
         self.assertIsNotNone(check.last_success_at)
 
     def test_notification_sync_records_its_health(self):
-        self.integration.settings['push_token'] = 'test-push-token'
+        self.integration.settings['notifications'] = True
         self.integration.save(update_fields=['settings'])
         self.expect_campaign()
         self.expect_orders([], {'orderIds': [789]})
@@ -469,7 +469,7 @@ class YandexMarketNotificationTests(TestCase):
         cls.integration = Integration.objects.create(
             name='Яндекс Маркет', utm_source='beru', source_site=Site.objects.create(domain='market.yandex.ru'),
             target_site=Site.objects.get_current(), uses_api=True, enabled=True,
-            settings={'ym_campaign': '123', 'api_key': 'test-api-key', 'push_token': 'test-push-token'},
+            settings={'ym_campaign': '123', 'api_key': 'test-api-key', 'notifications': True},
         )
 
     def setUp(self):
@@ -477,8 +477,8 @@ class YandexMarketNotificationTests(TestCase):
         self.publish = self.enterContext(patch('integrations.ym.views.sync_integration_order.apply_async'))
 
     # The default sender is in MARKET_NETWORKS of integrations/ym/views.py, the addresses the market notifies from
-    def notify(self, payload, *, token='test-push-token', sender='5.45.207.42', **headers):
-        url = reverse('ym-notifications', args=[self.integration.pk], query={} if token is None else {'token': token})
+    def notify(self, payload, *, sender='5.45.207.42', **headers):
+        url = reverse('ym-notification', args=[self.integration.pk])
         return self.client.post(url, payload, content_type='application/json', REMOTE_ADDR=sender, **headers)
 
     def assert_contract_response(self, response, status):
@@ -493,8 +493,9 @@ class YandexMarketNotificationTests(TestCase):
 
     def test_ping_returns_the_market_connection_check_response(self):
         now = datetime(2026, 11, 25, 12, tzinfo=UTC)
-        self.assertEqual(reverse('ym-notifications', args=[self.integration.pk]),
-                         f'/integrations/ym/notifications/{self.integration.pk}/')
+        # Market posts to the registered URL with /notification appended
+        self.assertEqual(reverse('ym-notification', args=[self.integration.pk]),
+                         f'/integrations/ym/{self.integration.pk}/notification')
         with patch('integrations.ym.views.timezone.now', return_value=now):
             response = self.notify_valid({'notificationType': 'PING', 'time': NOTIFICATION_TIME})
         self.assertEqual(response.json(), {'version': '1.0', 'name': 'Sewing World', 'time': NOTIFICATION_TIME})
@@ -525,27 +526,26 @@ class YandexMarketNotificationTests(TestCase):
         ping = {'notificationType': 'PING', 'time': NOTIFICATION_TIME}
         self.assert_forbidden('sender 127.0.0.1 outside the Market networks',
                               ping, sender='127.0.0.1', HTTP_X_FORWARDED_FOR='5.45.207.42')
-        self.assert_forbidden('wrong token', ping, token='bad-token')
-        self.assert_forbidden('no token in the query string (parameters: none)', ping, token=None)
         for payload in (b'{', [], {}, {'notificationType': 'ORDER_CREATED', 'campaignId': 123, 'orderId': True}):
             with self.subTest(payload=payload):
                 self.assert_contract_response(self.notify(payload), 400)
-        self.integration.settings = {'ym_campaign': '123'}
-        self.integration.save(update_fields=['settings'])
-        self.assert_forbidden('integration has no ym_campaign or push_token', ping)
+        for settings in ({'ym_campaign': '123'}, {'ym_campaign': '123', 'notifications': 'false'}, {'notifications': True}):
+            with self.subTest(settings=settings):
+                self.integration.settings = settings
+                self.integration.save(update_fields=['settings'])
+                self.assert_forbidden('integration has no ym_campaign or notifications off', ping)
         self.integration.enabled = False
         self.integration.save(update_fields=['enabled'])
         self.assert_forbidden('no enabled API integration', ping)
         self.publish.assert_not_called()
 
-    # The reply is the same for every rejection; the reason is only logged, without the token's value
+    # The reply is the same for every rejection; the reason is only logged
     def assert_forbidden(self, reason, payload, **kwargs):
         with self.assertLogs('ym', 'WARNING') as logs:
             self.assertEqual(self.notify(payload, **kwargs).status_code, 403)
         self.assertEqual(logs.output, [
             f'WARNING:ym:Rejected Yandex.Market notification for integration {self.integration.pk}: {reason}',
         ])
-        self.assertNotIn('test-push-token', logs.output[0])
 
     def test_returns_market_error_when_broker_is_unavailable(self):
         self.publish.side_effect = OperationalError

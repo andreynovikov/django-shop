@@ -1,13 +1,9 @@
-import logging
-
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 
 from shop.models import Product, ProductIntegration, Order
 
 from .tasks import notify_order_status
-
-logger = logging.getLogger('ym')
 
 
 @receiver(post_save, sender=Product, dispatch_uid='product_saved_ym_receiver')
@@ -19,7 +15,6 @@ def product_saved(sender, **kwargs):
     # Yandex.Market integrations are the ones with a campaign in their settings
     for integration in product.integrations.filter(settings__has_key='ym_campaign'):
         if integration.settings.get('warehouse_id', '') != '':
-            logger.info('### ' + integration.settings.get('warehouse_id', '') + " " + product.article + " " + str(product.num))
             try:
                 product_integration = ProductIntegration.objects.get(product=product, integration=integration)
                 product_integration.notify_stock = True

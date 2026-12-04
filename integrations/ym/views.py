@@ -4,7 +4,6 @@ from ipaddress import ip_address, ip_network
 
 from django.http import JsonResponse
 from django.utils import timezone
-from django.utils.crypto import constant_time_compare
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.debug import sensitive_variables
 from django.views.decorators.http import require_POST
@@ -32,12 +31,15 @@ def _forbidden(integration_id, reason, *args):
     return _error(403, 'UNKNOWN', 'Forbidden')
 
 
-# Yandex.Market notifications, accepted as Ozon's are (see ozon.views.notifications): from the Market's networks,
-# with the integration's push_token. An order event of the integration's campaign queues a sync of that order.
+# Yandex.Market notifications of an integration whose settings have "notifications": true. Market posts them to the
+# registered URL with /notification appended, so a query string can't carry a token; as Market's guide prescribes,
+# they are taken only from its networks (REMOTE_ADDR is the address nginx sees). A notification only names an order:
+# the task fetches it from the Market API, so a forged one can do no more than an extra sync.
+# An order event of the integration's campaign queues a sync of that order.
 @csrf_exempt
 @require_POST
 @sensitive_variables()
-def notifications(request, integration_id):
+def notification(request, integration_id):
     received_at = timezone.now()
     try:
         sender = ip_address(request.META.get('REMOTE_ADDR', ''))
@@ -49,16 +51,10 @@ def notifications(request, integration_id):
     integration = Integration.objects.filter(pk=integration_id, enabled=True, uses_api=True).only('settings').first()
     market_settings = (integration.settings or {}) if integration else {}
     campaign_id = _positive_id(market_settings.get('ym_campaign'))
-    token = market_settings.get('push_token')
     if integration is None:
         return _forbidden(integration_id, 'no enabled API integration')
-    if campaign_id is None or not isinstance(token, str) or not token:
-        return _forbidden(integration_id, 'integration has no ym_campaign or push_token')
-    # Only the names of the query parameters are logged, never their values
-    if 'token' not in request.GET:
-        return _forbidden(integration_id, 'no token in the query string (parameters: %s)', ', '.join(request.GET) or 'none')
-    if not constant_time_compare(request.GET['token'], token):
-        return _forbidden(integration_id, 'wrong token')
+    if campaign_id is None or market_settings.get('notifications') is not True:
+        return _forbidden(integration_id, 'integration has no ym_campaign or notifications off')
 
     try:
         data = json.loads(request.body)
