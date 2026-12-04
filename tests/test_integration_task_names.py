@@ -1,41 +1,21 @@
 """
-The integrations' tasks after their packages moved into integrations/: the former names forward to them, and the
-health checks keyed by a former name take the new one. See settings.py on how to run.
+The integrations' tasks after their packages moved into integrations/: the health operations name current tasks, and
+the health checks keyed by a former name take the new one. See settings.py on how to run.
 """
 from importlib import import_module
-from unittest.mock import patch
 
 from django.apps import apps
 from django.contrib.sites.models import Site
 from django.test import SimpleTestCase, TestCase
 
-from integrations.ozon import tasks as ozon
-from integrations.sber import tasks as sber
-from integrations.wb import tasks as wb
-from integrations.ym import tasks as ym
-from integrations.yookassa import tasks as yookassa
 from sewingworld.celery import app
 from shop import health
 from shop.models import HealthCheck, Integration
 
 from .fixtures import add_marketplace_sites
 
-MODULES = [(ozon, 'ozon.tasks', 5), (sber, 'sber.tasks', 5), (wb, 'wb.tasks', 9), (ym, 'ym.tasks', 7),
-           (yookassa, 'yandex_kassa.tasks', 1)]
 
-
-class FormerNameTests(SimpleTestCase):
-    def test_former_names_forward_to_the_tasks(self):
-        for module, former, count in MODULES:
-            with self.subTest(former):
-                self.assertEqual(len(module.FORMER_NAMES), count)
-                for name, task in module.FORMER_NAMES.items():
-                    function = name.removeprefix(former + '.')
-                    self.assertEqual(task.name, f'{module.__name__}.{function}')
-                    with patch.object(task, 'apply_async') as apply_async:
-                        app.tasks[name].run(5, 'wb', target_site_id=1)
-                    apply_async.assert_called_once_with((5, 'wb'), {'target_site_id': 1})
-
+class TaskNameTests(SimpleTestCase):
     def test_health_operations_are_tasks(self):
         for operation in health.OPERATIONS:
             if '.tasks.' in operation:

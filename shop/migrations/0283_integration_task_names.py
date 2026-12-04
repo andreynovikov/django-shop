@@ -1,7 +1,6 @@
 """
 The ozon, wb and ym packages moved into integrations/: the health checks of their tasks, which health.monitor() keys by
-the task's name, take the new names. The beat schedule is changed by hand; the former names forward to the tasks until
-then, see integrations.forward_former_names().
+the task's name, take the new names. The beat schedule was changed by hand.
 """
 from django.db import migrations
 

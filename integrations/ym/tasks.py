@@ -29,7 +29,6 @@ from django.views.decorators.debug import sensitive_variables
 
 from celery import shared_task
 
-from integrations import former_names, forward_former_names
 
 from sewingworld.lock import Lock
 from sewingworld.tasks import PRIORITY_IDLE
@@ -637,24 +636,3 @@ def notify_integration_stocks(self):
 
         total += len(products)
     return total
-
-
-# The tasks' names from before the beru package became ym. Messages queued under them before the deploy (retries,
-# stock chunks with a countdown, a beat that has not restarted yet) are passed on to the tasks under their new names.
-# TODO: remove after 2027-01-31, when nothing can be left in the queues
-LEGACY_TASKS = {
-    'beru.tasks.get_orders': get_orders,
-    'beru.tasks.get_integration_orders': get_integration_orders,
-    'beru.tasks.sync_integration_order': sync_integration_order,
-    'beru.tasks.notify_beru_order_status': notify_order_status,
-    'beru.tasks.notify_beru_product_stocks': notify_product_stocks,
-    'beru.tasks.notify_beru_marked_stocks': notify_marked_stocks,
-    'beru.tasks.notify_beru_integration_stocks': notify_integration_stocks,
-}
-
-FORMER_NAMES = former_names('ym.tasks', get_integration_orders, sync_integration_order, get_orders, notify_order_status,
-                            notify_product_stocks, notify_marked_stocks, notify_integration_stocks)
-# The tasks' names from before the package moved into integrations/: the beat schedule and messages queued before the
-# deploy name them so.
-# TODO: remove once the beat schedule has the new names and nothing is left in the queues
-forward_former_names({**LEGACY_TASKS, **FORMER_NAMES})

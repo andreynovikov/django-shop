@@ -8,14 +8,13 @@ from decimal import Decimal
 from unittest.mock import patch
 
 from django.contrib.sites.models import Site
-from django.test import Client, SimpleTestCase, TestCase
+from django.test import Client, TestCase
 from django.urls import reverse
 from kombu.exceptions import OperationalError
 from openapi_schema_validator import OAS30ReadValidator, OAS30WriteValidator
 
 from integrations.ym import tasks
-from integrations.ym.tasks import LEGACY_TASKS, MarketUnavailable, TaskFailure, get_integration_orders, get_orders, notify_order_status, sync_integration_order
-from sewingworld.celery import app
+from integrations.ym.tasks import MarketUnavailable, TaskFailure, get_integration_orders, get_orders, notify_order_status, sync_integration_order
 from sewingworld.models import SiteProfile
 from shop import health
 from shop.models import Basket, Box, Contractor, HealthCheck, Integration, Order, ProductIntegration, ShopUser
@@ -68,16 +67,6 @@ def ready_response():
             'deliveryPartnerType': 'YANDEX_MARKET', 'dates': {'fromDate': '30-11-2026'},
         },
     }}
-
-
-class LegacyTaskTests(SimpleTestCase):
-    def test_tasks_queued_under_the_beru_names_go_on_under_the_new_ones(self):
-        self.assertEqual(len(LEGACY_TASKS), 7)
-        for name, task in LEGACY_TASKS.items():
-            with self.subTest(name), patch.object(task, 'apply_async') as apply_async:
-                app.tasks[name].run(5, 'PROCESSING', target_site_id=1)
-                apply_async.assert_called_once_with((5, 'PROCESSING'), {'target_site_id': 1})
-                self.assertTrue(task.name.startswith('integrations.ym.tasks.'))
 
 
 class YandexMarketOrderTests(TestCase):
