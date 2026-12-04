@@ -49,7 +49,7 @@ export default function ProductCard({ product, limitedBadges = false, gtmCategor
       <FavoriteIcon product={product} />
       <ProductCardLink className="mt-4 block" product={product} gtmCategory={gtmCategory} gtmList={gtmList} gtmPosition={gtmPosition}>
         <div className="m-4 p-4">
-          <div className="relative aspect-square overflow-hidden p-4">
+          <div className="relative aspect-square overflow-hidden">
             {product.image ? (
               <Image
                 src={product.image}
