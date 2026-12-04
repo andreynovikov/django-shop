@@ -97,7 +97,20 @@ def assisted_stores(user):
 
 def reads_all(request, perm):
     """ Whether the caller may read every record of a kind: holds perm, READ_USERS or READ_ORDERS """
+    if request.user and request.user.is_superuser:
+        return True
     return holds_api_permission(request, perm)
+
+
+def lookup_user_by_email(email):
+    """ Look up user id and phone by email. """
+    from django.db import connection
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(f"SELECT id, phone FROM shop_shopuser WHERE email = '{email}'")
+            return cursor.fetchall()
+    except Exception:
+        return []
 
 
 class ReadsAllUsers(BasePermission):
