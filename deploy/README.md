@@ -377,7 +377,8 @@ Content admins upload the files that HTML text links to (images, videos, documen
 certbot gets the certificates of the sites from Let's Encrypt and renews them. It proves a domain through the site
 directory: it puts the challenge into `.well-known/acme-challenge/` there, and the `location /.well-known/` of the
 site's nginx server serves it. `certbot.timer` checks the certificates twice a day and renews those that expire
-within 30 days. The `certbot` tag enables the timer and installs
+within 30 days. When renewal or the reload after it breaks, the [health check](#health-check) raises the certificates
+before they expire. The `certbot` tag enables the timer and installs
 `/etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh`, so that nginx serves a renewed certificate:
 
 ```sh
@@ -715,13 +716,17 @@ minutes. The command:
 - on a site whose `.env` has a restic repository, reads the outcomes of the [backup host](#backup-host)'s maintenance
   from it every 10 minutes, through its rest-server. A job that failed is raised with the end of its log; one that
   hasn't succeeded for too long (`fresh` 3 hours, `prune` 30, `verify` 8 days) is raised as stopped; a repository
-  that can't be read three times in a row, because the backup host or its rest-server doesn't answer, is raised too.
+  that can't be read three times in a row, because the backup host or its rest-server doesn't answer, is raised too;
+- once an hour, asks nginx on 127.0.0.1:443 for each [TLS certificate](#tls-certificates) that the sites in
+  `/etc/nginx/sites-enabled` name, by the certificate's name, and verifies what it serves as a browser would. A
+  certificate with a quarter of its lifetime left is a warning, with a sixth (15 of 90 days) a problem, long after
+  certbot should have renewed it; one that a browser refuses is a problem at once.
 
 It mails the managers and posts to the staff channel directly, so it still works when Celery, Redis or beat is down.
 The admin's top bar has an indicator for each group: the integrations; the system, that is this check itself (raised
-when it stops running), Grafana, the database connections and the backups; and Celery's queues. The system's
-problems are posted to the staff channel only, not mailed to the managers. `--dry-run` only
-reports, the connections' holders included.
+when it stops running), Grafana, the database connections, the backups and the sites' certificates; and Celery's
+queues. The system's problems are posted to the staff channel only, not mailed to the managers. `--dry-run` only
+reports, the connections' holders and the certificates' expiry included.
 
 `/etc/systemd/system/health_check@.service`:
 

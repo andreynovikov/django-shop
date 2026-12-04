@@ -1,8 +1,8 @@
 """
 Health of what the shop depends on, a HealthCheck per operation, in three groups with an indicator each in the
 admin's top bar: the integrations' exchange with the marketplaces' APIs and the SMS provider ("Интеграции"); the
-system around the app, that is the check itself, Grafana, the database server's connections and the backups
-("Система"); and Celery's queues, broker and beat ("Очереди").
+system around the app, that is the check itself, Grafana, the database server's connections, the backups and the sites'
+TLS certificates ("Система"); and Celery's queues, broker and beat ("Очереди").
 
 A task wraps its exchange in monitor(integration, self.name), or monitor(None, operation) for one without an
 integration, such as sending an SMS. An exception counts a failure, with a description such as the body of the API's
@@ -27,6 +27,13 @@ command reads them through rest-server (read_backups()): a listing that fails co
 failed job raises a problem with its log, and an ok one is a success dated when the job ran, so that a job which
 stops running goes stale like any scheduled operation. Sites without a repository in their .env watch none of this.
 
+certbot renews the sites' Let's Encrypt certificates, and nginx serves a renewed one after its deploy hook reloads it.
+When either breaks, the sites stop opening once the certificate expires. The command takes the certificates that the
+enabled nginx sites name (NGINX_SITES), asks nginx on this server for each by its name, verifies what it serves as a
+browser would, and raises CERTIFICATES when one is refused or near its expiry, well after certbot should have renewed
+it. Expiry comes in days, so only the first run of each hour checks them. Servers without such sites, such as a
+developer's, watch none of this.
+
 Open admin pages hear of a change of a group's level at once (publish()), and the command publishes every group on
 each run, which covers what goes stale with time.
 """
@@ -36,9 +43,12 @@ import json
 import logging
 import os
 import re
+import socket
+import ssl
 import subprocess
 from contextlib import contextmanager
 from datetime import UTC, datetime, time, timedelta
+from pathlib import Path
 from typing import NamedTuple
 from urllib.error import HTTPError, URLError
 
@@ -69,7 +79,7 @@ INTEGRATIONS, SYSTEM_GROUP, QUEUES_GROUP = 'integrations', 'system', 'queues'
 GROUPS = {INTEGRATIONS: 'Интеграции', SYSTEM_GROUP: 'Система', QUEUES_GROUP: 'Очереди'}
 ALL_WELL = {
     INTEGRATIONS: 'Обмен с маркетплейсами и SMS в порядке',
-    SYSTEM_GROUP: 'Проверка состояния, оповещения, база данных и резервные копии в порядке',
+    SYSTEM_GROUP: 'Проверка состояния, оповещения, база данных, резервные копии и сертификаты сайтов в порядке',
     QUEUES_GROUP: 'Очереди Celery в порядке',
 }
 MAX_ERROR = 4000
@@ -125,6 +135,18 @@ BACKUP_OPERATIONS = {BACKUP_REPOSITORY} | {f'backup.{job}' for job in BACKUP_JOB
 BACKUP_INTERVAL = timedelta(minutes=10)
 BACKUP_TIMEOUT = 60
 ONEC_OPERATIONS = {DOWNLOAD, IMPORT, IMPORT_FRESH}
+# The sites' TLS certificates, one check for all of them: those named in the enabled nginx sites, as the Ansible role
+# reads them (deploy/ansible/roles/server/tasks/certificates.yml), each asked for by its name, which is its first domain,
+# from nginx on this server. certbot renews a certificate with a third of its lifetime left (30 of 90 days, and Let's
+# Encrypt's shorter ones in proportion): a warning when a quarter of it is left, a problem with a sixth.
+CERTIFICATES = 'tls.certificates'
+NGINX_SITES = '/etc/nginx/sites-enabled'
+CERTIFICATE_PATH = re.compile(r'/etc/letsencrypt/live/([^/\s;]+)/')
+TLS_ADDRESS = ('127.0.0.1', 443)
+TLS_TIMEOUT = 10
+CERTIFICATE_WARNING, CERTIFICATE_PROBLEM = 1 / 4, 1 / 6
+# The runs that check them: the timer runs the command on even minutes, so one run an hour starts in these
+CERTIFICATES_MINUTES = 2
 
 
 class Operation(NamedTuple):
@@ -157,6 +179,7 @@ OPERATIONS = {
     GRAFANA: Operation('оповещения Grafana', timedelta(minutes=15), SYSTEM_GROUP),
     DB_CONNECTIONS: Operation('подключения к базе данных', group=SYSTEM_GROUP),
     BACKUP_REPOSITORY: Operation('хранилище резервных копий (restic-rest-server)', group=SYSTEM_GROUP),
+    CERTIFICATES: Operation('сертификаты TLS сайтов', group=SYSTEM_GROUP),
     **{f'backup.{job}': Operation(job_label, max_age, SYSTEM_GROUP) for job, (job_label, max_age) in BACKUP_JOBS.items()},
     **{f'celery.{queue}': Operation(f'очередь {queue}', max_age, QUEUES_GROUP) for queue, max_age in QUEUES.items()},
 }
@@ -803,6 +826,121 @@ def check_backups(state, now=None):
             if notice:
                 raised.append(notice)
     return raised, restored
+
+
+def site_certificates(directory=NGINX_SITES):
+    """ The names of the Let's Encrypt certificates that the enabled nginx sites serve, see CERTIFICATES """
+    names = set()
+    try:
+        files = sorted(Path(directory).iterdir())
+    except OSError:
+        return []
+    for file in files:
+        try:
+            text = file.read_text(errors='replace')
+        except OSError:
+            continue  # a link to a site removed since, or not a file
+        for line in text.splitlines():
+            names.update(CERTIFICATE_PATH.findall(line.split('#', 1)[0]))
+    return sorted(names)
+
+
+class CertificateFailure(Exception):
+    pass
+
+
+def served_certificate(name, *, address=TLS_ADDRESS, context=None):
+    """
+    When the certificate that nginx serves for the name was issued and when it expires, verified as a browser would.
+    Raises CertificateFailure when nginx serves none that a browser takes, OSError when it doesn't answer.
+    """
+    context = context or ssl.create_default_context()
+    with socket.create_connection(address, timeout=TLS_TIMEOUT) as sock:
+        try:
+            with context.wrap_socket(sock, server_hostname=name) as tls:
+                certificate = tls.getpeercert()
+        except ssl.SSLCertVerificationError as exc:
+            raise CertificateFailure(f'сертификат не принимается: {exc.verify_message}') from None
+        except ssl.SSLError as exc:
+            raise CertificateFailure(f'nginx не отдаёт сертификат: {exc.reason or exc}') from None
+    return tuple(datetime.fromtimestamp(ssl.cert_time_to_seconds(certificate[field]), UTC)
+                 for field in ('notBefore', 'notAfter'))
+
+
+class CertificateState(NamedTuple):
+    """ What read_certificates() found of a certificate: its dates, or why they couldn't be had """
+    name: str
+    issued: datetime | None = None
+    expiry: datetime | None = None
+    refused: str = ''  # nginx serves no certificate that a browser takes
+    unanswered: str = ''  # nginx didn't answer
+
+
+def certificates_due(now):
+    """ Whether the run checks the certificates: the first of each hour, see CERTIFICATES_MINUTES """
+    return now.minute < CERTIFICATES_MINUTES
+
+
+def read_certificates():
+    """ The state of each certificate of the sites, see CERTIFICATES. Outside a transaction, as nginx may be slow. """
+    states, context = [], ssl.create_default_context()
+    for name in site_certificates():
+        try:
+            states.append(CertificateState(name, *served_certificate(name, context=context)))
+        except CertificateFailure as exc:
+            states.append(CertificateState(name, refused=str(exc)))
+        except OSError as exc:
+            states.append(CertificateState(name, unanswered=f'nginx не отвечает: {exc}'))
+    return states
+
+
+def certificate_level(state, now):
+    if state.refused:
+        return PROBLEM
+    if state.unanswered:
+        return WARNING
+    left = (state.expiry - now) / (state.expiry - state.issued)
+    if left < CERTIFICATE_PROBLEM:
+        return PROBLEM
+    return WARNING if left < CERTIFICATE_WARNING else OK
+
+
+def certificates_text(states, now):
+    """ The certificates that aren't ok, worst first, and what to do about those that expire """
+    lines, expiring = [], False
+    for state in sorted(states, key=lambda state: (-LEVELS.index(certificate_level(state, now)), state.name)):
+        if certificate_level(state, now) == OK:
+            continue
+        if state.refused or state.unanswered:
+            lines.append(f'{state.name}: {state.refused or state.unanswered}')
+            continue
+        when = date_format(timezone.localtime(state.expiry), 'd.m.Y H:i')
+        lines.append(f'{state.name}: сертификат истекает {when}')
+        expiring = True
+    if expiring:
+        lines.append('Сертификаты не продлеваются: проверьте certbot.timer и «certbot renew» на сервере')
+    return '\n'.join(lines)
+
+
+def check_certificates(states, now=None):
+    """
+    Records what read_certificates() found: a refused certificate or one near its expiry raises a problem, nginx
+    that doesn't answer for one is a warning, as the other checks notice a server that is down. Returns the notices of
+    a raised problem and of its end, to send. As one check covers them all, another certificate that fails while it is
+    raised only changes its text.
+    """
+    if not states:
+        return [], []
+    now = now or timezone.now()
+    worst = max((certificate_level(state, now) for state in states), key=LEVELS.index)
+    if worst == PROBLEM:
+        notice = raise_problem(None, CERTIFICATES, certificates_text(states, now), notify=False)
+        return [notice] if notice else [], []
+    if worst == WARNING:
+        warn(None, CERTIFICATES, certificates_text(states, now))
+        return [], []
+    notice = record_success(None, CERTIFICATES, notify=False)
+    return [], [notice] if notice else []
 
 
 def _manager_emails(site):

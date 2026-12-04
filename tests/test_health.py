@@ -1,15 +1,20 @@
 """
 Health, shop/health.py: failures counted per operation and raised as problems, their notices, staleness, Wildberries
-token expiry, SMS sending, Celery's queues, broker and beat, the backup host's maintenance, the check_health command
-and the admin's indicators.
+token expiry, SMS sending, Celery's queues, broker and beat, the backup host's maintenance, the sites' TLS
+certificates, the check_health command and the admin's indicators. The certificates' tests need the openssl command.
 """
 import base64
 import json
 import os
+import socket
+import ssl
 import subprocess
+import tempfile
+import threading
 from datetime import datetime, timedelta, timezone as dt_timezone
 from importlib import import_module
 from io import BytesIO, StringIO
+from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError, URLError
 
@@ -43,8 +48,10 @@ STOCKS = 'integrations.ozon.tasks.notify_product_stocks'
 WB_ORDERS = 'integrations.wb.tasks.get_integration_new_orders'
 
 urlpatterns = [path('admin/', admin.site.urls)]
-# Before HealthTestCase patches it
+# Before HealthTestCase patches them
 BACKUPS_CONFIGURED = health.backups_configured
+SITE_CERTIFICATES = health.site_certificates
+CERTIFICATES_DUE = health.certificates_due
 
 
 def http_error(status, body):
@@ -81,6 +88,8 @@ class HealthTestCase(TestCase):
         self.published = self.enterContext(patch.object(heartbeat, 'apply_async'))
         # Whatever the local .env says, see BackupTests
         self.enterContext(patch('shop.health.backups_configured', return_value=False))
+        # Nor the local nginx, see CertificateTests
+        self.enterContext(patch('shop.health.site_certificates', return_value=[]))
 
     def failure(self, operation=POLL, error='HTTP 400: Invalid filter', integration=None):
         with self.captureOnCommitCallbacks(execute=True):
@@ -644,7 +653,7 @@ class AdminTests(HealthTestCase):
         self.assertIn('id="health_queues" data-group="queues" title="Очереди Celery в порядке"', content)
         self.assertIn('?group=queues', content)
         # The system's indicator comes before the queues'
-        system = content.index('id="health_system" data-group="system" title="Проверка состояния, оповещения, база данных и резервные копии в порядке"')
+        system = content.index('id="health_system" data-group="system" title="Проверка состояния, оповещения, база данных, резервные копии и сертификаты сайтов в порядке"')
         self.assertLess(content.index('id="health_integrations"'), system)
         self.assertLess(system, content.index('id="health_queues"'))
         self.assertIn('<a href="/admin/shop/healthcheck/?group=system">Система</a>', content)
@@ -936,3 +945,166 @@ class BackupTests(HealthTestCase):
         self.restic.fail = FileNotFoundError(2, 'No such file or directory', 'restic')
         self.run_check()
         self.assertIn('restic не запускается', HealthCheck.objects.get(operation=health.BACKUP_REPOSITORY).error)
+
+
+class TLSServer:
+    """ A TLS server on a free local port with a self-signed certificate for site.test, valid for 30 days """
+
+    def __init__(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.certificate = Path(self.directory.name) / 'cert.pem'
+        key = Path(self.directory.name) / 'key.pem'
+        subprocess.run(['openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes',
+                        '-keyout', key, '-out', self.certificate, '-days', '30', '-subj', '/CN=site.test',
+                        '-addext', 'subjectAltName=DNS:site.test'], check=True, capture_output=True)
+        self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.context.load_cert_chain(self.certificate, key)
+        self.socket = socket.create_server(('127.0.0.1', 0))
+        self.address = self.socket.getsockname()
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self):
+        while True:
+            try:
+                client, _ = self.socket.accept()
+            except OSError:
+                return  # closed
+            try:
+                with self.context.wrap_socket(client, server_side=True):
+                    pass
+            except OSError:
+                pass  # the client refused the certificate
+
+    def close(self):
+        self.socket.close()
+        self.directory.cleanup()
+
+
+class CertificateTests(HealthTestCase):
+    """ The sites' TLS certificates, read_certificates() and check_certificates() """
+
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch('shop.health.site_certificates', return_value=['shop.test', 'www.shop.test']))
+        self.due = self.enterContext(patch('shop.health.certificates_due', return_value=True))
+        self.served = {}
+        self.enterContext(patch('shop.health.served_certificate', side_effect=self.serve))
+
+    def serve(self, name, **kwargs):
+        served = self.served.get(name, 10)
+        if isinstance(served, Exception):
+            raise served
+        # Let's Encrypt's 90 days, issued the given number of days ago
+        issued = timezone.now() - timedelta(days=served)
+        return issued, issued + timedelta(days=90)
+
+    def run_check(self, **served):
+        self.served = {name.replace('_', '.'): value for name, value in served.items()}
+        with patch('sewingworld.telegram.send_message') as post:
+            call_command('check_health', stdout=StringIO())
+        return post
+
+    def check(self):
+        return HealthCheck.objects.get(integration=None, operation=health.CERTIFICATES)
+
+    def level(self):
+        return health.level(self.check(), timezone.now())
+
+    def test_the_names_of_the_enabled_sites_certificates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, 'shop.test.conf').write_text(
+                'server {\n'
+                '  ssl_certificate     /etc/letsencrypt/live/shop.test/fullchain.pem;\n'
+                '  ssl_certificate_key /etc/letsencrypt/live/shop.test/privkey.pem;\n'
+                '  # ssl_certificate /etc/letsencrypt/live/old.test/fullchain.pem;\n'
+                '}\n')
+            Path(directory, 'api.test.conf').write_text(
+                'ssl_certificate /etc/letsencrypt/live/api.test/fullchain.pem; # managed by Certbot\n')
+            Path(directory, 'default.conf').write_text('server { listen 443 default_server ssl; }\n')
+            Path(directory, 'removed.conf').symlink_to(Path(directory, 'gone.conf'))
+            self.assertEqual(SITE_CERTIFICATES(directory), ['api.test', 'shop.test'])
+        self.assertEqual(SITE_CERTIFICATES(directory), [])  # no nginx
+
+    def test_renewed_certificates_are_ok_and_one_that_is_not_warns_then_raises(self):
+        self.run_check()
+        self.assertEqual(self.level(), health.OK)
+
+        post = self.run_check(www_shop_test=70)  # 20 of 90 days left
+        self.assertEqual(self.level(), health.WARNING)
+        post.assert_not_called()
+        self.assertTrue(self.check().error.startswith('www.shop.test: сертификат истекает'))
+
+        post = self.run_check(www_shop_test=78)  # 12 days left
+        self.assertEqual(self.level(), health.PROBLEM)
+        self.assertIn('www.shop.test: сертификат истекает', post.call_args.args[0])
+        self.assertIn('проверьте certbot.timer', post.call_args.args[0])
+        self.assertEqual(mail.outbox, [])  # the system's, for the staff channel only
+
+        post = self.run_check(www_shop_test=79, shop_test=health.CertificateFailure('сертификат не принимается: certificate has expired'))
+        post.assert_not_called()  # told once, the text tells both, the worst first
+        refused, expiring, advice = self.check().error.splitlines()
+        self.assertEqual(refused, 'shop.test: сертификат не принимается: certificate has expired')
+        self.assertTrue(expiring.startswith('www.shop.test: сертификат истекает'))
+
+        post = self.run_check(www_shop_test=0, shop_test=0)
+        self.assertTrue(post.call_args.args[0].startswith('Восстановлено'))
+        self.assertEqual(self.level(), health.OK)
+
+    def test_only_the_first_run_of_an_hour_checks_them(self):
+        self.due.return_value = False
+        self.run_check(shop_test=health.CertificateFailure('сертификат не принимается: certificate has expired'))
+        self.assertFalse(HealthCheck.objects.filter(operation=health.CERTIFICATES).exists())
+        self.assertEqual([CERTIFICATES_DUE(datetime(2026, 12, 4, 10, minute, tzinfo=dt_timezone.utc)) for minute in (0, 1, 2, 58)],
+                         [True, True, False, False])
+
+    def test_nginx_that_does_not_answer_warns(self):
+        self.run_check(shop_test=ConnectionRefusedError(111, 'Connection refused'))
+        self.assertEqual(self.level(), health.WARNING)
+        self.assertEqual(self.check().error, 'shop.test: nginx не отвечает: [Errno 111] Connection refused')
+
+    def test_lifetimes_count_in_proportion(self):
+        now = timezone.now()
+        short = health.CertificateState('short.test', now - timedelta(days=33), now + timedelta(days=12))
+        self.assertEqual(health.certificate_level(short, now), health.OK)  # 12 days of 45, renewed at 15
+        self.assertEqual(health.certificate_level(short, now + timedelta(days=4)), health.WARNING)
+        self.assertEqual(health.certificate_level(short, now + timedelta(days=5)), health.PROBLEM)
+        expired = health.CertificateState('old.test', now - timedelta(days=91), now - timedelta(days=1))
+        self.assertEqual(health.certificate_level(expired, now), health.PROBLEM)
+
+    def test_dry_run_lists_the_certificates(self):
+        self.run_check(www_shop_test=health.CertificateFailure('nginx не отдаёт сертификат: TLSV1_UNRECOGNIZED_NAME'))
+        HealthCheck.objects.all().delete()
+        output = StringIO()
+        call_command('check_health', '--dry-run', stdout=output)
+        self.assertIn('Certificate shop.test: expires', output.getvalue())
+        self.assertIn('Certificate www.shop.test: nginx не отдаёт сертификат: TLSV1_UNRECOGNIZED_NAME', output.getvalue())
+        self.assertFalse(HealthCheck.objects.exists())
+
+
+class ServedCertificateTests(TestCase):
+    """ served_certificate() against a TLS server """
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.server = TLSServer()
+        cls.addClassCleanup(cls.server.close)
+
+    def test_dates_of_a_trusted_certificate(self):
+        context = ssl.create_default_context(cafile=self.server.certificate)
+        issued, expiry = health.served_certificate('site.test', address=self.server.address, context=context)
+        self.assertAlmostEqual(issued, timezone.now(), delta=timedelta(minutes=5))
+        self.assertAlmostEqual(expiry - issued, timedelta(days=30), delta=timedelta(minutes=5))
+
+    def test_a_certificate_a_browser_refuses(self):
+        context = ssl.create_default_context(cafile=self.server.certificate)
+        with self.assertRaisesMessage(health.CertificateFailure, "сертификат не принимается: Hostname mismatch"):
+            health.served_certificate('other.test', address=self.server.address, context=context)
+        with self.assertRaisesMessage(health.CertificateFailure, 'сертификат не принимается: self-signed certificate'):
+            health.served_certificate('site.test', address=self.server.address)
+
+    def test_no_answer(self):
+        with socket.create_server(('127.0.0.1', 0)) as closed:
+            address = closed.getsockname()
+        with self.assertRaises(OSError):
+            health.served_certificate('site.test', address=address)
