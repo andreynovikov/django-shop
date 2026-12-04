@@ -725,8 +725,10 @@ minutes. The command:
 It mails the managers and posts to the staff channel directly, so it still works when Celery, Redis or beat is down.
 The admin's top bar has an indicator for each group: the integrations; the system, that is this check itself (raised
 when it stops running), Grafana, the database connections, the backups and the sites' certificates; and Celery's
-queues. The system's problems are posted to the staff channel only, not mailed to the managers. `--dry-run` only
-reports, the connections' holders and the certificates' expiry included.
+queues. The system's problems are posted to the staff channel only, not mailed to the managers. The managers can turn
+either channel off in the admin's "Оповещения менеджеров" (the "Мониторинг" group); a notice that no channel left on
+takes, such as the system's with only mail on, goes to the alerts channel (`TELEGRAM_ALERTS_CHAT`, or the staff
+channel without it). `--dry-run` only reports, the connections' holders and the certificates' expiry included.
 
 `/etc/systemd/system/health_check@.service`:
 
@@ -901,8 +903,9 @@ sudo -u sworld .venv/bin/python manage.py collectstatic --noinput
 `.env` holds all the secrets, the credentials of the integrations (SMS gateways, marketplaces, mailing, 1C) included,
 which [settings/integrations.py](../sewingworld/settings/integrations.py) reads from it.
 
-The staff channel in Telegram gets new orders, the 1C import's start, result and failure, and the problems of the
-integrations, SMS and Celery and their end from a bot:
+The staff channel in Telegram gets new express orders and reservations, the 1C import's start, result and failure,
+and the problems of the integrations, SMS and Celery and their end from a bot. Which of the managers' notices go by
+mail, SMS or Telegram is chosen in the admin's "Оповещения менеджеров" (`StaffNotification`), a fixed list of events:
 `TELEGRAM_BOT_TOKEN` is the token @BotFather gives, `TELEGRAM_STAFF_CHAT` the channel's id (`-100…`) or its `@name`
 if it is public. Add the bot to the channel as an administrator allowed to post. A private channel's id shows in the
 `getUpdates` of the bot once it is added and a message is posted, or in the channel's link in Telegram's web client.

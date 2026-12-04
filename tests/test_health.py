@@ -37,7 +37,7 @@ from sewingworld import sms
 from sewingworld.models import SiteProfile
 from sewingworld.signals import create_task_result_on_publish
 from shop import health
-from shop.models import HealthCheck, ImportRun, Integration, ShopUser
+from shop.models import HealthCheck, ImportRun, Integration, ShopUser, StaffNotification
 from shop.tasks.admin import notify_health
 from shop.tasks.monitoring import heartbeat
 
@@ -300,6 +300,41 @@ class NoticeTests(HealthTestCase):
         self.assertNotIn('подключения к базе данных', message.body)
         self.assertIn('подключения к базе данных', post.call_args.args[0])
         self.assertIn('получение заказов', post.call_args.args[0])
+
+    def routed(self, notices, mailed=True, posted=True):
+        """ notify_health's mail recipients and the chats it posts to, with the channels checked so """
+        StaffNotification.objects.update_or_create(event=StaffNotification.HEALTH,
+                                                   defaults={'mail': mailed, 'telegram': posted})
+        mail.outbox.clear()
+        with patch('shop.tasks.admin.notify_staff.delay') as post:
+            notify_health.run(notices, True)
+        return [message.to for message in mail.outbox], [call.args[1] for call in post.call_args_list]
+
+    @override_settings(TELEGRAM_STAFF_CHAT='-1001', TELEGRAM_ALERTS_CHAT='-1002')
+    def test_managers_choose_the_channels_and_what_none_takes_goes_to_the_alerts_channel(self):
+        for _ in range(3):
+            notice = self.failure()
+        system = health.raise_problem(None, health.DB_CONNECTIONS, 'Занято 85 из 100', notify=False)
+        managers = ['boss@shop.test', 'ozon@shop.test']
+        self.assertEqual(self.routed([notice]), ([managers], ['-1001']))
+        self.assertEqual(self.routed([notice], posted=False), ([managers], []))
+        self.assertEqual(self.routed([notice], mailed=False), ([], ['-1001']))
+        self.assertEqual(self.routed([notice], mailed=False, posted=False), ([], ['-1002']))
+        # The system's notices are never mailed, so with mail alone they go to the alerts channel
+        self.assertEqual(self.routed([system], posted=False), ([], ['-1002']))
+        with override_settings(TELEGRAM_ALERTS_CHAT=''):
+            self.assertEqual(self.routed([notice], mailed=False, posted=False), ([], ['-1001']))
+
+    @override_settings(TELEGRAM_STAFF_CHAT='-1001', TELEGRAM_ALERTS_CHAT='-1002')
+    def test_command_posts_to_the_alerts_channel_when_no_channel_is_checked(self):
+        StaffNotification.objects.create(event=StaffNotification.HEALTH, mail=False, telegram=False)
+        self.success()
+        HealthCheck.objects.update(last_success_at=timezone.now() - timedelta(hours=2))
+        with patch('sewingworld.telegram.send_message') as post:
+            call_command('check_health', stdout=StringIO())
+        self.assertEqual(mail.outbox, [])
+        self.assertEqual(post.call_args.args[1], '-1002')
+        self.assertIsNotNone(self.check().raised_at)
 
 
 class StaleTests(HealthTestCase):
@@ -639,9 +674,10 @@ class AdminTests(HealthTestCase):
         self.assertIn('monitoring', tabs['system'])
         self.assertEqual(tabs['system'][tabs['system'].index('errors') + 1], 'monitoring')
         shop = next(app for app in response.context_data['app_list'] if app['app_label'] == 'shop')
-        self.assertNotIn('HealthCheck', [model['object_name'] for model in shop['models']])
+        self.assertFalse({'HealthCheck', 'StaffNotification'} & {model['object_name'] for model in shop['models']})
         monitoring = next(app for app in response.context_data['app_list'] if app['app_label'] == 'monitoring')
-        self.assertCountEqual([model['object_name'] for model in monitoring['models']], ['HealthCheck', 'ImportRun'])
+        self.assertCountEqual([model['object_name'] for model in monitoring['models']],
+                              ['HealthCheck', 'ImportRun', 'StaffNotification'])
 
     def test_top_bar_shows_the_level_and_the_problems(self):
         for _ in range(3):

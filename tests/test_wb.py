@@ -10,7 +10,8 @@ from django.contrib.sites.models import Site
 from django.test import TestCase
 
 from sewingworld.models import SiteProfile
-from shop.models import Basket, Contractor, Integration, HealthCheck, Order, Product, ProductIntegration, ShopUser
+from shop.models import Basket, Contractor, Integration, HealthCheck, Order, Product, ProductIntegration, ShopUser, \
+    StaffNotification
 from integrations.wb import tasks
 
 from .fixtures import add_marketplace_sites, add_product, mock_constance
@@ -206,6 +207,14 @@ class WildberriesTests(TestCase):
         with patch('integrations.wb.tasks.send_message.s') as message:
             self.assertFalse(self.run_task(tasks.notify_product_stocks, [self.product.pk]))
         self.assertEqual([call.args[0] for call in message.call_args_list], ['+79990000001', '+79990000002'])
+        self.assertFalse(ProductIntegration.objects.filter(pk=self.product_link.pk).exists())
+
+    def test_texts_nobody_when_the_managers_turned_it_off(self):
+        StaffNotification.objects.create(event=StaffNotification.MARKETPLACE, sms=False)
+        Product.objects.filter(pk=self.product.pk).update(gtin='')
+        with patch('integrations.wb.tasks.send_message.s') as message:
+            self.assertFalse(self.run_task(tasks.notify_product_stocks, [self.product.pk]))
+        message.assert_not_called()
         self.assertFalse(ProductIntegration.objects.filter(pk=self.product_link.pk).exists())
 
     def test_keeps_stock_pending_when_card_lookup_is_rate_limited(self):

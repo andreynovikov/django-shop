@@ -15,6 +15,7 @@ from .product import ProductAdmin  # NOQA
 from .sales_action import SalesActionAdmin  # NOQA
 from .serial import SerialAdmin  # NOQA
 from .service_center import ServiceCenterAdmin  # NOQA
+from .staff_notification import StaffNotificationAdmin  # NOQA
 from .store import StoreAdmin  # NOQA
 from .supplier import SupplierAdmin  # NOQA
 from .user import ShopUserAdmin  # NOQA

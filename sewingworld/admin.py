@@ -31,7 +31,7 @@ class SWAutocompleteJsonView(AutocompleteJsonView):
 
 
 # The shop's models of the "Мониторинг" group of the index, see SWAdminSite.get_app_list()
-MONITORING_MODELS = ('HealthCheck', 'ImportRun')
+MONITORING_MODELS = ('HealthCheck', 'ImportRun', 'StaffNotification')
 
 
 class SWAdminSite(AdminSiteOTPRequired):  # admin.AdminSite):
@@ -81,8 +81,8 @@ class SWAdminSite(AdminSiteOTPRequired):  # admin.AdminSite):
 
     def get_app_list(self, request, app_label=None):
         # The shop goes first, with the flat pages and the file manager, then a "Швейный Мир" group with the constance
-        # settings and sites. The health checks and the 1C import's runs are a "Мониторинг" group after the server
-        # errors. The OTP models join "Two Factor Authentication", and the shop's users are listed under auth too.
+        # settings and sites. The health checks, the 1C import's runs and the managers' notifications are a
+        # "Мониторинг" group after the server errors. The OTP models join "Two Factor Authentication", and the shop's users are listed under auth too.
         # Comments are named in Russian.
         apps = super().get_app_list(request, app_label)
 
@@ -137,7 +137,7 @@ class SWAdminSite(AdminSiteOTPRequired):  # admin.AdminSite):
                     indexes.append(other)
             apps[shop]['models'].sort(key=lambda model: model['name'])  # as Django sorts them
 
-        # The health checks go to a group of their own, placed below, which the index puts in the "system" tab
+        # The monitoring models go to a group of their own, placed below, which the index puts in the "system" tab
         checks = []
         if shop is not None and app_label is None:
             checks = [model for model in apps[shop]['models'] if model['object_name'] in MONITORING_MODELS]

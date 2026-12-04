@@ -264,11 +264,12 @@ class OrderNoticeTests(TestCase):
             notify_manager_telegram.run(order.id)
         return send.call_args.args[0]
 
-    def test_new_order_is_posted_after_the_commit_at_once(self):
+    def test_new_express_order_is_posted_after_the_commit_at_once(self):
         with mock.patch.object(notify_manager_telegram, 'apply_async') as apply_async, \
                 mock.patch('shop.signals.notify_manager.apply_async'):
             with self.captureOnCommitCallbacks(execute=True):
-                order = Order.objects.create(user=self.user, site=self.main_site)
+                Order.objects.create(user=self.user, site=self.main_site)  # not express: by mail alone
+                order = Order.objects.create(user=self.user, site=self.main_site, delivery=Order.DELIVERY_EXPRESS)
                 apply_async.assert_not_called()
         apply_async.assert_called_once()
         self.assertEqual(apply_async.call_args.args[0], (order.id,))

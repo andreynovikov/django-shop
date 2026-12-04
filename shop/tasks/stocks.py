@@ -33,7 +33,7 @@ from constance import config
 from sewingworld.notifications import publish_status
 
 from shop import health
-from shop.models import ImportRun, Supplier, Currency, Product, Stock, Order
+from shop.models import ImportRun, Supplier, Currency, Product, StaffNotification, Stock, Order
 
 from .admin import notify_staff
 from .common import get_default_site
@@ -181,6 +181,12 @@ def announce_import():
     publish_status('import', **ImportRun.status())
 
 
+def notify_import(text):
+    """ Posts the start or the failure of an import to the staff channel, unless StaffNotification says otherwise """
+    if StaffNotification.enabled(StaffNotification.IMPORT, StaffNotification.TELEGRAM):
+        notify_staff.delay(text)
+
+
 @shared_task(name='shop.tasks.import1c', time_limit=int(ImportRun.TIME_LIMIT.total_seconds()), retry_backoff=True)
 def import1c(file):
     """
@@ -193,14 +199,14 @@ def import1c(file):
         log.info('Another 1C import runs, %s is left to it', file)
         return None
     announce_import()
-    notify_staff.delay(f'Импорт 1С из {file} начат')
+    notify_import(f'Импорт 1С из {file} начат')
     with health.monitor(None, health.IMPORT) as outcome:
         try:
             date = _import1c(file, run)
         except Exception as e:
             run.fail(f'{type(e).__name__}: {e}')
             announce_import()
-            notify_staff.delay(f'Импорт 1С из {file} прерван: {type(e).__name__}: {e}')
+            notify_import(f'Импорт 1С из {file} прерван: {type(e).__name__}: {e}')
             raise
         if run.stage == ImportRun.FAILED:
             outcome.fail(run.error)
@@ -221,7 +227,7 @@ def abandon_interrupted_import(sender, **kwargs):
     if run is not None:
         log.warning('1C import of %s abandoned: its worker stopped', run.file)
         announce_import()
-        notify_staff.delay(f'Импорт 1С из {run.file} прерван: {ABANDONED}')
+        notify_import(f'Импорт 1С из {run.file} прерван: {ABANDONED}')
 
 
 def _import1c(file, run):
@@ -463,13 +469,16 @@ def _import1c(file, run):
     count_stocks.delay(stock)
     context = {'file': file, 'date': date, 'imported': imported, 'updated': updated, 'errors': errors, 'orders': orders,
                'opts': Order._meta}
-    notify_staff.delay(render_to_string('telegram/import1c_result.txt', {**context, 'errors': errors[:TELEGRAM_ERRORS], 'error_count': len(errors)}))
-    msg_plain = render_to_string('mail/shop/import1c_result.txt', context)
-    send_mail(
-        'Импорт 1С из %s' % file,
-        msg_plain,
-        config.sw_email_from,
-        get_default_site().profile.manager_emails.split(','),
-    )
+    channels = StaffNotification.channels(StaffNotification.IMPORT_RESULT)
+    if StaffNotification.TELEGRAM in channels:
+        notify_staff.delay(render_to_string('telegram/import1c_result.txt', {**context, 'errors': errors[:TELEGRAM_ERRORS], 'error_count': len(errors)}))
+    if StaffNotification.MAIL in channels:
+        msg_plain = render_to_string('mail/shop/import1c_result.txt', context)
+        send_mail(
+            f'Импорт 1С из {file}',
+            msg_plain,
+            config.sw_email_from,
+            get_default_site().profile.manager_emails.split(','),
+        )
 
     return date

@@ -8,7 +8,8 @@ A task wraps its exchange in monitor(integration, self.name), or monitor(None, o
 integration, such as sending an SMS. An exception counts a failure, with a description such as the body of the API's
 4xx reply, and finishing without one clears them. The first failure is a warning, gold in the top bar.
 config.sw_integration_failures failures in a row raise a problem: red, and the managers get a notice by Telegram and
-mail, once; the system's problems (SYSTEM_GROUP) go to the staff channel only. The next success clears it and tells
+mail, once; the system's problems (SYSTEM_GROUP) go to the staff channel only. The managers choose the channels in
+the admin (StaffNotification.HEALTH); a notice none of them takes goes to the alerts channel (routes()). The next success clears it and tells
 them that the operation is restored. Operations count apart, so that stocks sent every two minutes don't hide orders
 that fail to come.
 
@@ -66,7 +67,7 @@ from django.views.decorators.debug import sensitive_variables
 from celery.exceptions import Ignore, Retry
 from constance import config
 
-from shop.models import HealthCheck, ImportRun, Integration
+from shop.models import HealthCheck, ImportRun, Integration, StaffNotification
 
 logger = logging.getLogger('shop')
 
@@ -1009,26 +1010,44 @@ def render_notice(notices, raised):
     )
 
 
+def routes(notice):
+    """
+    Where a notice goes, as checked for StaffNotification.HEALTH: the recipients of its mail, and the Telegram chat it
+    is posted to, or None. One that no checked channel takes, such as a notice of the system's checks only, never
+    mailed, with mail alone checked, goes to the alerts channel (the staff channel without TELEGRAM_ALERTS_CHAT), so
+    that a problem is never left unheard.
+    """
+    channels = StaffNotification.channels(StaffNotification.HEALTH)
+    recipients = notice.recipients if StaffNotification.MAIL in channels else []
+    if StaffNotification.TELEGRAM in channels:
+        return recipients, settings.TELEGRAM_STAFF_CHAT
+    if recipients:
+        return recipients, None
+    return recipients, settings.TELEGRAM_ALERTS_CHAT or settings.TELEGRAM_STAFF_CHAT
+
+
 def deliver(notices, raised):
     """
-    Sends a notice right away, without Celery, for the check_health command. Returns whether at least one of the
-    channels took it.
+    Sends a notice right away, without Celery, for the check_health command, by the channels of routes(). Returns
+    whether at least one of them took it.
     """
     from sewingworld.telegram import send_message
 
     if not notices:
         return True
     notice = render_notice(notices, raised)
+    recipients, chat = routes(notice)
     delivered = False
-    if notice.recipients:
+    if recipients:
         try:
-            send_mail(notice.subject, notice.mail, config.sw_email_from, notice.recipients)
+            send_mail(notice.subject, notice.mail, config.sw_email_from, recipients)
             delivered = True
         except Exception:
             logger.exception('Could not mail a health notice')
-    try:
-        send_message(notice.telegram)
-        delivered = True
-    except Exception:
-        logger.exception('Could not post a health notice')
+    if chat is not None:
+        try:
+            send_message(notice.telegram, chat)
+            delivered = True
+        except Exception:
+            logger.exception('Could not post a health notice')
     return delivered

@@ -27,7 +27,7 @@ from django.views.decorators.debug import sensitive_variables
 from celery import shared_task
 
 from shop.health import IntegrationFailure, monitor, read_body
-from shop.models import Integration, Basket, Order, Product, ProductIntegration, ShopUser
+from shop.models import Integration, Basket, Order, Product, ProductIntegration, ShopUser, StaffNotification
 from shop.models.integration import manager_phones
 from shop.tasks.user_interaction import send_message
 from shop.tasks.workflow import update_order
@@ -320,6 +320,13 @@ def notify_product_stocks(self, products, account, zero_out=False, target_site_i
         return _notify_product_stocks(integration, products, zero_out)
 
 
+def _notify_managers(integration, text):
+    """ Texts the managers of the integration's site and of the integration, unless StaffNotification says otherwise """
+    if StaffNotification.enabled(StaffNotification.MARKETPLACE, StaffNotification.SMS):
+        for phone in manager_phones(integration.source_site, integration):
+            send_message.s(phone, text).apply_async()
+
+
 def _notify_product_stocks(integration, products, zero_out):
     products = Product.objects.filter(pk__in=products)
     product_integrations = {}
@@ -331,8 +338,7 @@ def _notify_product_stocks(integration, products, zero_out):
         if product_integration.meta is None or product_integration.meta.get('chrtID', None) is None:
             if not product.gtin:
                 product_integration.delete()
-                for phone in manager_phones(integration.source_site, integration):
-                    send_message.s(phone, 'У товара {} отключена интеграция "{}" (отсутствует штрих-код)'.format(product.code, integration.utm_source)).apply_async()
+                _notify_managers(integration, f'У товара {product.code} отключена интеграция "{integration.utm_source}" (отсутствует штрих-код)')
                 continue
             data = {'settings': {'filter': {'textSearch': product.gtin, 'withPhoto': -1}}}
             try:
@@ -345,8 +351,7 @@ def _notify_product_stocks(integration, products, zero_out):
                             product_integration.save()
                 if product_integration.meta is None or product_integration.meta.get('chrtID', None) is None:
                     product_integration.delete()
-                    for phone in manager_phones(integration.source_site, integration):
-                        send_message.s(phone, 'У товара {} отключена интеграция "{}" (не найден штрих-код)'.format(product.code, integration.utm_source)).apply_async()
+                    _notify_managers(integration, f'У товара {product.code} отключена интеграция "{integration.utm_source}" (не найден штрих-код)')
                     continue
             except TaskFailure as e:
                 if e.status == 429:
@@ -389,8 +394,7 @@ def _notify_product_stocks(integration, products, zero_out):
                     sku = item.get('sku')
                     ProductIntegration.objects.filter(product__gtin=sku, integration=integration).delete()
                     # {'data': [{'sku': '374318830018', 'chrtId': 0, 'amount': 4}], 'code': 'NotFound', 'message': 'Not found'}
-                    for phone in manager_phones(integration.source_site, integration):
-                        send_message.s(phone, 'У товара с штрих-кодом {} отключена интеграция WB'.format(sku)).apply_async()
+                    _notify_managers(integration, f'У товара с штрих-кодом {sku} отключена интеграция WB')
         return True
     for product in notified_products:
         product_integration = product_integrations[product.pk]

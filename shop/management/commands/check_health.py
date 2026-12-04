@@ -12,7 +12,8 @@ Check what the tasks can't report themselves, see shop/health.py:
   and raises a problem when a job failed or stopped running, or when the repository can't be read.
 
 Raised problems are mailed to the managers and posted to the staff channel, and so is their end; those of the
-system's group (the check itself, Grafana, the database, the backups, the certificates) are only posted. The open admin pages get the
+system's group (the check itself, Grafana, the database, the backups, the certificates) are only posted. The managers
+choose these channels in the admin, and a notice none of them takes goes to the alerts channel (health.routes()). The open admin pages get the
 state of every indicator on each run. The systemd timer health_check@<site>.timer runs it every two minutes, outside
 Celery, so that it works when Celery, its broker or beat is down; for the same reason it sends the notices itself.
 When neither mail nor Telegram takes them, it fails and leaves the problems unraised for the next run.

@@ -16,7 +16,7 @@ from reviews import get_review_model
 from reviews.signals import review_was_posted
 
 from shop.models import Advert, Category, Currency, Manufacturer, News, Order, OrderItem, Product, ProductPrice, \
-    ProductRelation, ProductSet, SalesAction, ServiceCenter, Store
+    ProductRelation, ProductSet, SalesAction, ServiceCenter, StaffNotification, Store
 from shop.models.integration import manager_phones
 from shop.revalidation import CATEGORY_TREE_FIELDS, category_listing_tags, category_sites, revalidate, \
     revalidate_product_pages, revalidate_products, revalidate_stock
@@ -59,14 +59,24 @@ def order_saved(sender, **kwargs):
 
         # a new order, or a reservation, which a store assistant makes in that status (OrderViewSet.reserve())
         if order.status == Order.STATUS_NEW or (kwargs.get('created') and order.status == Order.STATUS_RESERVED):
-            if order.delivery == Order.DELIVERY_EXPRESS:
+            if order.status == Order.STATUS_RESERVED:
+                event = StaffNotification.RESERVATION
+            elif order.delivery == Order.DELIVERY_EXPRESS:
+                event = StaffNotification.EXPRESS
+            else:
+                event = StaffNotification.ORDER
+            channels = StaffNotification.channels(event)
+
+            if StaffNotification.SMS in channels:
                 for phone in manager_phones(order.site, order.integration):
                     notify_manager_sms.apply_async_on_commit((order.id, phone))
 
-            """ wait 5 minutes to let user supply comments and other stuff """
-            notify_manager.apply_async_on_commit((order.id,), countdown=300)
-            # The post has none of the customer's details, only the total, which is set by now
-            notify_manager_telegram.apply_async_on_commit((order.id,))
+            if StaffNotification.MAIL in channels:
+                """ wait 5 minutes to let user supply comments and other stuff """
+                notify_manager.apply_async_on_commit((order.id,), countdown=300)
+            if StaffNotification.TELEGRAM in channels:
+                # The post has none of the customer's details, only the total, which is set by now
+                notify_manager_telegram.apply_async_on_commit((order.id,))
 
             if not order.integration and order.meta and 'clientID' in order.meta:
                 ym_upload_user.apply_async_on_commit((order.user.id, order.id), countdown=300)
@@ -120,7 +130,8 @@ def order_saved(sender, **kwargs):
 
 @receiver(review_was_posted, sender=get_review_model(), dispatch_uid='review_posted_receiver')
 def review_posted(sender, review, request, **kwargs):
-    notify_review_posted.s(review.id).apply_async()
+    if StaffNotification.enabled(StaffNotification.REVIEW, StaffNotification.MAIL):
+        notify_review_posted.s(review.id).apply_async()
 
 
 # Revalidation of the storefronts' pages, see shop/revalidation.py

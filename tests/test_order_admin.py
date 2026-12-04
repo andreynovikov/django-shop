@@ -896,13 +896,16 @@ class ReservationTests(Base):
     @mock.patch('shop.signals.notify_manager')
     def test_managers_hear_of_new_orders_and_reservations_once(self, mail, post):
         reservation = self.reservation()
-        order = self.order()
-        self.assertEqual((mail.apply_async_on_commit.call_count, post.apply_async_on_commit.call_count), (2, 2))
+        express = self.order(delivery=Order.DELIVERY_EXPRESS)
+        order = self.order()  # by mail alone: only express orders and reservations are posted to Telegram
+        self.assertEqual((mail.apply_async_on_commit.call_count, post.apply_async_on_commit.call_count), (3, 2))
+        self.assertEqual([call.args[0] for call in post.apply_async_on_commit.call_args_list],
+                         [(reservation.id,), (express.id,)])
         for status in (Order.STATUS_ACCEPTED, Order.STATUS_WAITING, Order.STATUS_RESERVED):
-            for changed in (reservation, order):
+            for changed in (reservation, express, order):
                 changed.status = status
                 changed.save()
-        self.assertEqual((mail.apply_async_on_commit.call_count, post.apply_async_on_commit.call_count), (2, 2))
+        self.assertEqual((mail.apply_async_on_commit.call_count, post.apply_async_on_commit.call_count), (3, 2))
 
     @mock.patch('shop.signals.notify_user_order_delivered_shop')
     def test_customer_hears_the_reservation_is_ready_to_pick_up_once(self, ready):

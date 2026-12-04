@@ -38,6 +38,8 @@ from .act import *  # NOQA
 from .act import __all__ as act_all
 from .serial import *  # NOQA
 from .serial import __all__ as serial_all
+from .staff_notification import *  # NOQA
+from .staff_notification import __all__ as staff_notification_all
 
 __all__ = [
     *user_all,
@@ -59,5 +61,6 @@ __all__ = [
     *order_all,
     *act_all,
     *serial_all,
+    *staff_notification_all,
     *store_all
 ]

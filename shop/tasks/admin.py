@@ -31,7 +31,10 @@ def new_order_title(order):
 
 @shared_task(name='shop.tasks.notify_manager', autoretry_for=(Exception,), default_retry_delay=60, retry_backoff=True)
 def notify_manager(order_id):
-    """ Mails the new order or reservation to the managers of its site, or of the main site when it has none """
+    """
+    Mails the new order or reservation to the managers of its site, or of the main site when it has none, when
+    StaffNotification says so (shop/signals.py)
+    """
     order = existing_order(order_id)
     if order is None:
         return
@@ -92,9 +95,9 @@ def post_to_staff(task, text, chat=None, retry_for=TELEGRAM_RETRY_FOR, parse_htm
 
 
 @shared_task(name='shop.tasks.notify_staff', **TELEGRAM_TASK)
-def notify_staff(self, text):
-    """ Posts the text to the staff channel in Telegram """
-    return post_to_staff(self, text)
+def notify_staff(self, text, chat=None):
+    """ Posts the text to the staff channel in Telegram, or to another chat """
+    return post_to_staff(self, text, chat)
 
 
 @shared_task(name='shop.tasks.notify_alerts', bind=True, max_retries=None,
@@ -122,17 +125,23 @@ def notify_health(notices, raised):
     """
     Tells the managers about problems that shop/health.py raised, or about their end: by mail to the managers of the
     channels (of the main site for checks without an integration, none for the system's), and in the staff channel
-    through notify_staff, so that a Telegram failure never repeats the mail
+    through notify_staff, so that a Telegram failure never repeats the mail. The channels are those checked for
+    health notices, or the alerts channel, see health.routes().
     """
     notice = health.render_notice(notices, raised)
-    if notice.recipients:
-        send_mail(notice.subject, notice.mail, config.sw_email_from, notice.recipients)
-    notify_staff.delay(notice.telegram)
+    recipients, chat = health.routes(notice)
+    if recipients:
+        send_mail(notice.subject, notice.mail, config.sw_email_from, recipients)
+    if chat is not None:
+        notify_staff.delay(notice.telegram, chat)
 
 
 @shared_task(name='shop.tasks.notify_manager_telegram', **TELEGRAM_TASK)
 def notify_manager_telegram(self, order_id):
-    """ Posts a new order or reservation to the staff channel: its number, site (unless the main one), total and admin link """
+    """
+    Posts a new order or reservation to the staff channel, when StaffNotification says so (shop/signals.py): its
+    number, site (unless the main one), total and admin link
+    """
     order = existing_order(order_id, Order.objects.select_related('site'))
     if order is None:
         return None
@@ -147,7 +156,11 @@ def notify_manager_telegram(self, order_id):
 
 @shared_task(name='shop.tasks.notify_manager_sms', autoretry_for=(Exception,), default_retry_delay=60, retry_backoff=True)
 def notify_manager_sms(order_id, phone):
-    return send_sms(phone, "Новый заказ №%s" % order_id)
+    """ Texts a manager's phone the number of a new order or reservation """
+    order = existing_order(order_id)
+    if order is None:
+        return None
+    return send_sms(phone, f'{new_order_title(order)} №{order_id}')
 
 
 @shared_task(name='shop.tasks.notify_review_posted', autoretry_for=(Exception,), default_retry_delay=60, retry_backoff=True)
