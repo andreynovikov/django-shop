@@ -4,7 +4,7 @@ from decimal import Decimal, ROUND_UP, ROUND_DOWN, ROUND_HALF_EVEN
 
 from django.contrib.sites.models import Site
 from django.db import models
-from django.db.models import Index
+from django.db.models import Index, Q
 from django.db.models.functions import Upper
 from django.utils import timezone
 from django.utils.formats import date_format
@@ -168,6 +168,8 @@ class Order(models.Model):
     # as Idempotency-Key gets this order back instead of a second one, see OrderViewSet.create()
     basket_checkout_key = models.CharField(max_length=40, unique=True, null=True, blank=True, editable=False)
     integration = models.ForeignKey(Integration, verbose_name='интеграция', blank=True, null=True, on_delete=models.PROTECT)
+    # The integration's own number of the order: Ozon's posting number, Sber's shipment id, WB's and Yandex Market's order id
+    integration_number = models.CharField('номер в интеграции', max_length=50, blank=True, db_index=True)
     payment = models.SmallIntegerField('оплата', choices=PAYMENT_CHOICES, default=PAYMENT_UNKNOWN)
     paid = models.BooleanField('оплачен', default=False)
     manager = models.ForeignKey(Manager, verbose_name='менеджер', blank=True, null=True, on_delete=models.SET_NULL)
@@ -278,6 +280,14 @@ class Order(models.Model):
     @property
     def has_fiscal(self):
         return self.meta and 'fiscalInfo' in self.meta
+
+    @staticmethod
+    def integration_number_q(number):
+        """
+        The orders with the integration's number. Orders that the code before integration_number registered have it
+        only in delivery_tracking_number: the fallback goes once migration 0291 has moved their numbers.
+        """
+        return Q(integration_number=number) | Q(integration_number='', delivery_tracking_number=number)
 
     @staticmethod
     def register(basket, **kwargs):

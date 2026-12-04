@@ -14,7 +14,7 @@
             {% for order in orders %}
             <tr class="order-header">
                 <td class="order-title">{{ order.title }}</td>
-                <td class="tracking-number" colspan="4">{{ order.delivery_tracking_number }}</td>
+                <td class="tracking-number" colspan="4">{{ order.integration_number|default:order.delivery_tracking_number }}</td>
             </tr>
             {% for item in order.items.all %}
             <tr class="order-item">

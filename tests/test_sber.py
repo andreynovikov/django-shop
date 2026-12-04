@@ -80,7 +80,7 @@ class OrderTaskTests(TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         buyer = ShopUser.objects.create(phone='+79161234567')
-        self.order = Order.objects.create(user=buyer, site=Site.objects.get_current(), delivery_tracking_number='S1',
+        self.order = Order.objects.create(user=buyer, site=Site.objects.get_current(), integration_number='S1',
                                           delivery_info='Курьер')
 
     def test_refused_call_waits_for_the_lock(self):

@@ -116,7 +116,9 @@ def _register_posting(integration, posting, session):
 
     basket.save()
 
-    fields = {'integration': integration, 'delivery_tracking_number': posting['posting_number']}
+    # delivery_tracking_number too, for the code before integration_number during the deploy, until migration 0291
+    number = posting['posting_number']
+    fields = {'integration': integration, 'integration_number': number, 'delivery_tracking_number': number}
     if posting.get('is_express'):
         fields['delivery'] = Order.DELIVERY_EXPRESS
     if posting.get('shipment_date'):
@@ -166,7 +168,7 @@ def _sync_posting(integration, posting, session, *, reconcile):
         list(ozon_integrations.select_for_update(no_key=True).order_by('pk').values_list('pk', flat=True))
         # Posting numbers are unique on Ozon, so the posting may already be the order of another integration.
         order = (Order.objects.select_for_update().order_by('pk')
-                 .filter(integration__in=ozon_integrations, delivery_tracking_number=posting_number).first())
+                 .filter(Order.integration_number_q(posting_number), integration__in=ozon_integrations).first())
         if order is not None and order.integration_id != integration.pk:
             logger.warning('Ozon posting %s of integration %s is already order %s of integration %s',
                            posting_number, integration.pk, order.pk, order.integration_id)

@@ -33,7 +33,7 @@ class TaskFailure(Exception):
 @shared_task(bind=True, autoretry_for=(OSError, django.db.Error, json.decoder.JSONDecodeError), retry_backoff=3, retry_jitter=False)
 def confirm_sber_order(self, order_id):
     order = Order.objects.get(id=order_id)
-    sber_order = order.delivery_tracking_number
+    sber_order = order.integration_number or order.delivery_tracking_number
     if not sber_order:
         raise TaskFailure('Order {} does not have sber order number'.format(order_id))
 
@@ -81,7 +81,7 @@ def confirm_sber_order(self, order_id):
 @shared_task(bind=True, autoretry_for=(OSError, django.db.Error, json.decoder.JSONDecodeError), retry_backoff=3, retry_jitter=False)
 def reject_sber_order(self, order_id):
     order = Order.objects.get(id=order_id)
-    sber_order = order.delivery_tracking_number
+    sber_order = order.integration_number or order.delivery_tracking_number
     if not sber_order:
         raise TaskFailure('Order {} does not have sber order number'.format(order_id))
 
@@ -132,7 +132,7 @@ def reject_sber_order(self, order_id):
 @shared_task(bind=True, autoretry_for=(OSError, django.db.Error, json.decoder.JSONDecodeError), retry_backoff=3, retry_jitter=False)
 def notify_sber_order_packed(self, order_id):
     order = Order.objects.get(id=order_id)
-    sber_order = order.delivery_tracking_number
+    sber_order = order.integration_number or order.delivery_tracking_number
     if not sber_order:
         raise TaskFailure('Order {} does not have sber order number'.format(order_id))
 
@@ -186,7 +186,7 @@ def notify_sber_order_packed(self, order_id):
 @shared_task(bind=True, autoretry_for=(OSError, django.db.Error, json.decoder.JSONDecodeError), retry_backoff=3, retry_jitter=False)
 def notify_sber_order_shipped(self, order_id):
     order = Order.objects.get(id=order_id)
-    sber_order = order.delivery_tracking_number
+    sber_order = order.integration_number or order.delivery_tracking_number
     if not sber_order:
         raise TaskFailure('Order {} does not have sber order number'.format(order_id))
 
@@ -238,7 +238,7 @@ def notify_sber_order_shipped(self, order_id):
 @shared_task(bind=True, autoretry_for=(OSError, django.db.Error, json.decoder.JSONDecodeError), retry_backoff=3, retry_jitter=False)
 def get_sber_order_details(self, order_id):
     order = Order.objects.get(id=order_id)
-    sber_order = order.delivery_tracking_number
+    sber_order = order.integration_number or order.delivery_tracking_number
     if not sber_order:
         raise TaskFailure('Order {} does not have sber order number'.format(order_id))
 

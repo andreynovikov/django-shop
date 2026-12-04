@@ -33,7 +33,7 @@
 <tr>
 <td align="center">{{ forloop.counter }}</td>
 <td>{{ order.id }}</td>
-<td>{{ order.delivery_tracking_number }}</td>
+<td>{{ order.integration_number|default:order.delivery_tracking_number }}</td>
 <td align="right">{{ order.total }}</td>
 <td align="center">{{ order.weight }}</td>
 <td align="center">{{ order.boxes.all|length }}</td>

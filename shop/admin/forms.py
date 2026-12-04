@@ -21,7 +21,7 @@ from shop.tasks.stocks import import1c
 from shop.tidy import tidy_html5
 
 from .widgets import PhoneWidget, ReadOnlyInput, DisablePluralText, OrderItemTotalText, \
-    OrderItemProductLink, ListTextWidget, DeliveryTrackingNumberWidget
+    OrderItemProductLink, ListTextWidget, LockedTextInputWidget
 
 
 class CategoryAdminForm(forms.ModelForm):
@@ -356,24 +356,15 @@ class OrderAdminForm(ChangedFieldsFormMixin, forms.ModelForm):
         super(OrderAdminForm, self).__init__(*args, **kwargs)
         if 'integration' in self.fields:
             self.fields['integration'].queryset = self.fields['integration'].queryset.select_related('target_site')
-        try:
-            instance = kwargs['instance']
+        instance = kwargs.get('instance')
+        if 'buyer' in self.fields:
             self.fields['buyer'].queryset = Contractor.objects.filter(is_seller=False)
+        if 'seller' in self.fields:
             self.fields['seller'].queryset = Contractor.objects.filter(is_seller=True)
-
-            if instance.integration and instance.integration.uses_api and instance.integration.settings:
-                utm_source = instance.integration.utm_source
-                if instance.integration.settings:
-                    ym_campaign = instance.integration.settings.get('ym_campaign', '')
-                else:
-                    ym_campaign = ''
-            else:
-                utm_source = ''
-                ym_campaign = ''
-
-            self.fields['delivery_tracking_number'].widget = DeliveryTrackingNumberWidget(instance.id, utm_source, ym_campaign)
-        except (KeyError, AttributeError):
-            pass
+        if 'integration_number' in self.fields:
+            # The number links the order to the integration's own: changing it by accident would break the link
+            locked = bool(instance and instance.integration and instance.integration.uses_api)
+            self.fields['integration_number'].widget = LockedTextInputWidget(locked=locked)
 
     def clean_store(self):
         store = self.cleaned_data.get('store', None)

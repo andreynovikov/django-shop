@@ -84,42 +84,24 @@ class PhoneWidget(TextInput):
         )
 
 
-class DeliveryTrackingNumberWidget(TextInput):
-    def __init__(self, order_id, utm_source, ym_campaign, attrs=None):
-        self.order_id = order_id
-        self.utm_source = utm_source
-        self.ym_campaign = ym_campaign
-        super(DeliveryTrackingNumberWidget, self).__init__(attrs)
+class LockedTextInputWidget(TextInput):
+    """
+    Text input that, while locked and holding a value, is read-only until the button next to it unlocks it. The lock
+    is only in the page: it guards against changing the value by accident, and the form takes any value posted.
+    """
+    def __init__(self, attrs=None, locked=True):
+        self.locked = locked
+        super().__init__(attrs)
+
+    class Media:
+        js = ['js/locked-text-input.js']
 
     def render(self, name, value, attrs=None, renderer=None):
-        final_attrs = self.build_attrs(attrs)
-        # Use provided id or generate hex to avoid collisions in document
-        id = final_attrs.get('id', uuid.uuid4().hex)
-        output = None
-        if value:
-            popup = None
-            if self.utm_source == 'ozon':
-                popup = 'https://seller.ozon.ru/app/postings/fbs/?postingDetails={postingId}'.format(postingId=quote(value))
-            elif self.ym_campaign:
-                popup = 'https://partner.market.yandex.ru/supplier/{campaignId}/orders/{orderId}?id={campaignId}'.format(campaignId=self.ym_campaign, orderId=quote(value))
-
-            if popup:
-                link_class = ''
-                final_attrs = self.build_attrs(attrs, extra_attrs={'name': name, 'value': value, 'type': 'hidden'})
-                # final_attrs['value'] = force_str(self.format_value(value))
-                # final_attrs['type'] = 'hidden'
-                output = [format_html('<input{} />№{}', flatatt(final_attrs), value)]
-                output.append('''<a class="button%(link_class)s" style="display: inline-block; margin-left: 7px"
-                              id="%(id)s_create_link" href="%(popup)s"><i class="ti ti-pencil"></i></a>''' % escaped(
-                    id=id,
-                    popup=popup,
-                    link_class=link_class
-                ))
-
-        if output is None:
-            output = [super(DeliveryTrackingNumberWidget, self).render(name, value, attrs, renderer)]
-
-        return mark_safe(''.join(output))
+        if not self.locked or value in (None, ''):
+            return super().render(name, value, attrs, renderer)
+        rendered_widget = super().render(name, value, {**(attrs or {}), 'readonly': True}, renderer)
+        return format_html('{}<button type="button" class="button locked-text-input-unlock" title="Разблокировать для изменения" '
+                           'style="margin-left: 7px"><i class="ti ti-lock"></i></button>', rendered_widget)
 
 
 class ImageWidget(widgets.AdminFileWidget):

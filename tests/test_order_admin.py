@@ -460,6 +460,17 @@ class ListTests(Base):
         for order in unmarked:
             self.assertIn(f'<span style="white-space:nowrap"><b>{order.title}</b>', html)
 
+    def test_comments_show_the_integrations_number_and_the_tracking_number(self):
+        self.order(integration=self.integration, integration_number='789', delivery_tracking_number='TRACK1')
+        self.order(delivery_tracking_number='TRACK2')
+        # until migration 0291 integration orders have their number in delivery_tracking_number too
+        self.order(integration=self.integration, integration_number='790', delivery_tracking_number='790')
+        html = self.changelist().content.decode()
+        self.assertIn('<span class="sw-c" style="--c: #2121ba">№789</span> <span class="sw-c" style="--c: #21baba">TRACK1</span>', html)
+        self.assertIn('<span class="sw-c" style="--c: #21baba">TRACK2</span>', html)
+        self.assertIn('№790</span>', html)
+        self.assertNotIn('>790</span>', html)
+
     def test_customer_data_is_escaped(self):
         self.order(name='<script>alert(1)</script>', delivery_info='"Доставка" <b>')
         html = self.changelist().content.decode()
@@ -751,6 +762,58 @@ class LockTests(Base):
         self.assertIsNone(other.lock_holder)
         html = self.admin.changelist_view(self.request(query={})).render().content.decode()
         self.assertEqual(html.count('ti-lock'), 1)
+
+
+class IntegrationNumberTests(Base):
+    """ The integration's number of an order in its form: locked for an integration with an API, until unlocked """
+
+    def setUp(self):
+        super().setUp()
+        Contractor.objects.filter(pk=self.seller.pk).update(is_seller=True)  # else the form can't show it
+        mock.patch('sewingworld.notifications.publish').start()
+        self.addCleanup(mock.patch.stopall)
+        self.market = Integration.objects.create(name='Маркет', utm_source='market', source_site=self.site,
+                                                 target_site=self.site, uses_api=True, admin_user_fields=['name'])
+
+    def open(self, order):
+        """ The order's page, the inputs of its numbers and what its form posts """
+        html = self.admin.change_view(self.request(query={}), str(order.pk)).render().content.decode()
+        form = FormData('order_form')
+        form.feed(html)
+        inputs = {name: html[html.index(f'name="{name}"'):].split('>', 2)[:2]
+                  for name in ('integration_number', 'delivery_tracking_number') if f'name="{name}"' in html}
+        return html, inputs, form.data
+
+    def test_number_of_an_integration_with_an_api_is_locked(self):
+        order = self.order(integration=self.market, integration_number='789', delivery_tracking_number='TRACK1')
+        html, inputs, data = self.open(order)
+        number, button = inputs['integration_number']
+        self.assertIn('readonly', number)
+        self.assertIn('class="button locked-text-input-unlock"', button)
+        tracking, after = inputs['delivery_tracking_number']
+        self.assertNotIn('readonly', tracking)
+        self.assertNotIn('locked-text-input-unlock', after)
+        self.assertIn('js/locked-text-input.js', html)
+
+        # a read-only input is posted as it is
+        self.assertEqual(data['integration_number'], ['789'])
+        response = self.admin.change_view(self.request({**data, '_continue': 'yes', 'integration_number': ['790']}), str(order.pk))
+        self.assertEqual(response.status_code, 302)
+        order.refresh_from_db()
+        self.assertEqual((order.integration_number, order.delivery_tracking_number), ('790', 'TRACK1'))
+
+    def test_empty_number_or_one_of_an_integration_without_an_api_is_not_locked(self):
+        other = Integration.objects.create(name='Другая', utm_source='other', source_site=self.site, target_site=self.site)
+        for order in (self.order(integration=self.market), self.order(integration=other, integration_number='789')):
+            with self.subTest(integration=order.integration.utm_source):
+                html, inputs, _ = self.open(order)
+                number, after = inputs['integration_number']
+                self.assertNotIn('readonly', number)
+                self.assertNotIn('locked-text-input-unlock', html)
+
+    def test_orders_without_an_integration_have_only_the_tracking_number(self):
+        _, inputs, _ = self.open(self.order(delivery_tracking_number='TRACK1'))
+        self.assertEqual(list(inputs), ['delivery_tracking_number'])
 
 
 class ReservationTests(Base):

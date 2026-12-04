@@ -2,7 +2,7 @@
 Notifications that SberMegaMarket sends about its orders, with basic auth (SBER_MARKET_AUTH_USER and
 SBER_MARKET_AUTH_PASSWORD in .env, see settings/integrations.py).
 Each shipment of a new order becomes an order of the 'sber' integration, with the shipment id in
-delivery_tracking_number.
+integration_number.
 """
 import base64
 import hmac
@@ -65,7 +65,7 @@ def register_shipment(request, integration, shipment):
     shipment_id = shipment.get('shipmentId', None)
     # Sber repeats a notification whose answer it didn't get
     if shipment_id:
-        order = Order.objects.filter(integration__utm_source='sber', delivery_tracking_number=shipment_id).first()
+        order = Order.objects.filter(Order.integration_number_q(shipment_id), integration__utm_source='sber').first()
         if order is not None:
             logger.info('Shipment %s is already order %s', shipment_id, order.id)
             return order
@@ -87,7 +87,9 @@ def register_shipment(request, integration, shipment):
 
     kwargs = {
         'integration': integration,
-        'delivery_tracking_number': shipment_id
+        'integration_number': shipment_id,
+        # for the code before integration_number during the deploy, until migration 0291
+        'delivery_tracking_number': shipment_id,
     }
     order = Order.register(basket, **kwargs)
 
@@ -124,8 +126,8 @@ def register_shipment(request, integration, shipment):
 def cancel_shipment(shipment):
     """ The order of a shipment that Sber cancelled, in whole or in part, with an alert for the managers """
     shipment_id = shipment.get('shipmentId', None)
-    # Other marketplaces' orders keep their own numbers in delivery_tracking_number
-    order = Order.objects.get(integration__utm_source='sber', delivery_tracking_number=shipment_id)
+    # Other marketplaces' orders keep their own numbers in integration_number
+    order = Order.objects.get(Order.integration_number_q(shipment_id), integration__utm_source='sber')
     deleted_items = []
     # Sber can cancel individual items without canceling the shipment.
     for sber_item in shipment.get('items', []):

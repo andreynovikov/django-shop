@@ -109,22 +109,24 @@ class OzonTests(TestCase):
         self.expect_postings([standard], cursor='next/+page')
         self.assertEqual(self.poll(), 2)
 
-        order = Order.objects.get(integration=self.integration, delivery_tracking_number='123-1-1')
+        order = Order.objects.get(integration=self.integration, integration_number='123-1-1')
         self.assertEqual((order.user, order.site, order.delivery), (self.user, self.integration.source_site, Order.DELIVERY_EXPRESS))
         self.assertEqual((order.delivery_dispatch_date, order.delivery_handing_date), (date(2026, 11, 26), date(2026, 11, 29)))
         self.assertEqual((order.city, order.address, order.meta['barcode']), ('Москва', 'Центральный округ, Москва', 'BARCODE'))
         line = order.items.get()
         self.assertEqual((line.product, line.quantity, line.val_discount), (self.product, 2, Decimal('149.50')))
 
-        other = Order.objects.get(integration=self.integration, delivery_tracking_number='123-1-2')
+        other = Order.objects.get(integration=self.integration, integration_number='123-1-2')
         self.assertEqual(other.delivery, Order.DELIVERY_UNKNOWN)
+        # for the code before integration_number during the deploy, until migration 0291
+        self.assertEqual(other.delivery_tracking_number, '123-1-2')
         self.assertEqual(Basket.objects.filter(secondary=True).count(), 2)
 
     def test_updates_existing_posting_metadata_without_duplicating_items(self):
         remote = posting('123-1-1', scanit='before')
         self.expect_postings([remote])
         self.assertEqual(self.poll(), 1)
-        order = Order.objects.get(integration=self.integration, delivery_tracking_number='123-1-1')
+        order = Order.objects.get(integration=self.integration, integration_number='123-1-1')
         line = order.items.get()
         order.meta['staff_note'] = 'keep'
         order.save(update_fields=['meta'])
@@ -175,7 +177,7 @@ class OzonTests(TestCase):
             self.assertEqual(tasks.get_integration_unfulfilled_orders.run('ozon_rfbs', target_site_id=rfbs.target_site_id), 1)
 
         self.assertEqual(
-            sorted(Order.objects.values_list('delivery_tracking_number', 'integration__utm_source')),
+            sorted(Order.objects.values_list('integration_number', 'integration__utm_source')),
             [('123-1-1', 'ozon'), ('123-2-1', 'ozon_rfbs')],
         )
 
@@ -211,7 +213,7 @@ class OzonTests(TestCase):
             analytics_data={'city': 'Москва', 'delivery_date_end': '2026-11-29T12:00:00Z'},
         )
         self.assertTrue(self.sync(number))
-        order = Order.objects.get(integration=self.integration, delivery_tracking_number=number)
+        order = Order.objects.get(integration=self.integration, integration_number=number)
         line = order.items.get()
         self.assertEqual((line.product, line.quantity, line.val_discount), (self.product, 2, Decimal('149.50')))
         self.assertEqual((order.delivery, order.meta['barcode']), (Order.DELIVERY_EXPRESS, 'BARCODE'))
@@ -250,15 +252,15 @@ class OzonTests(TestCase):
         first, second, unknown = '123-1-1', '123-1-2', '123-1-3'
         self.expect_postings([posting(first), posting(second)], reconcile=True)
         self.assertEqual(self.poll(), 2)
-        collecting = Order.objects.get(delivery_tracking_number=second)
+        collecting = Order.objects.get(integration_number=second)
         collecting.status = Order.STATUS_COLLECTING
         collecting.alert = 'Существующее предупреждение'
         collecting.save(update_fields=['status', 'alert'])
 
         self.expect_postings([posting(first, status='cancelled'), posting(unknown, status='cancelled')], reconcile=True)
         self.assertEqual(self.poll(), 1)
-        self.assertEqual(Order.objects.get(delivery_tracking_number=first).status, Order.STATUS_CANCELED)
-        self.assertFalse(Order.objects.filter(delivery_tracking_number=unknown).exists())
+        self.assertEqual(Order.objects.get(integration_number=first).status, Order.STATUS_CANCELED)
+        self.assertFalse(Order.objects.filter(integration_number=unknown).exists())
 
         for status in ('cancelled', 'cancelled', 'sent_by_seller'):
             self.expect_posting_detail(second, status=status)

@@ -249,7 +249,7 @@ def _item_discount(product, site, data):
 def _import_order(integration, data):
     order_number = str(data['orderId'])
     with transaction.atomic():
-        if Order.objects.filter(integration=integration, delivery_tracking_number=order_number).exists():
+        if Order.objects.filter(Order.integration_number_q(order_number), integration=integration).exists():
             return False
 
         # Order.register() takes the buyer from the basket's session: the service user of Market orders
@@ -292,7 +292,9 @@ def _import_order(integration, data):
             alert = f'Яндекс Маркет: не удалось добавить товары: {missing}'
             logger.warning('Yandex.Market order %s has unresolved order items: %s', order_number, missing)
         order = Order.register(
-            basket, integration=integration, delivery_tracking_number=order_number, paid=_is_prepaid(data),
+            # delivery_tracking_number too, for the code before integration_number during the deploy, until migration 0291
+            basket, integration=integration, integration_number=order_number, delivery_tracking_number=order_number,
+            paid=_is_prepaid(data),
             comment=data.get('notes') or '', alert=alert[:255],
         )
         fields = _delivery_fields(data)
@@ -321,7 +323,7 @@ def _cancellation_fields(order, substatus):
 def _sync_order(integration, data):
     with transaction.atomic():
         try:
-            order = Order.objects.select_for_update().get(integration=integration, delivery_tracking_number=str(data['orderId']))
+            order = Order.objects.select_for_update().get(Order.integration_number_q(str(data['orderId'])), integration=integration)
         except Order.DoesNotExist:
             return False
         except Order.MultipleObjectsReturned:
@@ -369,8 +371,8 @@ def get_integration_orders(self, account, target_site_id=None):
         with monitor(integration, self.name):
             campaign_id, business_id = _campaign_ids(integration)
             open_numbers = Order.objects.filter(integration=integration).exclude(status__in=CLOSED_STATUSES).order_by()
-            open_ids = sorted({order_id for number in open_numbers.values_list('delivery_tracking_number', flat=True)
-                               if (order_id := _positive_id(number)) is not None})
+            open_ids = sorted({order_id for number, legacy in open_numbers.values_list('integration_number', 'delivery_tracking_number')
+                               if (order_id := _positive_id(number or legacy)) is not None})
             changed = 0
             for order_ids in batched(open_ids, 50):
                 requested = set(order_ids)
@@ -483,7 +485,7 @@ def notify_order_status(self, order_id, status, substatus):
             return None
 
         try:
-            market_id = _positive_id(order.delivery_tracking_number)
+            market_id = _positive_id(order.integration_number or order.delivery_tracking_number)
             if market_id is None:
                 raise PackingFailure('В заказе не указан номер заказа Яндекс Маркета')
             with monitor(integration, self.name):
@@ -524,7 +526,7 @@ def _send_ready(integration, order, market_id, status, substatus):
 
 def get_order_details(order_id):
     order = Order.objects.get(id=order_id)
-    market_order = order.delivery_tracking_number
+    market_order = order.integration_number or order.delivery_tracking_number
     if not market_order:
         raise TaskFailure('Order {} does not have a Yandex.Market order number'.format(order_id))
 
@@ -552,7 +554,7 @@ def get_order_details(order_id):
 
 def get_labels_data(order_id):
     order = Order.objects.get(id=order_id)
-    market_order = order.delivery_tracking_number
+    market_order = order.integration_number or order.delivery_tracking_number
     if not market_order:
         raise TaskFailure('Order {} does not have a Yandex.Market order number'.format(order_id))
 

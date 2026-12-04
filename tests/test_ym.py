@@ -111,7 +111,7 @@ class YandexMarketOrderTests(TestCase):
     def local_order(self, market_id=789, status=Order.STATUS_NEW, **fields):
         return Order.objects.create(
             site=self.integration.source_site, integration=self.integration, user=self.user,
-            delivery_tracking_number=str(market_id), status=status, **fields,
+            integration_number=str(market_id), status=status, **fields,
         )
 
     def send_ready(self, order):
@@ -152,9 +152,26 @@ class YandexMarketOrderTests(TestCase):
         self.expect_orders([remote], AWAITING_PACKING)
         self.assertEqual(self.poll(), 0)
 
-        order = Order.objects.get(integration=self.integration, delivery_tracking_number='789')
+        order = Order.objects.get(integration=self.integration, integration_number='789')
         self.assertEqual((order.status, order.items.get().product), (Order.STATUS_NEW, self.product))
         self.assertEqual(Basket.objects.filter(secondary=True).count(), 1)
+        # for the code before integration_number during the deploy, until migration 0291
+        self.assertEqual(order.delivery_tracking_number, '789')
+
+    def test_finds_orders_with_the_number_only_in_the_tracking_number(self):
+        # Orders that the code before integration_number registered, until migration 0291
+        self.integration.settings['notifications'] = True
+        self.integration.save(update_fields=['settings'])
+        order = self.local_order('', delivery_tracking_number='789')
+        self.expect_campaign()
+        self.expect_orders([market_order(items=[item('machine', 10)])], {'orderIds': [789]})
+        sync_integration_order.run(self.integration.pk, 123, 789)
+        self.assertEqual(list(Order.objects.all()), [order])
+
+        self.expect_campaign()
+        self.expect_orders([], {'orderIds': [789]})
+        self.expect_orders([], AWAITING_PACKING)
+        self.assertEqual(self.poll(), 0)
 
     def test_notification_sync_uses_current_market_status_and_detects_campaign_change(self):
         self.integration.settings['notifications'] = True
@@ -167,7 +184,7 @@ class YandexMarketOrderTests(TestCase):
         self.assertTrue(sync_integration_order.run(self.integration.pk, 123, 789))
         order.refresh_from_db()
         self.assertEqual(order.status, Order.STATUS_CANCELED)
-        self.assertFalse(Order.objects.filter(delivery_tracking_number='790').exists())
+        self.assertFalse(Order.objects.filter(integration_number='790').exists())
 
     def test_notification_retries_when_polling_holds_the_import_lock(self):
         self.integration.settings['notifications'] = True
@@ -203,7 +220,7 @@ class YandexMarketOrderTests(TestCase):
         with self.assertLogs('ym', 'WARNING'):
             self.assertEqual(self.poll(), 2)
 
-        order = Order.objects.get(integration=self.integration, delivery_tracking_number='789')
+        order = Order.objects.get(integration=self.integration, integration_number='789')
         self.assertEqual((order.status, order.paid, order.user, order.site),
                          (Order.STATUS_NEW, True, self.user, self.integration.source_site))
         self.assertEqual((order.city, order.address, order.comment), ('Москва', 'Москва, Россия', 'Комментарий'))
@@ -212,7 +229,7 @@ class YandexMarketOrderTests(TestCase):
         self.assertIn('missing', order.alert)
         line = order.items.get()
         self.assertEqual((line.product, line.quantity, line.val_discount), (self.product, 2, Decimal('150.50')))
-        self.assertEqual(Order.objects.get(integration=self.integration, delivery_tracking_number='790').items.get().val_discount, 0)
+        self.assertEqual(Order.objects.get(integration=self.integration, integration_number='790').items.get().val_discount, 0)
 
         # Market's shipment date doesn't override the dispatch date set by a manager
         order.delivery_dispatch_date = date(2026, 11, 28)
@@ -292,7 +309,7 @@ class YandexMarketOrderTests(TestCase):
 
     def test_batches_tracked_orders_and_ignores_nonnumeric_numbers(self):
         Order.objects.bulk_create(
-            Order(site=self.integration.source_site, integration=self.integration, user=self.user, delivery_tracking_number=str(number))
+            Order(site=self.integration.source_site, integration=self.integration, user=self.user, integration_number=str(number))
             for number in range(1, 52)
         )
         self.local_order('local-only')

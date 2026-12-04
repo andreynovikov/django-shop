@@ -159,9 +159,10 @@ class OrderAdmin(admin.ModelAdmin):
         comment = []
         if obj.alert:
             comment.append(format_html('<span style="color: var(--error-fg)">{}</span><br/>', obj.alert))
-        if obj.integration and obj.integration.uses_api:
-            comment.append(format_html('<span class="sw-c" style="--c: #2121ba">№{}</span> ', obj.delivery_tracking_number))
-        elif obj.delivery_tracking_number:
+        if obj.integration_number:
+            comment.append(format_html('<span class="sw-c" style="--c: #2121ba">№{}</span> ', obj.integration_number))
+        # Until migration 0291 integration orders keep their number in delivery_tracking_number too
+        if obj.delivery_tracking_number and obj.delivery_tracking_number != obj.integration_number:
             comment.append(format_html('<span class="sw-c" style="--c: #21baba">{}</span> ', obj.delivery_tracking_number))
         comment.append(format_html('{}<br/><em>{}</em>', obj.delivery_info, obj.manager_comment))
         return join_html(comment)
@@ -290,7 +291,7 @@ class OrderAdmin(admin.ModelAdmin):
                    ('seller', RelatedDropdownFilter), ('payment', ChoicesDropdownFilter), ('paid', BooleanDropdownFilter), OrderDeliveryListFilter,
                    ('delivery_dispatch_date', FutureDateRangeFilter), ('delivery_handing_date', FutureDateRangeFilter),
                    ('manager', RelatedDropdownFilter), ('courier', RelatedDropdownFilter), OrderOwnerFilter]  # , ('owner', RelatedDropdownFilter)]
-    search_fields = ['id', 'name', 'phone', 'email', 'address', 'city', 'comment', 'manager_comment', 'delivery_tracking_number',
+    search_fields = ['id', 'name', 'phone', 'email', 'address', 'city', 'comment', 'manager_comment', 'integration_number', 'delivery_tracking_number',
                      'delivery_info', 'user__name', 'user__phone', 'user__email', 'user__address', 'user__postcode',
                      'item__serial_number']
     inlines = [OrderItemInline, BoxInline]
@@ -318,6 +319,8 @@ class OrderAdmin(admin.ModelAdmin):
             ('1С', {'fields': (('buyer', 'seller'), ('wirehouse', 'wiring_date'))}),
             ('Покупатель', {'fields': []})
         )
+        if obj and obj.integration:
+            fieldsets[0][1]['fields'][3].insert(0, 'integration_number')
         if obj and obj.integration and obj.integration.uses_api:
             fieldsets[0][1]['fields'][0][2] = 'integration'
             fieldsets[2][1]['fields'].extend(obj.integration.admin_user_fields)
