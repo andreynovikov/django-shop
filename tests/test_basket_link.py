@@ -9,6 +9,7 @@ from django.contrib.sites.models import Site
 from django.core import signing
 from django.test import TestCase, override_settings
 
+from sewingworld.models import SiteProfile
 from shop.tasks import user_interaction
 from shop.models import Basket
 
@@ -96,25 +97,30 @@ class ClearTests(Base):
 
 @override_settings(UNISENDER_KEY='', UNISENDER_ABANDONED_BASKET_LIST='')
 class NoticeTests(Base):
-    def test_links_lead_to_the_storefront_pages(self):
+    def test_links_lead_to_the_pages_of_the_baskets_storefront(self):
         add_products(1, 2)
+        other = Site.objects.create(domain='janome.example', name='Janome')
+        SiteProfile.objects.create(site=other, title='Janome', frontend_key='other-key')
         session = SessionStore()
         session.create()
-        basket = Basket.objects.create(site=self.site, session_id=session.session_key)
+        basket = Basket.objects.create(site=other, session_id=session.session_key)
         basket.items.create(product_id=1, quantity=2)
         basket.items.create(product_id=2, quantity=1)
         with mock.patch('shop.tasks.user_interaction.Unisender') as unisender, \
-                mock.patch('shop.tasks.user_interaction.config', new=mock.Mock(sw_email_unisender='shop@example.com')), \
-                mock.patch('shop.tasks.user_interaction.get_default_site', return_value=Site(domain='www.example.com')):
+                mock.patch('shop.tasks.user_interaction.config', new=mock.Mock(sw_email_unisender='shop@example.com')):
             unisender.return_value.errorMessage = None
             unisender.return_value.sendEmail.return_value = {'result': [{'index': 0, 'id': 'sent'}]}
             user_interaction.notify_abandoned_basket(basket.id, 'buyer@example.com', '')
-        html = unisender.return_value.sendEmail.call_args.args[4]
-        self.assertIn('https://www.example.com/shop/basket/restore/1*2,2*1/?utm_source=email', html)
+        sender, html = (unisender.return_value.sendEmail.call_args.args[i] for i in (1, 4))
+        self.assertEqual(sender, 'Janome')
+        self.assertIn('https://janome.example/shop/basket/restore/1*2,2*1/?utm_source=email', html)
         sign = signing.Signer().sign(basket.id)
-        self.assertIn(f'https://www.example.com/shop/basket/clear/{sign}/?utm_source=email', html)
+        self.assertIn(f'https://janome.example/shop/basket/clear/{sign}/?utm_source=email', html)
+        self.assertIn('<a href="https://janome.example">Janome</a>', html)
 
-        # What the pages send
+        # What the pages of that storefront send
         basket.delete()
+        self.client = StorefrontClient(headers={'X-Frontend-Key': 'other-key'})
         self.restore('1*2,2*1', utm_source='email')
-        self.assertEqual(Basket.objects.get().items.count(), 2)
+        restored = Basket.objects.get()
+        self.assertEqual((restored.site, restored.items.count()), (other, 2))

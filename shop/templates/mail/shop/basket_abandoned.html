@@ -23,7 +23,7 @@
 </style>
 <p><strong>Здравствуйте!</strong></p>
 
-<p>Недавно Вы хотели оформить заказ в магазине "{{ owner_info.short_name }}", но почему-то остановились на самом интересном месте.</p>
+<p>Недавно Вы хотели оформить заказ в магазине "{{ title }}", но почему-то остановились на самом интересном месте.</p>
 <p>Каждый день к нам приходят тысячи покупателей и товары из Вашей корзины могут понравиться кому-то ещё. А Вам не достанется...</p>
 <p>Не откладывайте покупку на завтра! Тем более, что Вы уже выбрали для себя то, что нужно!</p>
 <h3>Товары в корзине:</h3>
@@ -31,7 +31,7 @@
 <p>
 <div style="width:130px; float:left; text-align:center;">
 {% if item.product.image %}
-{#<img src="{{ owner_info.www }}{{ im.url }}" width="{{ im.width }}" height="{{ im.height }}" alt="{{ product.title }} {{ product.whatis }}" />#}
+{#<img src="https://{{ site.domain }}{{ im.url }}" width="{{ im.width }}" height="{{ im.height }}" alt="{{ product.title }} {{ product.whatis }}" />#}
 {% endif %}
 </div>
 <b>{{ item.product.title }}</b></p>
@@ -41,6 +41,6 @@
 <p><a href="{{ clear_url }}?utm_source=email&utm_content=abandoned_basket" class="sewingworld_button">Очистить корзину</a></p>
 <p>С благодарностью,<br/>
 служба контроля качества<br/>
-интернет-магазина "<a href="{{ owner_info.www }}">{{ owner_info.short_name }}</a>"</p>
+интернет-магазина "<a href="https://{{ site.domain }}">{{ title }}</a>"</p>
 </body>
 </html>

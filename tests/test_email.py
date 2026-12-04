@@ -21,7 +21,8 @@ from django.utils import timezone
 
 from shop import email_confirmation
 from shop.tasks import user_interaction
-from shop.models import Basket, Order, ShopUser
+from sewingworld.models import SiteProfile
+from shop.models import Basket, Integration, Order, ShopUser
 
 from .clients import StorefrontClient, add_storefront_key
 
@@ -259,7 +260,8 @@ class OrderMailTests(TestCase):
 
     def order(self, **kwargs):
         kwargs.setdefault('email', EMAIL)
-        return Order.objects.create(user=self.user, site=self.site, phone=PHONE, **kwargs)
+        kwargs.setdefault('site', self.site)
+        return Order.objects.create(user=self.user, phone=PHONE, **kwargs)
 
     def unconfirm(self):
         self.user.email_verified = False
@@ -340,6 +342,15 @@ class OrderMailTests(TestCase):
         user_interaction.notify_user_order_delivered(order.id)
         self.assertEqual([message.to for message in mail.outbox], [[EMAIL], [EMAIL]])
 
+    def test_links_lead_to_the_storefront_of_the_order(self):
+        other = Site.objects.create(domain='janome.example', name='Janome')
+        SiteProfile.objects.create(site=other, title='Janome', frontend_key='other-key')
+        order = self.order(site=other)
+        user_interaction.notify_user_order_collected(order.id)
+        self.assertIn(f'https://janome.example/user/orders/{order.id}/', self.sms.call_args.args[1])
+        self.assertIn(f'https://janome.example/user/orders/{order.id}/', mail.outbox[0].body)
+        self.assertIn('"Janome"', mail.outbox[0].body)
+
     def test_review_request(self):
         order = self.order()
         with mock.patch('shop.tasks.user_interaction.Unisender') as unisender:
@@ -378,6 +389,40 @@ class OrderMailTests(TestCase):
             self.user.save()
             self.assertEqual(user_interaction.notify_abandoned_baskets(), 1)
             notify.assert_called_once_with(basket.id, EMAIL, PHONE)
+
+
+class StorefrontTests(TestCase):
+    """ The storefront that links sent about an order lead to """
+    def setUp(self):
+        add_storefront_key()
+        self.main = Site.objects.get_current()
+        self.other = Site.objects.create(domain='janome.example', name='Janome')
+        SiteProfile.objects.create(site=self.other, frontend_key='other-key')
+        self.marketplace = Site.objects.create(domain='market.example', name='Market')  # no profile
+        self.staff_site = Site.objects.create(domain='spb.example', name='SPb')
+        SiteProfile.objects.create(site=self.staff_site)  # no key
+        self.user = ShopUser.objects.create(phone=PHONE)
+
+    def storefront(self, site, integration=None):
+        order = Order.objects.create(user=self.user, site=site, integration=integration, phone=PHONE)
+        return Order.objects.get(pk=order.pk).storefront
+
+    def integration(self, target_site):
+        return Integration.objects.create(name='Market', utm_source='market', source_site=self.marketplace, target_site=target_site)
+
+    def test_the_storefront_the_order_was_made_on(self):
+        self.assertEqual(self.storefront(self.other), self.other)
+        self.assertEqual(self.storefront(self.main), self.main)
+
+    def test_of_an_integration_the_storefront_the_order_was_made_on(self):
+        self.assertEqual(self.storefront(self.other, self.integration(self.other)), self.other)
+
+    def test_of_an_order_on_a_marketplace_site_its_integrations_storefront(self):
+        self.assertEqual(self.storefront(self.marketplace, self.integration(self.other)), self.other)
+
+    def test_the_main_storefront_for_a_site_without_one(self):
+        self.assertEqual(self.storefront(self.staff_site), self.main)
+        self.assertEqual(self.storefront(self.marketplace), self.main)
 
 
 class AdminTests(TestCase):

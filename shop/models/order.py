@@ -22,6 +22,12 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 
+def has_storefront(site):
+    """ Whether a storefront serves the site: storefronts send its frontend key with their API requests """
+    profile = getattr(site, 'profile', None)  # RelatedObjectDoesNotExist is an AttributeError
+    return bool(profile and profile.frontend_key)
+
+
 class Manager(models.Model):
     name = models.CharField('имя', max_length=100)
     color = ColorField(default='#000000')
@@ -242,6 +248,17 @@ class Order(models.Model):
             prefix = f'{prefix}-'
         express = '/Э' if self.delivery == self.DELIVERY_EXPRESS else ''
         return f'{prefix}{self.id}{express}'
+
+    @property
+    def storefront(self):
+        """
+        The site whose storefront the links sent to the buyer lead to: the order's own site, unless it has no
+        storefront (a marketplace's site, or one that staff place orders on), then its integration's, then the main one
+        """
+        for site in (self.site, self.integration.target_site if self.integration_id else None):
+            if site is not None and has_storefront(site):
+                return site
+        return Site.objects.get_current()
 
     @property
     def total(self):

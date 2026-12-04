@@ -86,10 +86,7 @@ def payment(request, order_id, return_url=None):
         })
 
     if return_url is None:
-        return_url = 'https://{}/user/orders/{}/'.format(
-            order.site.domain,
-            order.id
-        )
+        return_url = f'https://{order.storefront.domain}/user/orders/{order.id}/'
 
     payment_details = {
         'amount': {

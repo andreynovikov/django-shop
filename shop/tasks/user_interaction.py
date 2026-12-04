@@ -28,10 +28,16 @@ from sewingworld.templatetags.rupluralize import rupluralize
 from shop import email_confirmation
 from shop.models import ShopUser, Basket, Order
 
-from .common import SINGLE_DATE_FORMAT, SINGLE_DATE_FORMAT_WITH_YEAR, existing_order, get_default_site
+from .common import SINGLE_DATE_FORMAT, SINGLE_DATE_FORMAT_WITH_YEAR, existing_order
 
 
 log = logging.getLogger('shop')
+
+
+def shop_title(site):
+    """ The shop's name that mail of the site's storefront goes under """
+    profile = SiteProfile.objects.filter(site=site).first()
+    return profile and profile.title or getattr(settings, 'SHOP_OWNER_INFO', {}).get('short_name', '')
 
 
 def validate_email(email):
@@ -41,13 +47,6 @@ def validate_email(email):
         return True
     except ValidationError:
         return False
-
-
-def get_site_for_order(order):
-    if order.integration:
-        return get_default_site()
-    else:
-        return order.site
 
 
 # A postponed mail is checked again after the time it has already waited: 10 minutes, 20, 40 and so on up to 6 hours
@@ -125,7 +124,7 @@ def notify_user_order_new_sms(order_id, password=None):
     order = existing_order(order_id)
     if order is None:
         return None
-    site = get_site_for_order(order)
+    site = order.storefront
     password_text = ""
     if password:
         password_text = " Пароль: %s" % password
@@ -141,7 +140,7 @@ def notify_user_order_new_mail(order_id, since=None):
     email = confirmed_email(order)
     if email is None:
         return 'postponed' if postpone_mail(notify_user_order_new_mail, order, since) else None
-    site = get_site_for_order(order)
+    site = order.storefront
     context = {
         'site': site,
         'site_profile': SiteProfile.objects.get(site=site),
@@ -165,7 +164,7 @@ def notify_user_order_collected(order_id, since=None):
     order = existing_order(order_id)
     if order is None:
         return None
-    site = get_site_for_order(order)
+    site = order.storefront
     if since is None:  # not again when the mail was postponed
         send_sms(order.phone, "Заказ №%s собран и ожидает оплаты. Перейдите по ссылке, чтобы оплатить заказ: https://%s/user/orders/%s/"
                               % (order_id, site.domain, order_id))
@@ -219,7 +218,7 @@ def notify_user_order_delivered(order_id, since=None):
     email = confirmed_email(order)
     if email is None:
         return 'postponed' if postpone_mail(notify_user_order_delivered, order, since) else None
-    site = get_site_for_order(order)
+    site = order.storefront
     context = {
         'site': site,
         'site_profile': SiteProfile.objects.get(site=site),
@@ -247,15 +246,16 @@ def notify_user_review_products(self, order_id, since=None):
     email = confirmed_email(order)
     if email is None:
         return 'postponed' if postpone_mail(notify_user_review_products, order, since) else None
-    owner_info = getattr(settings, 'SHOP_OWNER_INFO', {})
+    site = order.storefront
     context = {
-        'owner_info': owner_info,
+        'site': site,
+        'title': shop_title(site),
         'order': order
     }
     msg_html = render_to_string('mail/shop/order_review_products.html', context)
 
     unisender = Unisender(api_key=settings.UNISENDER_KEY)
-    result = unisender.sendEmail(email, owner_info.get('short_name', ''), config.sw_email_unisender,
+    result = unisender.sendEmail(email, context['title'], config.sw_email_unisender,
                                  'Оцените товары из заказа №%s' % order_id,
                                  msg_html, settings.UNISENDER_PRODUCT_REVIEW_LIST)
 
@@ -283,25 +283,22 @@ def notify_user_review_products(self, order_id, since=None):
 def notify_abandoned_basket(self, basket_id, email, phone):
     basket = Basket.objects.get(id=basket_id)
 
-    owner_info = getattr(settings, 'SHOP_OWNER_INFO', {})
-
-    signer = signing.Signer()
-    default_site = get_default_site()
-
-    # TODO: basket should be linked to site (or session?)
-    # Pages of the storefront, which send the link's data to BasketViewSet.restore and clear
-    restore_url = 'https://{}/shop/basket/restore/{}/'.format(default_site.domain, basket.link_contents())
-    clear_url = 'https://{}/shop/basket/clear/{}/'.format(default_site.domain, signer.sign(basket.id))
+    # Pages of the basket's storefront, which send the link's data to BasketViewSet.restore and clear: a basket
+    # belongs to the site it was filled on, and restoring it elsewhere would fill another site's basket
+    site = basket.site
+    restore_url = f'https://{site.domain}/shop/basket/restore/{basket.link_contents()}/'
+    clear_url = f'https://{site.domain}/shop/basket/clear/{signing.Signer().sign(basket.id)}/'
 
     unisender = Unisender(api_key=settings.UNISENDER_KEY)
     if email:
         context = {
-            'owner_info': owner_info,
+            'site': site,
+            'title': shop_title(site),
             'basket': basket,
             'restore_url': restore_url,
             'clear_url': clear_url
         }
-        result = unisender.sendEmail(email, owner_info.get('short_name', ''), config.sw_email_unisender,
+        result = unisender.sendEmail(email, context['title'], config.sw_email_unisender,
                                      'Вы забыли оформить заказ',
                                      render_to_string('mail/shop/basket_abandoned.html', context),
                                      settings.UNISENDER_ABANDONED_BASKET_LIST)
