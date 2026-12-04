@@ -61,7 +61,15 @@ def orders_done(orders):
 
 
 def register_shipment(request, integration, shipment):
-    """ The order of a shipment of a new order, accepted """
+    """ The order of a shipment of a new order, accepted; a shipment already placed keeps its order """
+    shipment_id = shipment.get('shipmentId', None)
+    # Sber repeats a notification whose answer it didn't get
+    if shipment_id:
+        order = Order.objects.filter(integration__utm_source='sber', delivery_tracking_number=shipment_id).first()
+        if order is not None:
+            logger.info('Shipment %s is already order %s', shipment_id, order.id)
+            return order
+
     basket = Basket.objects.create(site=integration.source_site, session_id=request.session.session_key, utm_source='sber', secondary=True)
 
     for sber_item in shipment.get('items', []):
@@ -79,7 +87,7 @@ def register_shipment(request, integration, shipment):
 
     kwargs = {
         'integration': integration,
-        'delivery_tracking_number': shipment.get('shipmentId', None)
+        'delivery_tracking_number': shipment_id
     }
     order = Order.register(basket, **kwargs)
 
@@ -160,8 +168,7 @@ def new_order(request):
     request.session[SESSION_KEY] = user._meta.pk.value_to_string(user)
     request.session.save()
 
-    # One transaction for all the shipments: a notification that fails leaves no orders, so that Sber's retry
-    # doesn't place the shipments that went through a second time
+    # One transaction for all the shipments: a notification that fails leaves no orders, and its retry places them all
     orders = []
     try:
         with transaction.atomic():
