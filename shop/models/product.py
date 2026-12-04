@@ -324,10 +324,6 @@ class Product(models.Model):
         vector = vector + SearchVector('descr', 'spec', weight='D', config=language)
         Product.objects.filter(id=self.id).update(fts_vector=vector)  # use direct DB update to skip heavy save() logic
 
-    # TODO: depricated
-    def get_sales_actions(self):
-        return self.sales_actions.filter(active=True, sites=Site.objects.get_current()).order_by('order')
-
     @cached_property
     def breadcrumbs(self):
         root = Category.objects.get(slug=settings.MPTT_ROOT)
