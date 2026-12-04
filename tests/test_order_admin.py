@@ -423,6 +423,22 @@ class ListTests(Base):
         self.assertIn(f'>ДР-{own.pk}</b>', html)
         self.assertIn(f'>{plain.pk}</b>', html)
 
+    def test_express_orders_are_marked_until_complete_or_canceled(self):
+        taxi = Integration.objects.create(name='Такси', utm_source='taxi', source_site=self.site, target_site=self.site,
+                                          uses_api=True, settings={'is_taxi': True})
+        marked = [self.order(delivery=Order.DELIVERY_EXPRESS), self.order(integration=taxi),
+                  self.order(delivery=Order.DELIVERY_EXPRESS, status=Order.STATUS_SENT)]
+        unmarked = [self.order(), self.order(delivery=Order.DELIVERY_EXPRESS, status=Order.STATUS_DONE),
+                    self.order(delivery=Order.DELIVERY_EXPRESS, status=Order.STATUS_FINISHED),
+                    self.order(integration=taxi, status=Order.STATUS_CANCELED)]
+        # The list shows the orders in work by default
+        html = self.admin.changelist_view(self.request(query={'status': 'all'})).render().content.decode()
+        self.assertEqual(html.count('class="is-express"'), len(marked))
+        for order in marked:
+            self.assertIn(f'class="is-express"><b>{order.title}</b>', html)
+        for order in unmarked:
+            self.assertIn(f'<span style="white-space:nowrap"><b>{order.title}</b>', html)
+
     def test_customer_data_is_escaped(self):
         self.order(name='<script>alert(1)</script>', delivery_info='"Доставка" <b>')
         html = self.changelist().content.decode()

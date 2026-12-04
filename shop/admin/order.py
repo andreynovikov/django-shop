@@ -143,9 +143,11 @@ class BoxInline(admin.TabularInline):
 class OrderAdmin(admin.ModelAdmin):
     @admin.display(description='заказ', ordering='id')
     def order_name(self, obj):
-        express = obj.delivery == Order.DELIVERY_EXPRESS or bool(
-            obj.integration and obj.integration.uses_api and obj.integration.settings
-            and obj.integration.settings.get('is_taxi', False))
+        # Highlighted while it needs hurrying, not once it is complete or canceled
+        express = obj.status not in (Order.STATUS_DONE, Order.STATUS_FINISHED, Order.STATUS_CANCELED) and (
+            obj.delivery == Order.DELIVERY_EXPRESS or bool(
+                obj.integration and obj.integration.uses_api and obj.integration.settings
+                and obj.integration.settings.get('is_taxi', False)))
         return format_html(
             '<span style="white-space:nowrap"{}><b{}>{}</b>{}</span><br/><span style="white-space:nowrap">{}</span>',
             mark_safe(' class="is-express"') if express else '',
