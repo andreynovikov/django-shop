@@ -6,7 +6,6 @@ from django.contrib.sites.models import Site
 from django.db import models
 from django.db.models import Index
 from django.db.models.functions import Upper
-from django.db.models.signals import pre_save
 from django.utils import timezone
 from django.utils.formats import date_format
 
@@ -393,18 +392,14 @@ class Order(models.Model):
                         item_price = unit_prices[idx]
                         item_total = 0
                         item_discount = set_discount
-                    i = order.items.create(product=itm.constituent,
-                                           product_price=item_price,
-                                           pct_discount=pct_discount,
-                                           val_discount=item_discount,
-                                           quantity=item.quantity * itm.quantity,
-                                           total=item_total,
-                                           meta=item.meta)
-                    # The first save replaces a zero line price with the product's price.
-                    # TODO: Move that default to the admin so a second save is unnecessary.
-                    if not item_price:
-                        i.product_price = item_price
-                        i.save()
+                    # A part given away with the set keeps its zero price
+                    order.items.create(product=itm.constituent,
+                                       product_price=item_price,
+                                       pct_discount=pct_discount,
+                                       val_discount=item_discount,
+                                       quantity=item.quantity * itm.quantity,
+                                       total=item_total,
+                                       meta=item.meta)
         return order
 
     @staticmethod
@@ -550,13 +545,3 @@ class OrderItem(models.Model):
 
     def __str__(self):
         return "%s, %d шт." % (self.product.title, self.quantity)
-
-
-def set_order_item_price(sender, instance, **kwargs):
-    """ A new item without a price gets the product's retail price """
-    if instance._state.adding is True:
-        if not instance.product_price:
-            instance.product_price = instance.product.price
-
-
-pre_save.connect(set_order_item_price, sender=OrderItem, dispatch_uid="set_order_item_price")

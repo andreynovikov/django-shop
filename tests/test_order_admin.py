@@ -331,6 +331,27 @@ class EditingTests(Base):
         self.assertEqual(self.discounts(order, discount=100, unit='val'), [(1, 0, 100), (2, 0, 150)])
 
 
+class ItemRowTests(Base):
+    """ The rows of the order's items in its form """
+    def save_rows(self, order, *rows):
+        request = self.request()
+        [inline] = [inline for inline in self.admin.get_inline_instances(request, order) if inline.model is OrderItem]
+        formset_class = inline.get_formset(request, order)
+        prefix = formset_class.get_default_prefix()
+        data = {f'{prefix}-TOTAL_FORMS': len(rows), f'{prefix}-INITIAL_FORMS': 0}
+        for index, row in enumerate(rows):
+            row = {'pct_discount': 0, 'val_discount': 0, 'quantity': 1, 'total': 0, **row}
+            data.update({f'{prefix}-{index}-{name}': value for name, value in row.items()})
+        formset = formset_class(data, instance=order, prefix=prefix)
+        self.assertTrue(formset.is_valid(), formset.errors)
+        formset.save()
+
+    def test_item_added_without_a_price_gets_the_products_price(self):
+        order = self.order()
+        self.save_rows(order, {'product': self.machine.pk, 'product_price': 0}, {'product': self.needles.pk, 'product_price': 50})
+        self.assertEqual([item.product_price for item in order.items.all()], [self.machine.price, 50])
+
+
 class FormPageTests(Base):
     """ Pages with a form: of the custom views, which the order page opens in popups, and of the actions in the list """
 

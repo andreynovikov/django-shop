@@ -394,6 +394,17 @@ class SetOrderTests(Base):
         self.assertEqual(lines, [(11, 600, 2, 0, 60), (12, 200, 4, 800, 80)])
         self.assertEqual(order.total, 2 * (1000 - 100))
 
+    def test_part_given_away_with_the_set_keeps_its_zero_price(self):
+        bundle = add_product(10, title='Набор', price=600, recalculate_price=True)
+        ProductSet.objects.create(declaration=bundle, constituent=add_product(11, price=600), quantity=1)
+        ProductSet.objects.create(declaration=bundle, constituent=add_product(12, price=200), quantity=1, discount=100)
+        basket = self.client.post('/api/v0/baskets/').json()['id']
+        self.client.post(f'/api/v0/baskets/{basket}/add/', {'product': bundle.pk, 'quantity': 1}, format='json')
+        self.assertEqual(self.client.post('/api/v0/orders/').status_code, 200)
+        order = Order.objects.get()
+        self.assertEqual([(item.product_id, item.product_price) for item in order.items.all()], [(11, 600), (12, 0)])
+        self.assertEqual(order.total, 600)
+
     def test_set_with_its_own_price_is_split_by_the_parts_prices(self):
         parts = [(add_product(11, price=900), 1), (add_product(12, price=900), 1), (add_product(13, price=100), 1)]
         order, lines = self.order_set(parts, price=1000, recalculate_price=False)

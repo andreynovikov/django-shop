@@ -299,6 +299,12 @@ class OrderItemInlineAdminForm(ChangedFieldsFormMixin, forms.ModelForm):
                 self.fields['box'].queryset = Box.objects.filter(order=self.instance.order)
         self.fields['total'].widget = OrderItemTotalText(self.instance, attrs={'style': 'width: 6em'})
 
+    def save(self, commit=True):
+        # An item that staff add without a price gets the product's retail price
+        if self.instance._state.adding and not self.instance.product_price:
+            self.instance.product_price = self.instance.product.price
+        return super().save(commit)
+
     def clean_box(self):
         box = self.cleaned_data.get('box', None)
         status = int(self.data.get('status', '0'))
