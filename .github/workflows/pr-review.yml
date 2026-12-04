@@ -95,6 +95,7 @@ jobs:
             - Output ONLY the final Markdown code review (no tool narration or preamble).
             - Group findings by severity (Critical, Important, Minor) with file paths and line references.
             - If no significant issues are found, briefly summarize the changes and note that no blocking issues were found.
+            - End your response with a final line containing exactly `VERDICT: BLOCK` if there is at least one Critical finding, or `VERDICT: PASS` otherwise.
 
       - name: Post review to pull request
         if: steps.api-key.outputs.present == 'true'
@@ -103,6 +104,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           REVIEW_BODY: ${{ steps.gemini.outputs.summary }}
           BODY_FILE: ${{ runner.temp }}/review.md
+          VERDICT_FILE: ${{ runner.temp }}/verdict.txt
         run: |
           rm -rf .pr-review-context
           if [ -z "$REVIEW_BODY" ]; then
@@ -110,12 +112,30 @@ jobs:
             exit 0
           fi
           python3 -c '
-          import os, pathlib
+          import os, pathlib, re
+
           body = os.environ["REVIEW_BODY"]
+          verdict = "PASS"
+          lines = []
+          for line in body.splitlines():
+              m = re.match(r"^\s*(?:\*\*)?VERDICT:\s*(BLOCK|PASS)(?:\*\*)?\s*$", line, re.IGNORECASE)
+              if m:
+                  verdict = m.group(1).upper()
+              else:
+                  lines.append(line)
+
+          cleaned = "\n".join(lines).strip()
           limit = 64000
-          if len(body) > limit:
-              body = body[:limit] + "\n\n*(Review truncated to fit GitHub comment size limit.)*"
-          pathlib.Path(os.environ["BODY_FILE"]).write_text(body + "\n", encoding="utf-8")
+          if len(cleaned) > limit:
+              cleaned = cleaned[:limit] + "\n\n*(Review truncated to fit GitHub comment size limit.)*"
+          pathlib.Path(os.environ["BODY_FILE"]).write_text(cleaned + "\n", encoding="utf-8")
+          pathlib.Path(os.environ["VERDICT_FILE"]).write_text(verdict, encoding="utf-8")
           '
-          gh pr review "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --comment --body-file "$BODY_FILE"
+          verdict=$(cat "$VERDICT_FILE")
           cat "$BODY_FILE" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$verdict" = "BLOCK" ]; then
+            gh pr review "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --request-changes --body-file "$BODY_FILE"
+            echo "::error::Gemini code review found Critical issues."
+            exit 1
+          fi
+          gh pr review "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --comment --body-file "$BODY_FILE"
