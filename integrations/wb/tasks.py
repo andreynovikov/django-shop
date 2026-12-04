@@ -26,9 +26,6 @@ from django.views.decorators.debug import sensitive_variables
 
 from celery import shared_task
 
-
-from sewingworld.tasks import PRIORITY_IDLE
-
 from shop.health import IntegrationFailure, monitor, read_body
 from shop.models import Integration, Basket, Order, Product, ProductIntegration, ShopUser
 from shop.models.integration import manager_phones
@@ -186,7 +183,7 @@ def get_integration_new_orders(self, account, target_site_id=None):
 def get_new_orders():
     total = 0
     for integration in Integration.objects.filter(source_site__domain='wildberries.ru', enabled=True):
-        get_integration_new_orders.s(integration.utm_source, target_site_id=integration.target_site_id).apply_async(priority=PRIORITY_IDLE)
+        get_integration_new_orders.s(integration.utm_source, target_site_id=integration.target_site_id).apply_async()
         total += 1
     return total
 
@@ -267,7 +264,7 @@ def get_integration_detached_orders(self, account, target_site_id=None):
 def get_detached_orders():
     total = 0
     for integration in Integration.objects.filter(source_site__domain='wildberries.ru', enabled=True):
-        get_integration_detached_orders.s(integration.utm_source, target_site_id=integration.target_site_id).apply_async(priority=PRIORITY_IDLE)
+        get_integration_detached_orders.s(integration.utm_source, target_site_id=integration.target_site_id).apply_async()
         total += 1
     return total
 
@@ -311,7 +308,7 @@ def get_integration_order_statuses(self, account, target_site_id=None):
 def get_order_statuses():
     total = 0
     for integration in Integration.objects.filter(source_site__domain='wildberries.ru', enabled=True):
-        get_integration_order_statuses.s(integration.utm_source, target_site_id=integration.target_site_id).apply_async(priority=PRIORITY_IDLE)
+        get_integration_order_statuses.s(integration.utm_source, target_site_id=integration.target_site_id).apply_async()
         total += 1
     return total
 
@@ -335,7 +332,7 @@ def _notify_product_stocks(integration, products, zero_out):
             if not product.gtin:
                 product_integration.delete()
                 for phone in manager_phones(integration.source_site, integration):
-                    send_message.s(phone, 'У товара {} отключена интеграция "{}" (отсутствует штрих-код)'.format(product.code, integration.utm_source)).apply_async(priority=PRIORITY_IDLE)
+                    send_message.s(phone, 'У товара {} отключена интеграция "{}" (отсутствует штрих-код)'.format(product.code, integration.utm_source)).apply_async()
                 continue
             data = {'settings': {'filter': {'textSearch': product.gtin, 'withPhoto': -1}}}
             try:
@@ -349,7 +346,7 @@ def _notify_product_stocks(integration, products, zero_out):
                 if product_integration.meta is None or product_integration.meta.get('chrtID', None) is None:
                     product_integration.delete()
                     for phone in manager_phones(integration.source_site, integration):
-                        send_message.s(phone, 'У товара {} отключена интеграция "{}" (не найден штрих-код)'.format(product.code, integration.utm_source)).apply_async(priority=PRIORITY_IDLE)
+                        send_message.s(phone, 'У товара {} отключена интеграция "{}" (не найден штрих-код)'.format(product.code, integration.utm_source)).apply_async()
                     continue
             except TaskFailure as e:
                 if e.status == 429:
@@ -393,7 +390,7 @@ def _notify_product_stocks(integration, products, zero_out):
                     ProductIntegration.objects.filter(product__gtin=sku, integration=integration).delete()
                     # {'data': [{'sku': '374318830018', 'chrtId': 0, 'amount': 4}], 'code': 'NotFound', 'message': 'Not found'}
                     for phone in manager_phones(integration.source_site, integration):
-                        send_message.s(phone, 'У товара с штрих-кодом {} отключена интеграция WB'.format(sku)).apply_async(priority=PRIORITY_IDLE)
+                        send_message.s(phone, 'У товара с штрих-кодом {} отключена интеграция WB'.format(sku)).apply_async()
         return True
     for product in notified_products:
         product_integration = product_integrations[product.pk]
@@ -414,7 +411,7 @@ def notify_marked_stocks(self):
         if products:
             countdown = 0
             for chunk in batched(products, 20):
-                notify_product_stocks.s(chunk, integration.utm_source, target_site_id=integration.target_site_id).apply_async(countdown=countdown, priority=PRIORITY_IDLE)
+                notify_product_stocks.s(chunk, integration.utm_source, target_site_id=integration.target_site_id).apply_async(countdown=countdown)
                 countdown += 20
         total += len(products)
     return total
@@ -436,7 +433,7 @@ def notify_integration_stocks(self):
 
         countdown = 0
         for chunk in batched(products, 20):
-            notify_product_stocks.s(chunk, integration.utm_source, target_site_id=integration.target_site_id).apply_async(countdown=countdown, priority=PRIORITY_IDLE)
+            notify_product_stocks.s(chunk, integration.utm_source, target_site_id=integration.target_site_id).apply_async(countdown=countdown)
             countdown += 60
 
         total += len(products)

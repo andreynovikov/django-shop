@@ -44,7 +44,3 @@ SPECTACULAR_SETTINGS = {
         'rest_framework.authentication.TokenAuthentication',
     ],
 }
-
-DRF_API_LOGGER_DATABASE = True
-DRF_API_LOGGER_TIMEDELTA = 180
-DRF_API_LOGGER_SLOW_API_ABOVE = 500

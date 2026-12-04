@@ -18,6 +18,5 @@ MIDDLEWARE = (
     'django_otp.middleware.OTPMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
-    # 'drf_api_logger.middleware.api_logger_middleware.APILoggerMiddleware',
     'django_prometheus.middleware.PrometheusAfterMiddleware',
 )

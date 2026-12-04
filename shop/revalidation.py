@@ -39,7 +39,6 @@ from django.contrib.sites.models import Site
 from django.db import transaction
 from django.db.models import QuerySet
 
-from sewingworld.tasks import PRIORITY_IDLE
 
 logger = logging.getLogger('shop')
 
@@ -144,7 +143,7 @@ class Batch:
                     payload = {'tags': chunk[start:start + TAGS_PER_REQUEST]}
                     if background:
                         payload['background'] = True
-                    revalidate_nextjs.s(site.domain, site.profile.revalidation_token, payload).apply_async(priority=PRIORITY_IDLE)
+                    revalidate_nextjs.s(site.domain, site.profile.revalidation_token, payload).apply_async()
 
     def check_stock(self):
         """ Counts the stock of the products again and takes those whose stock shows otherwise """

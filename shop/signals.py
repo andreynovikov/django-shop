@@ -11,7 +11,6 @@ from django.contrib.flatpages.models import FlatPage
 from mptt.signals import node_moved
 
 from sewingworld.models import SiteProfile
-from sewingworld.tasks import PRIORITY_HIGH, PRIORITY_IDLE
 
 from reviews import get_review_model
 from reviews.signals import review_was_posted
@@ -62,7 +61,7 @@ def order_saved(sender, **kwargs):
         if order.status == Order.STATUS_NEW or (kwargs.get('created') and order.status == Order.STATUS_RESERVED):
             if order.delivery == Order.DELIVERY_EXPRESS:
                 for phone in manager_phones(order.site, order.integration):
-                    notify_manager_sms.apply_async_on_commit((order.id, phone), priority=PRIORITY_HIGH)
+                    notify_manager_sms.apply_async_on_commit((order.id, phone))
 
             """ wait 5 minutes to let user supply comments and other stuff """
             notify_manager.apply_async_on_commit((order.id,), countdown=300)
@@ -121,7 +120,7 @@ def order_saved(sender, **kwargs):
 
 @receiver(review_was_posted, sender=get_review_model(), dispatch_uid='review_posted_receiver')
 def review_posted(sender, review, request, **kwargs):
-    notify_review_posted.s(review.id).apply_async(priority=PRIORITY_IDLE)
+    notify_review_posted.s(review.id).apply_async()
 
 
 # Revalidation of the storefronts' pages, see shop/revalidation.py

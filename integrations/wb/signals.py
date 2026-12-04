@@ -4,8 +4,6 @@ from django.contrib.sites.models import Site
 from django.db.models.signals import post_save, m2m_changed
 from django.dispatch import receiver
 
-from sewingworld.tasks import PRIORITY_IDLE
-
 from shop.models import Product, ProductIntegration, Integration
 
 from .tasks import notify_product_stocks
@@ -37,4 +35,4 @@ def product_integration_changed(sender, **kwargs):  # used to clean remote wareh
     if kwargs.get('action', None) == 'post_remove':
         for integration in Integration.objects.filter(pk__in=kwargs.get('pk_set', []), source_site__domain='wildberries.ru'):
             if integration.settings.get('warehouse_id', '') != '':
-                notify_product_stocks.s([product.id], integration.utm_source, True, target_site_id=integration.target_site_id).apply_async(priority=PRIORITY_IDLE)
+                notify_product_stocks.s([product.id], integration.utm_source, True, target_site_id=integration.target_site_id).apply_async()

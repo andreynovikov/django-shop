@@ -26,7 +26,6 @@ INSTALLED_APPS = (
     'django.contrib.flatpages',
     'rest_framework',
     'rest_framework.authtoken',
-    # 'drf_api_logger',
     'sewingworld.apps.SWAppConfig',
     'sewingworld.apps.SWAdminConfig',
     'django_prometheus',

@@ -25,9 +25,6 @@ from django.views.decorators.debug import sensitive_variables
 
 from celery import shared_task
 
-
-from sewingworld.tasks import PRIORITY_IDLE
-
 from shop.health import IntegrationFailure, monitor, read_body
 from shop.models import Integration, Basket, Order, Product, ProductIntegration, ShopUser
 
@@ -271,7 +268,7 @@ def sync_integration_posting(self, integration_id, posting_number):
 def get_unfulfilled_orders():
     total = 0
     for integration in Integration.objects.filter(source_site__domain='ozon.ru', enabled=True):
-        get_integration_unfulfilled_orders.s(integration.utm_source, target_site_id=integration.target_site_id).apply_async(priority=PRIORITY_IDLE)
+        get_integration_unfulfilled_orders.s(integration.utm_source, target_site_id=integration.target_site_id).apply_async()
         total += 1
     return total
 
@@ -344,6 +341,6 @@ def notify_marked_stocks(self):
         products = ProductIntegration.objects.order_by().filter(integration=integration, notify_stock=True)
         products = list(products.values_list('product_id', flat=True).distinct())
         if products:
-            notify_product_stocks.s(products, integration.utm_source, target_site_id=integration.target_site_id).apply_async(priority=PRIORITY_IDLE)
+            notify_product_stocks.s(products, integration.utm_source, target_site_id=integration.target_site_id).apply_async()
             total += len(products)
     return total

@@ -29,9 +29,7 @@ from django.views.decorators.debug import sensitive_variables
 
 from celery import shared_task
 
-
 from sewingworld.lock import Lock
-from sewingworld.tasks import PRIORITY_IDLE
 
 from shop.health import IntegrationFailure, monitor, read_body
 from shop.models import Basket, Integration, Order, Product, ProductIntegration, ShopUser
@@ -419,7 +417,7 @@ def sync_integration_order(self, integration_id, campaign_id, order_id):
 def get_orders():
     total = 0
     for integration in Integration.objects.filter(enabled=True, uses_api=True, settings__has_key='ym_campaign'):
-        get_integration_orders.s(integration.utm_source, target_site_id=integration.target_site_id).apply_async(priority=PRIORITY_IDLE)
+        get_integration_orders.s(integration.utm_source, target_site_id=integration.target_site_id).apply_async()
         total += 1
     return total
 
@@ -612,7 +610,7 @@ def notify_marked_stocks(self):
         products = ProductIntegration.objects.order_by().filter(integration=integration, notify_stock=True)
         products = list(products.values_list('product_id', flat=True).distinct())
         if products:
-            notify_product_stocks.s(products, integration.utm_source, target_site_id=integration.target_site_id).apply_async(priority=PRIORITY_IDLE)
+            notify_product_stocks.s(products, integration.utm_source, target_site_id=integration.target_site_id).apply_async()
             total += len(products)
     return total
 
@@ -631,7 +629,7 @@ def notify_integration_stocks(self):
 
         countdown = 0
         for chunk in batched(products, 20):
-            notify_product_stocks.s(chunk, integration.utm_source, target_site_id=integration.target_site_id).apply_async(countdown=countdown, priority=PRIORITY_IDLE)
+            notify_product_stocks.s(chunk, integration.utm_source, target_site_id=integration.target_site_id).apply_async(countdown=countdown)
             countdown += 60
 
         total += len(products)
