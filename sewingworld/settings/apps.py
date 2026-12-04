@@ -31,7 +31,6 @@ INSTALLED_APPS = (
     'django_prometheus',
     'django_celery_beat',
     'django_celery_results',
-    # 'django_ipgeobase',
     'django_comments',
     'django_filters',
     'django_tagulous',

@@ -312,15 +312,6 @@ class OrderViewSet(viewsets.ModelViewSet):
             'comment': 'Запрос о поступлении'
         }
         order = Order.register(basket, **kwargs)
-        """
-        ipgeobases = IPGeoBase.objects.by_ip(request.META.get('REMOTE_ADDR'))
-        if ipgeobases.exists():
-            for ipgeobase in ipgeobases:
-                if ipgeobase.city is not None:
-                    order.city = ipgeobase.city
-                    break
-        """
-        order.save()
         basket.delete()
         return Response(OrderSerializer(order, context=self.get_serializer_context()).data)
 
