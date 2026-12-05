@@ -1,6 +1,7 @@
 # "Prometheus": the metrics server and node-exporter from Debian, Docker's own metrics, cAdvisor and celery-exporter
-# in Docker, and nginx's through nginx-module-vts, all listening on 127.0.0.1 only, with the scrape jobs. promtool
-# checks the configuration before Prometheus reloads it.
+# in Docker, and nginx's through nginx-module-vts, all listening on 127.0.0.1 only, with the scrape jobs, which also
+# read the exporters of a database server apart, if it has any. promtool checks the configuration before Prometheus
+# reloads it.
 - name: Install Prometheus
   ansible.builtin.apt:
     name:
@@ -76,6 +77,14 @@
     src: django_targets.yml.j2
     dest: /etc/prometheus/django_targets.yml
     mode: "0644"
+
+# promtool refuses a URL as a target, but says less about what is wrong
+- name: Check the addresses of the database server's exporters
+  ansible.builtin.assert:
+    that: item is match('^[^/\s]+:[0-9]+$')
+    fail_msg: "{{ item }}: server_prometheus_db_node_exporter and server_prometheus_postgres_exporter are host:port"
+    quiet: true
+  loop: "{{ [server_prometheus_db_node_exporter, server_prometheus_postgres_exporter] | select | list }}"
 
 - name: Configure Prometheus
   ansible.builtin.template:

@@ -51,6 +51,10 @@ all:
         # server_firewall: false
         # Where the server is monitored otherwise: no Prometheus, node-exporter, cAdvisor or celery-exporter
         # server_prometheus: false
+        # The exporters of a database server apart from this one, host:port each, see "PostgreSQL metrics" in
+        # deploy/README.md. Leave out what there isn't.
+        # server_prometheus_db_node_exporter: 10.0.0.4:9100
+        # server_prometheus_postgres_exporter: 10.0.0.4:9187
     # Leave it empty until the backup host is ready, the production server skips its backup section then
     backup:
       hosts:

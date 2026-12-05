@@ -162,7 +162,9 @@ skips the section, but it does not turn off nftables that an earlier run turned 
 
 The `prometheus` tag installs Prometheus and node-exporter, their scrape jobs, Docker's metrics,
 the cAdvisor and celery-exporter containers, and nginx-module-vts, which it builds for the installed nginx in a
-container, see "Prometheus" and "nginx metrics" in [deploy/README.md](../README.md#prometheus).
+container, see "Prometheus" and "nginx metrics" in [deploy/README.md](../README.md#prometheus). The jobs also read the
+exporters of a database server apart, `server_prometheus_db_node_exporter` and `server_prometheus_postgres_exporter`
+in `inventory.yml`, when they are set, see "PostgreSQL metrics" there.
 `promtool` checks the configuration before Prometheus reloads it. It writes the whole of `/etc/docker/daemon.json`,
 and a change of it restarts Docker. Set `server_prometheus: false` in `inventory.yml` where the server is monitored
 otherwise; the playbook then leaves whatever monitoring there is alone.

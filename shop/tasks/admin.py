@@ -100,7 +100,10 @@ def notify_staff(self, text, chat=None):
     return post_to_staff(self, text, chat)
 
 
-@shared_task(name='shop.tasks.notify_alerts', bind=True, max_retries=None,
+# Not tracked as started, unlike the other tasks (task_track_started): the worker would record the start in the
+# database before posting, so that while the database is down every alert the webhook queued would fail unposted.
+# Its other rows, failing then, don't stop it (Celery's signals log their receivers' errors).
+@shared_task(name='shop.tasks.notify_alerts', bind=True, max_retries=None, track_started=False,
              expires=int(ALERTS_RETRY_FOR.total_seconds()))
 def notify_alerts(self, text, received=None):
     """

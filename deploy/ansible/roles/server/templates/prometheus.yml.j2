@@ -19,6 +19,21 @@ scrape_configs:
   - job_name: node
     static_configs:
       - targets: ['localhost:9100']
+{% if server_prometheus_db_node_exporter %}
+      # The database server's, which its hosting runs
+      - targets: {{ [server_prometheus_db_node_exporter] | to_json }}
+        labels:
+          role: database
+{% endif %}
+{% if server_prometheus_postgres_exporter %}
+
+  # The database server's postgres_exporter, which its hosting runs (server_prometheus_postgres_exporter)
+  - job_name: postgres
+    static_configs:
+      - targets: {{ [server_prometheus_postgres_exporter] | to_json }}
+        labels:
+          role: database
+{% endif %}
 
   # The exporters of the uWSGI workers, each app on its own ports and with its own app label (metrics_ports of
   # server_uwsgi_apps)

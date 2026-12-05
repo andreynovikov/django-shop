@@ -1,7 +1,8 @@
 # Grafana's alert rules, exported from Grafana (Alerting > Alert rules > Export). Grafana takes them as they are: its
 # environment replaces "$" names only in contact points, so templates write $labels and $values, never the "$$" of an
-# export. Summaries are Telegram's HTML: a bare "<" or "&" is "&lt;" or "&amp;". The rules about Celery and Django, and
-# "Site unavailable", go straight to Telegram, not through the backend's webhook, which needs them up. __dashboardUid__
+# export. Summaries are Telegram's HTML: a bare "<" or "&" is "&lt;" or "&amp;". The rules about Celery and Django,
+# "Site unavailable", "Database down" and "Database connections running out" go straight to Telegram, not through the
+# backend's webhook, which needs them up. __dashboardUid__
 # and __panelId__ link a rule to its graph, which the message links to. "Exporter down" replaces Prometheus'
 # InstanceDown; "Watchdog" always fires and beats at the backend's watchdog webhook, which raises a problem when the
 # beats stop (shop/health.py). It reads Prometheus, so that a Prometheus that stops stops it too; an error or no data is
@@ -883,6 +884,309 @@ groups:
           labels:
             severity: warning
             source: node
+          isPaused: false
+    # The database server, from its exporters (job postgres and the role="database" target of node), when there are
+    # any: without them every rule here reads no data, which is OK. The backend can't post while the database is down
+    # or out of connections, so those two rules go straight to Telegram.
+    - orgId: 1
+      name: PostgreSQL
+      folder: Alerts
+      interval: 30s
+      rules:
+        # pg_up is 0 when the exporter can't reach PostgreSQL. When the exporter doesn't answer, there's no pg_up and
+        # up tells instead: 0 when no exporter of the database server answers, whose server or network is down then.
+        - uid: sw-postgres-down
+          title: Database down
+          condition: C
+          data:
+            - refId: A
+              relativeTimeRange:
+                from: 300
+                to: 0
+              datasourceUid: zJQcNt54k
+              model:
+                editorMode: code
+                expr: 'min(pg_up{job="postgres"}) or max(up{role="database"})'
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: A
+            - refId: B
+              relativeTimeRange:
+                from: 300
+                to: 0
+              datasourceUid: "-100"
+              model:
+                datasource:
+                    type: __expr__
+                    uid: "-100"
+                expression: A
+                reducer: last
+                refId: B
+                type: reduce
+            - refId: C
+              relativeTimeRange:
+                from: 300
+                to: 0
+              datasourceUid: "-100"
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 1
+                        type: lt
+                datasource:
+                    type: __expr__
+                    uid: "-100"
+                expression: B
+                refId: C
+                type: threshold
+          noDataState: OK
+          execErrState: Error
+          for: 1m
+          annotations:
+            __dashboardUid__: sw-postgres
+            __panelId__: "1"
+            summary: 'PostgreSQL is down or its server unreachable: the API, the admin and the Celery tasks fail'
+          labels:
+            severity: error
+            source: postgres
+          isPaused: false
+          notification_settings:
+            receiver: Thsm Adm Channel
+        # Of the slots that ordinary roles may use, as check_health counts them, which raises its problem at 80% but
+        # can't connect at 100%, nor can the backend's webhook
+        - uid: sw-postgres-connections
+          title: Database connections running out
+          condition: C
+          data:
+            - refId: A
+              relativeTimeRange:
+                from: 300
+                to: 0
+              datasourceUid: zJQcNt54k
+              model:
+                editorMode: code
+                expr: 'sum(pg_stat_database_numbackends{job="postgres"}) / (max(pg_settings_max_connections{job="postgres"}) - max(pg_settings_superuser_reserved_connections{job="postgres"}) - (max(pg_settings_reserved_connections{job="postgres"}) or vector(0))) * 100'
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: A
+            - refId: B
+              relativeTimeRange:
+                from: 300
+                to: 0
+              datasourceUid: "-100"
+              model:
+                datasource:
+                    type: __expr__
+                    uid: "-100"
+                expression: A
+                reducer: last
+                refId: B
+                type: reduce
+            - refId: C
+              relativeTimeRange:
+                from: 300
+                to: 0
+              datasourceUid: "-100"
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 90
+                        type: gt
+                datasource:
+                    type: __expr__
+                    uid: "-100"
+                expression: B
+                refId: C
+                type: threshold
+          noDataState: OK
+          execErrState: Error
+          for: 1m
+          annotations:
+            __dashboardUid__: sw-postgres
+            __panelId__: "7"
+            summary: '{{ humanize $values.B.Value }}% of the database connections are taken: at 100% the backend stops'
+          labels:
+            severity: error
+            source: postgres
+          isPaused: false
+          notification_settings:
+            receiver: Thsm Adm Channel
+        # A session idle in a transaction holds its locks, and the backend's queries give up after lock_timeout
+        - uid: sw-postgres-idle-transaction
+          title: Transaction left open
+          condition: C
+          data:
+            - refId: A
+              relativeTimeRange:
+                from: 300
+                to: 0
+              datasourceUid: zJQcNt54k
+              model:
+                editorMode: code
+                expr: 'max by (datname) (pg_stat_activity_max_tx_duration{job="postgres", state=~"idle in transaction.*"})'
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: A
+            - refId: B
+              relativeTimeRange:
+                from: 300
+                to: 0
+              datasourceUid: "-100"
+              model:
+                datasource:
+                    type: __expr__
+                    uid: "-100"
+                expression: A
+                reducer: last
+                refId: B
+                type: reduce
+            - refId: C
+              relativeTimeRange:
+                from: 300
+                to: 0
+              datasourceUid: "-100"
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 300
+                        type: gt
+                datasource:
+                    type: __expr__
+                    uid: "-100"
+                expression: B
+                refId: C
+                type: threshold
+          noDataState: OK
+          execErrState: Error
+          for: 1m
+          annotations:
+            __dashboardUid__: sw-postgres
+            __panelId__: "11"
+            summary: 'A session of <code>{{ $labels.datname }}</code> has kept a transaction open and idle for {{ humanizeDuration $values.B.Value }}: its locks hold up the others'
+          labels:
+            severity: warning
+            source: postgres
+          isPaused: false
+        - uid: sw-postgres-deadlocks
+          title: Deadlocks
+          condition: C
+          data:
+            - refId: A
+              relativeTimeRange:
+                from: 900
+                to: 0
+              datasourceUid: zJQcNt54k
+              model:
+                editorMode: code
+                expr: 'round(sum by (datname) (increase(pg_stat_database_deadlocks{job="postgres"}[10m])))'
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: A
+            - refId: B
+              relativeTimeRange:
+                from: 900
+                to: 0
+              datasourceUid: "-100"
+              model:
+                datasource:
+                    type: __expr__
+                    uid: "-100"
+                expression: A
+                reducer: last
+                refId: B
+                type: reduce
+            - refId: C
+              relativeTimeRange:
+                from: 900
+                to: 0
+              datasourceUid: "-100"
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 0
+                        type: gt
+                datasource:
+                    type: __expr__
+                    uid: "-100"
+                expression: B
+                refId: C
+                type: threshold
+          noDataState: OK
+          execErrState: Error
+          for: 0s
+          annotations:
+            __dashboardUid__: sw-postgres
+            __panelId__: "13"
+            summary: 'PostgreSQL broke {{ humanize $values.B.Value }} deadlocks in <code>{{ $labels.datname }}</code> in the past 10 minutes, cancelling a transaction of each'
+          labels:
+            severity: warning
+            source: postgres
+          isPaused: false
+        # The restart cut every connection, which explains the errors around it
+        - uid: sw-postgres-restarted
+          title: Database restarted
+          condition: C
+          data:
+            - refId: A
+              relativeTimeRange:
+                from: 300
+                to: 0
+              datasourceUid: zJQcNt54k
+              model:
+                editorMode: code
+                expr: 'time() - max(pg_postmaster_start_time_seconds{job="postgres"})'
+                instant: true
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: A
+            - refId: B
+              relativeTimeRange:
+                from: 300
+                to: 0
+              datasourceUid: "-100"
+              model:
+                datasource:
+                    type: __expr__
+                    uid: "-100"
+                expression: A
+                reducer: last
+                refId: B
+                type: reduce
+            - refId: C
+              relativeTimeRange:
+                from: 300
+                to: 0
+              datasourceUid: "-100"
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 900
+                        type: lt
+                datasource:
+                    type: __expr__
+                    uid: "-100"
+                expression: B
+                refId: C
+                type: threshold
+          noDataState: OK
+          execErrState: Error
+          for: 0s
+          annotations:
+            __dashboardUid__: sw-postgres
+            __panelId__: "2"
+            summary: 'PostgreSQL started again {{ humanizeDuration $values.B.Value }} ago, cutting the connections of the backend'
+          labels:
+            severity: info
+            source: postgres
           isPaused: false
     - orgId: 1
       name: Prometheus

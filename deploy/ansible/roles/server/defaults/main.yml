@@ -179,6 +179,13 @@ server_prometheus_static_jobs:
     targets: [localhost:9324]
   - name: nginx
     targets: [localhost:9913]
+# The exporters of a database server apart from this one, which its hosting runs, host:port each, set in the
+# inventory: its node-exporter, which the node job scrapes beside this server's, and postgres_exporter, the postgres
+# job. Both have the label role="database". Either may stay empty: without postgres_exporter the PostgreSQL dashboard
+# and rules see nothing, and a PostgreSQL on this server needs no other node-exporter. See "PostgreSQL metrics" in
+# deploy/README.md.
+server_prometheus_db_node_exporter: ""
+server_prometheus_postgres_exporter: ""
 
 # nginx-module-vts, which counts the traffic of each nginx site and upstream for the nginx job, see "nginx metrics" in
 # deploy/README.md. Debian has no package of it: the run builds it for the installed nginx from these sources, which

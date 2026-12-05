@@ -1,6 +1,6 @@
 # The notification policies, exported from Grafana: all the alerts go to the alerts channel through the backend's
-# webhook, warnings and notices muted at their times. The rules about Celery and Django name their contact point
-# themselves (rules.yaml) and skip these.
+# webhook, warnings and notices muted at their times. The rules that tell the backend is down, such as those about
+# Celery, Django and the database, name their contact point themselves (rules.yaml) and skip these.
 apiVersion: 1
 policies:
   - orgId: 1

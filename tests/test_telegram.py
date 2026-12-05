@@ -11,9 +11,12 @@ from types import SimpleNamespace
 from unittest import mock
 
 import requests
+from celery import states
+from celery.app.trace import trace_task
 from kombu.exceptions import OperationalError
 
 from django.contrib.sites.models import Site
+from django.db import DatabaseError
 from django.db.backends.utils import CursorWrapper
 from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
@@ -244,6 +247,18 @@ class NotifyAlertsTests(SimpleTestCase):
         self.assertEqual(retry.call_args.kwargs['countdown'], 60)
         self.assertAlmostEqual(retry.call_args.kwargs['expires'], timezone.now() + timedelta(hours=6),
                                delta=timedelta(minutes=1))
+
+    def test_alert_is_posted_while_the_database_is_down(self):
+        # As a worker runs it, which records the other tasks' start in the database before their body, and reports
+        # the failure to record its success as an error outside the body
+        self.addCleanup(setattr, notify_alerts, '__trace__', None)
+        with mock.patch.object(notify_alerts.backend, 'store_result', side_effect=DatabaseError('down')) as store, \
+                mock.patch('shop.tasks.admin.send_html') as send, \
+                mock.patch('celery.app.trace.logger'), self.assertWarns(RuntimeWarning):
+            trace_task(notify_alerts, 'alert-id', ('Firing',), {}, {'delivery_info': {}, 'hostname': 'test'},
+                       app=app, eager=False)
+        self.assertEqual(send.call_args.args, ('Firing', '-1002'))
+        self.assertNotIn(states.STARTED, [call.args[2] for call in store.call_args_list])
 
 
 class OrderNoticeTests(TestCase):

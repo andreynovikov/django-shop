@@ -1531,9 +1531,9 @@ ARGS="--web.listen-address=127.0.0.1:9100"
 ```
 
 `/etc/prometheus/prometheus.yml` scrapes Prometheus itself on `/prometheus/metrics`, node-exporter, the Django
-exporters and those below (`celery` on 9808, `docker` on 9323, `docker_cadvsor` on 9324, `nginx` on 9913), see
-[the role's template](ansible/roles/server/templates/prometheus.yml.j2). Prometheus has no alert rules, and no
-Alertmanager: the rules are Grafana's, see [Grafana](#grafana). Check a change before reloading:
+exporters and those below (`celery` on 9808, `docker` on 9323, `docker_cadvsor` on 9324, `nginx` on 9913, and the
+database server's), see [the role's template](ansible/roles/server/templates/prometheus.yml.j2). Prometheus has no
+alert rules, and no Alertmanager: the rules are Grafana's, see [Grafana](#grafana). Check a change before reloading:
 
 ```sh
 promtool check config /etc/prometheus/prometheus.yml
@@ -1652,6 +1652,29 @@ whose directives nginx refuses without the module, and run the tag after the upg
 set `server_nginx_vts_version` and its `server_nginx_vts_sha256`, that of
 `https://github.com/vozlt/nginx-module-vts/archive/refs/tags/<version>.tar.gz`.
 
+### PostgreSQL metrics
+
+PostgreSQL runs on the hosting's own server, and the hosting runs its exporters there: node-exporter and
+postgres_exporter, which Prometheus reaches over the private network. `server_prometheus_db_node_exporter` and
+`server_prometheus_postgres_exporter` in `inventory.yml` give their `host:port`. The `prometheus` tag adds the first
+to the `node` job, beside this server's node-exporter, and scrapes the second as the `postgres` job. Both have the
+label `role="database"`. Either may be left out. A PostgreSQL on this server would need only a postgres_exporter of
+its own, such as Debian's `prometheus-postgres-exporter` on 127.0.0.1, and no other node-exporter.
+
+The PostgreSQL dashboard gets these panels from postgres_exporter:
+
+- whether PostgreSQL is up;
+- connections against the slots that ordinary roles may use;
+- sessions by state;
+- transactions and rows;
+- the longest transaction;
+- locks, deadlocks and temporary files;
+- database sizes and cache hits.
+
+The database server's CPU, memory, disks and network come from its node-exporter. The Host dashboard also shows that
+server: pick its instance under "Host". The Node rules cover it as they do this server. Without the exporters the
+dashboard shows no data, and the [PostgreSQL rules](#grafana-alerts) read none, which they take as OK.
+
 ## Grafana
 
 Grafana is installed by hand from [its Debian repository](https://grafana.com/docs/grafana/latest/setup-grafana/installation/debian/)
@@ -1731,10 +1754,15 @@ answers 204 once the alert is queued, 403 to a wrong or unset token, and 503 whe
 down, which makes Grafana try again for a few minutes. Deploy the backend before a notification policy routes alerts
 to the webhook.
 
-The alerts that tell the backend itself is down can't reach the channel this way: the rules about Celery and Django
-name Grafana's own contact point "Thsm Adm Channel", which posts to the channel and mails `GRAFANA_ADMIN_EMAIL`, and
-skip the notification policies. Celery and Redis are also watched by `check_health` outside Celery (see
-[Health check](#health-check)).
+The webhook still queues alerts while PostgreSQL refuses connections: Celery logs the failure of the task's database
+row and publishes the task anyway. `notify_alerts` doesn't record its start (`task_track_started`), which would fail
+before the post. When the database server doesn't answer at all, each connection attempt waits for the TCP timeout
+(`DATABASES` sets no `connect_timeout`), longer than Grafana waits.
+
+The alerts that tell the backend itself is down can't reach the channel this way: the rules about Celery, Django and
+the database's outage name Grafana's own contact point "Thsm Adm Channel", which posts to the channel and mails
+`GRAFANA_ADMIN_EMAIL`, and skip the notification policies. Celery and Redis are also watched by `check_health`
+outside Celery (see [Health check](#health-check)).
 
 The nginx rules read the [nginx metrics](#nginx-metrics) of each site with some traffic, so that a quiet site raises
 nothing. "Site 5xx responses" warns when over 5% of a site's responses are 5xx errors for 10 minutes, a storefront's
@@ -1744,6 +1772,19 @@ storefront's own server counts too. "Site unavailable" names "Thsm Adm Channel" 
 the backend's webhook may be what is down. "Slow upstream" warns when the slowest 5% of the answers of a storefront or
 the API take over 5 seconds for 10 minutes; the admin's sockets, whose exports and instant notices take long, are left
 out.
+
+The PostgreSQL rules read the [database server's exporters](#postgresql-metrics):
+
+- "Database down" alerts after a minute in which postgres_exporter can't reach PostgreSQL (`pg_up`), or no exporter
+  of the database server answers.
+- "Database connections running out" alerts when over 90% of the slots that ordinary roles may use are taken.
+  `check_health` raises its problem at 80%, but can't connect at 100%.
+- "Transaction left open" warns when a session has kept a transaction idle for 5 minutes. Its locks make the
+  backend's queries wait and give up after `lock_timeout`.
+- "Deadlocks" warns when PostgreSQL broke a deadlock in the past 10 minutes.
+- "Database restarted", a notice, fires for 15 minutes after PostgreSQL started.
+
+The first two name "Thsm Adm Channel", since the backend can't work without the database.
 
 The policies send an alert that keeps firing again every four hours. The mute timings, in Moscow time, hold back
 warnings from 23:30 to 08:00 and notices from 18:00 to 09:00. "Exporter down" tells when Prometheus can't scrape an
