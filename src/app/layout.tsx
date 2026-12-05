@@ -1,4 +1,4 @@
-import { ReactNode } from 'react'
+import { cache, ReactNode } from 'react'
 import { Metadata } from 'next/types'
 import Script from 'next/script'
 
@@ -15,10 +15,12 @@ import TopBar from '@/components/layout/topbar'
 import BottomBar from '@/components/layout/bottombar'
 import HandheldBottomBar from '@/components/layout/handheld-bottombar'
 import ScrollTopButton from '@/components/layout/scroll-top-button'
-import { loadCategories } from '@/lib/queries'
+import { loadCategories, loadCurrentSite } from '@/lib/queries'
 import { YandexMetrika } from '@/lib/ymec'
 
 import Providers from './providers'
+
+const getSite = cache(loadCurrentSite)
 
 export const metadata: Metadata = {
   title: {
@@ -34,7 +36,7 @@ export const metadata: Metadata = {
 }
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
-  const categories = await loadCategories()
+  const [categories, site] = await Promise.all([loadCategories(), getSite()])
 
   // While the full-screen image gallery (.sw-no-body-scroll) is open, the page under it doesn't scroll.
   // `isolate` makes the page its own stacking context, as Base UI advises, so the popups it portals into the body
@@ -56,15 +58,16 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
           </div>
         </Providers>
       </body>
-      {process.env.NEXT_PUBLIC_YANDEX_METRIKA_ID && <YandexMetrika
-        ymId={process.env.NEXT_PUBLIC_YANDEX_METRIKA_ID}
+      {/* The counter is in the site's profile in the backend */}
+      {site.metrika_counter ? <YandexMetrika
+        ymId={site.metrika_counter}
         trackHash
         trackLinks
         accurateTrackBounce
         webvisor
         clickmap
         ecommerce="dataLayer"
-      />}
+      /> : null}
       {process.env.NEXT_PUBLIC_JIVO_KEY && <Script src={"https://code.jivo.ru/widget/" + process.env.NEXT_PUBLIC_JIVO_KEY} strategy="lazyOnload" />}
     </html>
   )
