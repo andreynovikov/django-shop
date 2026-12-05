@@ -3,11 +3,13 @@ The storefronts' orders in Yandex Metrika's CRM data, see shop/tasks/metrika.py.
 """
 import io
 import json
+from importlib import import_module
 from unittest import mock
 from urllib.error import HTTPError
 
 from django.contrib.sites.models import Site
 from django.core.management import CommandError, call_command
+from django.apps import apps
 from django.test import TestCase, override_settings
 
 from sewingworld.models import SiteProfile
@@ -199,3 +201,14 @@ class SignalTests(TestCase):
         with self.captureOnCommitCallbacks(execute=True):
             Order.objects.create(user=self.user, site=Site.objects.get_current())
         self.upload.apply_async_on_commit.assert_not_called()
+
+
+class HealthCheckMigrationTests(TestCase):
+    migration = import_module('shop.migrations.0293_metrika_health_checks')
+
+    def test_admin_lists_the_checks_before_the_first_upload(self):
+        HealthCheck.objects.all().delete()
+        HealthCheck.objects.create(operation='shop.tasks.ym_upload_order', failures=2)  # an upload already ran
+        self.migration.create_checks(apps, None)
+        self.assertEqual(sorted(HealthCheck.objects.values_list('operation', 'failures')),
+                         [('shop.tasks.ym_upload_order', 2), ('shop.tasks.ym_upload_user', 0)])

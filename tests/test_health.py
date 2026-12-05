@@ -506,7 +506,8 @@ class QueuesGroupTests(TestCase):
 
     def test_migration_creates_the_checks_of_the_group(self):
         migration = import_module('shop.migrations.0280_queue_health_checks')
-        created = set(HealthCheck.objects.filter(integration=None).values_list('operation', flat=True))
+        metrika = import_module('shop.migrations.0293_metrika_health_checks')  # tested in test_metrika.py
+        created = set(HealthCheck.objects.filter(integration=None).exclude(operation__in=metrika.OPERATIONS).values_list('operation', flat=True))
         self.assertEqual(created, set(migration.OPERATIONS))
         self.assertIn(health.MONITOR, created)
         # Queues added since are the command's to create. MONITOR has moved to the system's group.
