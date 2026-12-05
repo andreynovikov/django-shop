@@ -67,5 +67,12 @@ all:
         backup_host_rest_server_clients: [203.0.113.10]
         # Users who read the logs without sudo
         backup_host_adm_users: [andrey]
+        # Users created if they aren't there, with keys and a password hash as in server_users
+        backup_host_users:
+          - name: nikolays
+            groups: [adm, sudo]
+            # password: '$6$...'
+            # ssh_keys:
+            #   - ssh-ed25519 AAAA... nikolays
         # The password of the production server's login, backup_host_login_password, is in the vault
         # group_vars/backup/secrets.yml, see README.md

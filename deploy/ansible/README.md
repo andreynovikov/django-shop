@@ -286,7 +286,9 @@ The backup host is a machine of ours where you already log in as your user, so i
 production server's address into `backup_host_rest_server_clients` of the `backup` group first, and keep an ssh
 session open: the run turns on the firewall, which lets in only ssh and, from that address, restic-rest-server.
 Behind a router that forwards another port to ssh, give that port as `ansible_port` of the host, and its sshd port
-as `backup_host_ssh_port` if it isn't 22. Over a slow link, raise `ansible_timeout`, 10 seconds by default.
+as `backup_host_ssh_port` if it isn't 22. Over a slow link, raise `ansible_timeout`, 10 seconds by default. Other
+users, such as an admin with `sudo`, go in `backup_host_users`, with keys and a password hash as in `server_users`:
+the run creates those that aren't there and adds them to their groups.
 
 ```sh
 ansible-playbook -i inventory.yml site.yml --limit backup.example.ru -K -J

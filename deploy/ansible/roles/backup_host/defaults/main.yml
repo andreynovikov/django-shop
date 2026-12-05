@@ -8,7 +8,13 @@ backup_host_media_hosts: www.sewing-world.ru
 # also gets its alarms by mail, if the backup host can send it: bsd-mailx is installed then.
 backup_host_alert_email: ""
 
-# Users who read the logs without sudo, as members of adm. They must exist, the role doesn't create them.
+# Users the role creates, if they aren't there, and adds to their groups: sudo lets one run commands as root, adm read
+# the logs. Each may also have ssh_keys, public keys to authorize, and password, a crypt hash (openssl passwd -6) that
+# is set only when the user is created; sudo asks for it.
+backup_host_users: []
+
+# Users who read the logs without sudo, as members of adm. They must exist: the role doesn't create them, unless they
+# are in backup_host_users.
 backup_host_adm_users: []
 
 # The name of the self-signed TLS certificate that the role creates, the one in the production server's

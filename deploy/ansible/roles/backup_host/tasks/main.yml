@@ -13,6 +13,28 @@
   notify: Reload ssh
   tags: ssh
 
+- name: Create users
+  ansible.builtin.user:
+    name: "{{ item.name }}"
+    groups: "{{ item.groups | default([]) }}"
+    append: true
+    shell: /bin/bash
+    password: "{{ item.password | default(omit) }}"
+    update_password: on_create
+  loop: "{{ backup_host_users }}"
+  loop_control:
+    label: "{{ item.name }}"
+  tags: users
+
+- name: Authorize ssh keys of users
+  ansible.posix.authorized_key:
+    user: "{{ item.0.name }}"
+    key: "{{ item.1 }}"
+  loop: "{{ backup_host_users | subelements('ssh_keys', skip_missing=true) }}"
+  loop_control:
+    label: "{{ item.0.name }}"
+  tags: users
+
 - name: Read the users
   ansible.builtin.getent:
     database: passwd
