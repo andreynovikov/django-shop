@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures'
+import { test, expect, gotoHydrated } from './fixtures'
 
 // Phones menu is shown only below the lg breakpoint
 test.use({ viewport: { width: 390, height: 844 } })
@@ -43,13 +43,12 @@ test.describe('on desktop', () => {
     await expect(page.getByRole('navigation', { name: 'Разделы сайта' }).getByRole('link', { name: 'Сервисные центры' })).toBeVisible()
   })
 
-  test('favorites tool shows tooltip', async ({ page, backend, isMobile }) => {
+  test('favorites tool shows tooltip', async ({ page, isMobile }) => {
     test.skip(isMobile, 'Tooltips open on hover')
-    backend.signIn()
-    await page.goto('/cart/')
+    await gotoHydrated(page, '/cart/')
     const tooltip = page.getByRole('tooltip')
 
-    // the tool is rendered only for signed in users, so the page is hydrated when it appears
+    // anyone can mark favorites, the tool is shown to anonymous visitors too
     await page.getByRole('link', { name: 'Избранное', exact: true }).hover()
     await expect(tooltip).toHaveText('Избранное')
     await expect(tooltip).toHaveAttribute('data-side', 'top')

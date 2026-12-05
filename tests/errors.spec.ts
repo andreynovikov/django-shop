@@ -149,12 +149,12 @@ test('failed payment is told in a toast', async ({ page, backend }) => {
   await expect(page).toHaveURL(new RegExp(`/user/orders/${order.id}/$`))
 })
 
-test('favorite after the session ended asks to sign in', async ({ page, backend }) => {
-  backend.signIn()
-  backend.failNext('POST', 'favorites/add/', { status: 403, body: { detail: 'Войдите на сайт, чтобы продолжить' } })
+test('failed favorite shows the backend message', async ({ page, backend }) => {
+  backend.failNext('POST', 'favorites/add/', { status: 400, body: { product: [NO_PRODUCT] } })
   await gotoHydrated(page, `/products/${product.code}/`)
   await page.getByRole('button', { name: 'Отложить' }).click()
 
   await expect(toasts(page).getByText('Товар не добавлен в избранное')).toBeVisible()
-  await expect(toasts(page).getByText('Войдите на сайт, чтобы продолжить')).toBeVisible()
+  await expect(toasts(page).getByText(NO_PRODUCT)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Отложить' })).toHaveAttribute('aria-pressed', 'false')
 })

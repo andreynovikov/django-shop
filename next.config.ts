@@ -39,6 +39,11 @@ const nextConfig: NextConfig = {
         destination: '/blog/entries',
         permanent: true
       },
+      {
+        source: '/user/favorites',
+        destination: '/favorites/',
+        permanent: true
+      },
       // ancient links
       {
         source: '/index.html',

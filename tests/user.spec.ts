@@ -57,7 +57,6 @@ test('user menu switches account pages', async ({ page, isMobile }) => {
   await expect(heading).toHaveText('Список заказов')
 
   const pages = [
-    { link: /Избранное/, title: 'Избранное', path: '/user/favorites/' },
     { link: /Профиль/, title: 'Профиль', path: '/user/profile/' },
     { link: /Заказы/, title: 'Список заказов', path: '/user/orders/' },
   ]

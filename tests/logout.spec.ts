@@ -3,14 +3,18 @@ import { test, expect, accountLink } from './fixtures'
 test('user logs out from the topbar menu', async ({ page, backend, isMobile }) => {
   test.skip(isMobile, 'The menu opens on hover from the lg breakpoint')
   backend.signIn()
+  backend.addFavorites([{ id: 1 }])
   await page.goto('/cart/')
+  const favoritesLink = page.getByRole('link', { name: 'Избранное', exact: true })
+  await expect(favoritesLink).toHaveText('1')
 
   await accountLink(page).hover()
   await page.getByRole('banner').getByRole('button', { name: 'Выйти' }).click()
 
   await expect(page.getByRole('button', { name: 'Вход в личный кабинет', exact: true })).toBeVisible()
   await expect(accountLink(page)).toHaveCount(0)
-  await expect(page.getByRole('link', { name: 'Избранное', exact: true })).toHaveCount(0)
+  // the account keeps its favorites, the anonymous session has none
+  await expect(favoritesLink).toHaveText('')
   expect(backend.user).toBeUndefined()
 })
 

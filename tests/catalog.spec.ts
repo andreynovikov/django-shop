@@ -81,13 +81,12 @@ test('slider filter updates query', async ({ page, isMobile }) => {
   await expect(page).not.toHaveURL(/[?&]sm_power=/)
 })
 
-test('favorite icon shows tooltip', async ({ page, backend, isMobile }) => {
+test('favorite icon shows tooltip', async ({ page, isMobile }) => {
   test.skip(isMobile, 'Tooltips open on hover')
-  backend.signIn()
-  await page.goto('/catalog/sewing_machines/')
+  await gotoHydrated(page, '/catalog/sewing_machines/')
   const tooltip = page.getByRole('tooltip')
 
-  // the icon is rendered only for signed in users, so the page is hydrated when it appears
+  // anyone can mark favorites, the icon is on every card
   await page.getByRole('button', { name: 'Отложить' }).first().hover()
   await expect(tooltip).toHaveText('Отложить')
   await expect(tooltip).toHaveAttribute('data-side', 'left')

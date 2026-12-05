@@ -122,7 +122,7 @@ export default function UserSidebar() {
             )}
             {storefront.favorites && (
               <li className="border-b">
-                <Link className={`${navLinkClass({ active: pathname === '/user/favorites/' })} ${menuLinkClass}`} href="/user/favorites/" aria-current={pathname === '/user/favorites/' ? 'page' : undefined}>
+                <Link className={`${navLinkClass()} ${menuLinkClass}`} href="/favorites/">
                   <IconHeart {...menuIcon} />Избранное
                   {favorites.length > 0 && <span className="ms-auto text-sm text-muted">{favorites.length}</span>}
                 </Link>

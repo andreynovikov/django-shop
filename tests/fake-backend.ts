@@ -162,6 +162,8 @@ export class FakeBackend {
   private sessionUserId: number | null = null
   private basket: { id: number, items: { id: number, product: BasketItemProduct, quantity: number }[], utm_source: string } | null = null
   private favorites = new Map<number, number[]>()
+  // an anonymous visitor's favorites, which signing in adds to the account's, see sign_in()
+  private sessionFavorites: number[] = []
   private orders: FakeOrder[] = []
   // orders made at checkout by the basket id, which useCreateOrder sends as the Idempotency-Key
   private checkoutOrders = new Map<string, number>()
@@ -235,8 +237,16 @@ export class FakeBackend {
   // Seeds a user and starts their session without going through the login form
   signIn(user: Partial<FakeUser> = {}) {
     const created = this.addUser(user)
-    this.sessionUserId = created.id
+    this.startSession(created)
     return created
+  }
+
+  // Follows sign_in(): the favorites marked before signing in are added to the account's
+  private startSession(user: FakeUser) {
+    this.sessionUserId = user.id
+    const favorites = this.favorites.get(user.id) ?? []
+    this.favorites.set(user.id, [...favorites, ...this.sessionFavorites.filter(id => !favorites.includes(id))])
+    this.sessionFavorites = []
   }
 
   addProducts(...products: (ProductInfo | BasketItemProduct)[]) {
@@ -326,11 +336,13 @@ export class FakeBackend {
     return this.orderJson(created)
   }
 
-  // Seeds favorites of the given user, the signed in one by default
+  // Seeds favorites of the given user, by default the signed in one, or the anonymous session's
   addFavorites(products: { id: number }[], user = this.user) {
+    const ids = products.map(({ id }) => id)
     if (user === undefined)
-      throw new Error('addFavorites needs a user')
-    this.favorites.set(user.id, [...this.favorites.get(user.id) ?? [], ...products.map(({ id }) => id)])
+      this.sessionFavorites.push(...ids)
+    else
+      this.favorites.set(user.id, [...this.favorites.get(user.id) ?? [], ...ids])
   }
 
   // Seeds the basket of the session
@@ -359,7 +371,7 @@ export class FakeBackend {
   }
 
   get favoriteIds() {
-    return this.sessionUserId === null ? [] : this.favorites.get(this.sessionUserId) ?? []
+    return this.sessionUserId === null ? this.sessionFavorites : this.favorites.get(this.sessionUserId) ?? []
   }
 
   lastOrder() {
@@ -483,8 +495,9 @@ export class FakeBackend {
     if (method === 'GET' && key === 'current')
       return ok(this.user ? this.userJson(this.user) : { id: null, is_anonymous: true } as AnonymousUser)
     if (method === 'POST' && key === 'logout') {
-      // the backend keeps the basket of the session
+      // the backend keeps the basket of the session, and flushes the rest
       this.sessionUserId = null
+      this.sessionFavorites = []
       return noContent()
     }
     if (method === 'POST' && key === undefined)
@@ -540,7 +553,7 @@ export class FakeBackend {
       email_verified: false, phone_verified: true,
       permanent_password: password.length > 0, password: password || undefined,
     })
-    this.sessionUserId = user.id
+    this.startSession(user)
     if (email)
       this.sendEmailLink(user)
     return { status: 201, body: this.userJson(user) }
@@ -630,7 +643,7 @@ export class FakeBackend {
     if (user === undefined && ['order', 'preorder', 'warranty'].includes(String(body.ctx))) {
       // the backend silently registers a buyer, without sending a code or taking a permanent password
       user = this.addUser({ phone, name: '', username: '', phone_verified: false })
-      this.sessionUserId = user.id
+      this.startSession(user)
       return ok({ id: user.id, registered: true })
     }
     if (user === undefined || !body.password)
@@ -644,7 +657,7 @@ export class FakeBackend {
       user.password = body.permanent_password
       user.permanent_password = true
     }
-    this.sessionUserId = user.id
+    this.startSession(user)
     return ok({ id: user.id, registered: false })
   }
 
@@ -1010,17 +1023,19 @@ export class FakeBackend {
     }
   }
 
+  // An anonymous visitor's favorites are kept in the session
   private respondFavorites(method: string, [action]: string[], body: Body) {
-    const user = this.user
     if (method === 'GET' && action === undefined)
-      return user ? ok(this.favoriteIds) : notAuthenticated()
+      return ok(this.favoriteIds)
     if (method !== 'POST' || !['add', 'remove'].includes(action))
       return undefined
-    if (!user)
-      return notAuthenticated()
     const product = Number(body.product)
-    const favorites = this.favoriteIds.filter(id => id !== product)
-    this.favorites.set(user.id, action === 'add' ? [...favorites, product] : favorites)
+    const ids = this.favoriteIds
+    const favorites = action === 'remove' ? ids.filter(id => id !== product) : ids.includes(product) ? ids : [...ids, product]
+    if (this.user)
+      this.favorites.set(this.user.id, favorites)
+    else
+      this.sessionFavorites = favorites
     return noContent()
   }
 

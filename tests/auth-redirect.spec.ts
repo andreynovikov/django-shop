@@ -9,7 +9,7 @@ test.slow()
 const expectLoginFor = (page: Page, path: string) =>
   expect(page).toHaveURL(url => url.pathname === '/login/' && url.searchParams.get('callbackUrl') === path, { timeout: 30_000 })
 
-for (const path of ['/user/orders/', '/user/favorites/', '/user/profile/']) {
+for (const path of ['/user/orders/', '/user/profile/']) {
   test(`${path} asks to log in and comes back`, async ({ page, backend }) => {
     const user = backend.addUser()
     await page.goto(path)

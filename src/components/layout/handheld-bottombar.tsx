@@ -8,12 +8,10 @@ import { handheldBadgeClass, handheldIconClass, handheldItemClass, handheldLabel
 
 import useComparison from '@/lib/comparison'
 import useFavorites from '@/lib/favorites'
-import { useSession } from '@/lib/session'
 import { useToolbar } from '@/lib/toolbar'
 import { useTopbar } from '@/lib/topbar'
 
 export default function HandheldBottomBar() {
-  const { status } = useSession()
   const { comparisons } = useComparison()
   const { favorites } = useFavorites()
   const { item } = useToolbar()
@@ -46,15 +44,13 @@ export default function HandheldBottomBar() {
           <span className={handheldLabelClass}>Сравнение</span>
         </Link>
       )}
-      {status === 'authenticated' && (
-        <Link className={handheldItemClass} href="/user/favorites" aria-label="Избранное">
-          <span className={handheldIconClass}>
-            <IconHeart size={20} stroke={1.5} />
-            {favorites.length > 0 && <span className={handheldBadgeClass}>{favorites.length}</span>}
-          </span>
-          <span className={handheldLabelClass}>Избранное</span>
-        </Link>
-      )}
+      <Link className={handheldItemClass} href="/favorites/" aria-label="Избранное">
+        <span className={handheldIconClass}>
+          <IconHeart size={20} stroke={1.5} />
+          {favorites.length > 0 && <span className={handheldBadgeClass}>{favorites.length}</span>}
+        </span>
+        <span className={handheldLabelClass}>Избранное</span>
+      </Link>
       <MobileCartNotice extraItemsCount={extraItemsCount} />
     </div>
   )
