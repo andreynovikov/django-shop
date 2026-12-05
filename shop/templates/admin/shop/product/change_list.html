@@ -23,8 +23,34 @@
     .field-integrations div.unchecked {
         display: none;
     }
-    .field-integrations:hover div.unchecked {
+    /* A click anywhere in the cell, except on an integration, shows or hides the unchecked ones */
+    td.field-integrations {
+        position: relative;
+        padding-right: 16px;
+        cursor: pointer;
+    }
+    td.field-integrations label {
+        cursor: default;
+    }
+    .field-integrations.expanded div.unchecked {
         display: block;
+    }
+    .field-integrations .expand-toggle {
+        display: inline-block;
+        position: absolute;
+        top: 2px;
+        right: 2px;
+        font-size: 11px;
+        line-height: 1;
+        color: var(--body-quiet-color);
+        transition: transform 0.15s;
+    }
+    .field-integrations.expanded .expand-toggle {
+        transform: rotate(180deg);
+    }
+    /* Nothing to show or hide where every integration is checked */
+    .field-integrations:not(:has(div.unchecked)) .expand-toggle {
+        visibility: hidden;
     }
 </style>
 {% endblock %}
@@ -50,6 +76,15 @@
                } else {
                    $(this).closest('div').addClass('unchecked');
                }
+            });
+
+            $('#result_list td.field-integrations').has('input[type=checkbox]')
+                .append('<i class="ti ti-chevron-down expand-toggle" title="Показать или скрыть все интеграции" aria-hidden="true"></i>');
+            $('#result_list').on('click', 'td.field-integrations', function(event) {
+                // Checking an integration, by its box or its name, leaves the list as it is
+                if (!$(event.target).closest('label, input').length) {
+                    $(this).toggleClass('expanded');
+                }
             });
         });
     })(django.jQuery);
