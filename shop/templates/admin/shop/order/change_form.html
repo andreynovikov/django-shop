@@ -69,6 +69,8 @@
         /* Custom styling */
         #id_alert { font-weight: bold; color: var(--error-fg); }
         span.sw-product-state { display: inline-block; }
+        #items-group th:has(> input.delete-all) { white-space: nowrap; }
+        #items-group th input.delete-all { margin: 0 4px 0 0; vertical-align: middle; }
         div.tabular tr.form-row:has(span.sw-product-state) { background-color: var(--sw-highlight-bg); }
 {% if original.status > original.STATUS_COLLECTED %}{% if not original.wiring_date or not original.wirehouse or not original.buyer or not original.seller %}
         /* Wiring data to fill in */
@@ -132,6 +134,23 @@
         $("#items-group").after("<div style=\"text-align:right; margin-bottom:0\" class=\"lead\">Всего: " + Products_Price + "</div>");
         $("#items-group").after("<div style=\"text-align:right; margin-bottom:0"+ WeightStyle + "\" class=\"lead\"" + WeightTitle + ">Общий вес: " + Weight.toFixed(3) + "</div>");
         $("#content h1").append(' <b>' + Number + '</b> ' + DateTime);
+
+        // A checkbox in the «Удалить?» header that checks or unchecks every item's
+        var $ItemDeletes = $("#items-group td.delete input[type='checkbox'][name$='-DELETE']");
+        if ($ItemDeletes.length > 0) {
+            var $DeleteAll = $('<input type="checkbox" class="delete-all" title="Отметить все позиции для удаления">');
+            var syncDeleteAll = function() {
+                var checked = $ItemDeletes.filter(':checked').length;
+                $DeleteAll.prop('checked', checked === $ItemDeletes.length);
+                $DeleteAll.prop('indeterminate', checked > 0 && checked < $ItemDeletes.length);
+            };
+            $("#items-group table thead th").last().prepend($DeleteAll);
+            $DeleteAll.on('change', function() {
+                $ItemDeletes.prop('checked', this.checked).trigger('change');
+            });
+            $ItemDeletes.on('change', syncDeleteAll);
+            syncDeleteAll();
+        }
     });
 
     var documentBoxLink = document.getElementById("documentboxlink");
