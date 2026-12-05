@@ -9,8 +9,8 @@ const RESPONSE_HEADERS = ['cache-control', 'vary', 'retry-after']
 // Next 16.4.5 drops them itself, 16.4.3 doesn't.
 const DECODED_HEADERS = ['content-encoding', 'content-length']
 
-// The old name is read until the backend's cookie rename has been out for SESSION_COOKIE_AGE (4 weeks)
-const CSRF_COOKIES = ['__Host-csrftoken', 'csrftoken']
+// Django's CSRF_COOKIE_NAME
+const CSRF_COOKIE = '__Host-csrftoken'
 
 // Every apiFetch() in the browser comes here (see lib/queries/fetch.ts): the browser has no API_SERVER, and the
 // session and CSRF cookies are this site's. Server-side reads go to Django directly.
@@ -48,7 +48,7 @@ async function proxyRequest(request: NextRequest, { params }: RouteContext<'/api
   // Django checks the header against the cookie for signed-in users. The checks above are what keep
   // other sites out; the copy only satisfies Django.
   if (isMutationRequest) {
-    const csrf = CSRF_COOKIES.map(name => request.cookies.get(name)?.value).find(value => value !== undefined)
+    const csrf = request.cookies.get(CSRF_COOKIE)?.value
     if (csrf !== undefined)
       headers.push(['x-csrftoken', csrf])
   }
