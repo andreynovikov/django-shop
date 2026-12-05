@@ -168,10 +168,10 @@ CSRF_COOKIE_SECURE = True
 SESSION_COOKIE_SAMESITE = 'Lax'
 SESSION_COOKIE_SECURE = True
 SESSION_COOKIE_AGE = 2419200  # 4 weeks
-# __Host-sessionid and __Host-csrftoken keep pages on other subdomains from setting these cookies. Switch to them
-# only when every storefront proxy reads the new CSRF cookie name; CookieRenameMiddleware moves visitors over.
-SESSION_COOKIE_NAME = env('SESSION_COOKIE_NAME', default='sessionid')
-CSRF_COOKIE_NAME = env('CSRF_COOKIE_NAME', default='csrftoken')
+# __Host- keeps pages on other subdomains from setting these cookies. The storefront proxies read the CSRF cookie
+# by this name (CSRF_COOKIE in their src/app/api/v0/[...path]/route.ts).
+SESSION_COOKIE_NAME = env('SESSION_COOKIE_NAME', default='__Host-sessionid')
+CSRF_COOKIE_NAME = env('CSRF_COOKIE_NAME', default='__Host-csrftoken')
 
 CELERY_BROKER_URL = env('CELERY_BROKER_URL')
 # Redis of the admin's instant notices (sewingworld/notifications.py), the broker's by default. Another URL turns

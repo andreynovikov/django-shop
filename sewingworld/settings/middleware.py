@@ -8,8 +8,6 @@ MIDDLEWARE = (
     # before everything that uses the site, the client address or the session
     'sewingworld.middleware.FrontendKeyMiddleware',
     'sewingworld.middleware.BlockedIpMiddleware',
-    'sewingworld.middleware.SiteDetectionMiddleware',
-    'sewingworld.middleware.CookieRenameMiddleware',
     'sewingworld.middleware.PrivateApiCacheMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',

@@ -1,4 +1,3 @@
-from django.contrib.postgres.fields import ArrayField
 from django.contrib.sites.models import Site
 from django.db import models
 
@@ -26,8 +25,6 @@ class SiteProfile(models.Model):
     # The site's own YooKassa shop; without it payments go to the order seller's, see integrations.yookassa.configure_yookassa()
     yookassa_id = models.CharField('ID аккаунта ЮKassa', max_length=20, blank=True)
     yookassa_key = models.CharField('секретный ключ ЮKassa', max_length=255, blank=True)
-    # Other domains of the site, which SiteDetectionMiddleware takes for it in Origin and Referer
-    aliases = ArrayField(models.CharField(max_length=100), verbose_name='домены-ссылки', blank=True, null=True)
 
     class Meta:
         verbose_name = 'профиль сайта'

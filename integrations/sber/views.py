@@ -14,6 +14,7 @@ from functools import wraps
 from decimal import Decimal
 
 from django.conf import settings
+from django.contrib.sites.models import Site
 from django.db import transaction
 from django.contrib.auth import SESSION_KEY
 from django.http import JsonResponse, HttpResponseForbidden
@@ -160,7 +161,7 @@ def new_order(request):
     # Order.register() takes the buyer from the basket's session, so this request's session is signed in
     # as the service user of SberMegaMarket orders
     user = ShopUser.objects.get(phone='0001')
-    integration = Integration.objects.filter(target_site=request.site, utm_source='sber').first()
+    integration = Integration.objects.filter(target_site=Site.objects.get_current(), utm_source='sber').first()
 
     if not request.session.session_key:
         request.session.save()

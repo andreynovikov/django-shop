@@ -8,8 +8,9 @@ tests check this API's schema.
 
 - `SiteProfile` extends `django.contrib.sites`. API code must use `request.site`. `settings.SITE_ID` (the main site,
   whose in-progress orders reserve stock, see `Product.get_stocks()`) is distinct from request-site selection.
-- `FrontendKeyMiddleware` (`/api/v0/`) and `SiteDetectionMiddleware` are documented in `sewingworld/middleware.py`;
-  the latter is not a replacement for the key. Keyless writes require token authentication. Preserve browser `Origin`
+- `FrontendKeyMiddleware` (`sewingworld/middleware.py`) sets `request.site` from the frontend key, or to the default
+  site, for `/api/v0/` only; nothing takes the site from `Origin` or `Referer`. Code outside the API that needs a site
+  uses `Site.objects.get_current()`. Keyless writes require token authentication. Preserve browser `Origin`
   forwarding for CSRF checks. `SECURE_SSL_REDIRECT` stays off (nginx redirects).
 - For site-specific tests, use the existing local `SiteProfile.frontend_key` and restore any key changed. Default-site
   reads can look correct even when a key is rejected.

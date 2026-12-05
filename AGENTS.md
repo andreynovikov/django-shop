@@ -98,7 +98,3 @@ python manage.py postman_spec /tmp/spec.json  # OpenAPI spec of the Postman coll
 - Preserve per-connection `lock_timeout=5s` and its propagation to `pg_dump` (`sewingworld/settings/__init__.py`). Put frequently changing models in `DB_BACKUP['HOT_MODELS']`, log tables in `EXCLUDE_DATA_APPS`.
 - Keep `postman/prerequest.js`, `postman/test.js` and `tests/test_postman_spec.py` in sync; retain `allowSideEffects`. Look up current Postman IDs rather than assuming old ones.
 - The repository is public. Never commit `SERVER.md`, `PROBLEMS.md`, `server_inspection.txt`, `inventory.yml`, credentials, TLS keys, `htpasswd` or quotations of their findings; hashes/tokens belong in ansible-vault. Consult those gitignored records for infrastructure details and known issues, and recheck code before acting.
-
-## Compatibility work requiring coordination
-
-- Keep `CookieRenameMiddleware`, the legacy `sessionid` fallback and their tests until at least **2026-12-07**. Coordinate cleanup with all five storefronts' legacy `csrftoken` support after verifying the transition completed; the date alone does not confirm it.
