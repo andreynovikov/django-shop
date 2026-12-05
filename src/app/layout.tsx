@@ -35,7 +35,9 @@ export async function generateMetadata(): Promise<Metadata> {
   }
 }
 
-export default function RootLayout({ children }: { children: ReactNode }) {
+export default async function RootLayout({ children }: { children: ReactNode }) {
+  const site = await getSite()
+
   return (
     <html lang="ru">
       <body>
@@ -50,14 +52,15 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           </div>
         </Providers>
       </body>
-      {process.env.NEXT_PUBLIC_YANDEX_METRIKA_ID && <YandexMetrika
-        ymId={process.env.NEXT_PUBLIC_YANDEX_METRIKA_ID}
+      {/* The counter is in the site's profile in the backend */}
+      {site.metrika_counter ? <YandexMetrika
+        ymId={site.metrika_counter}
         webvisor
         clickmap
         trackLinks
         accurateTrackBounce
         ecommerce="dataLayer"
-      />}
+      /> : null}
     </html>
   )
 }
