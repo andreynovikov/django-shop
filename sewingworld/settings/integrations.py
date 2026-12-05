@@ -19,8 +19,8 @@ BONUSES_SMSRU_KEY = _get('BONUSES_SMSRU_KEY')
 SMS_USLUGI_LOGIN = _get('SMS_USLUGI_LOGIN')
 SMS_USLUGI_PASSWORD = _get('SMS_USLUGI_PASSWORD')
 
-# Yandex Metrika's CDP uploads
-YM_COUNTER_ID = _get('YM_COUNTER_ID')
+# The orders of storefronts in Yandex Metrika's CRM data, see shop/tasks/metrika.py: the OAuth token of a Yandex account
+# with access to the sites' counters, which are in their profiles
 YM_API_TOKEN = _get('YM_API_TOKEN')
 
 UNISENDER_KEY = _get('UNISENDER_KEY')

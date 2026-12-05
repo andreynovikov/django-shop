@@ -25,6 +25,9 @@ class SiteProfile(models.Model):
     # The site's own YooKassa shop; without it payments go to the order seller's, see integrations.yookassa.configure_yookassa()
     yookassa_id = models.CharField('ID аккаунта ЮKassa', max_length=20, blank=True)
     yookassa_key = models.CharField('секретный ключ ЮKassa', max_length=255, blank=True)
+    # The storefront shows Metrika's tag with it, and the site's orders go to its CRM data, see shop/tasks/metrika.py
+    metrika_counter = models.PositiveIntegerField('счётчик Яндекс Метрики', null=True, blank=True,
+                                                  help_text='Номер счётчика: его код на страницах сайта, а заказы сайта передаются в Метрику')
 
     class Meta:
         verbose_name = 'профиль сайта'

@@ -95,7 +95,7 @@ class SiteProfileSerializer(NonNullModelSerializer):
 
     class Meta:
         model = SiteProfile
-        fields = ('id', 'url_prefix', 'title', 'description', 'city', 'phone', 'wholesale')
+        fields = ('id', 'url_prefix', 'title', 'description', 'city', 'phone', 'wholesale', 'metrika_counter')
 
     def get_id(self, obj) -> int:
         return obj.site.pk

@@ -136,6 +136,8 @@ BACKUP_OPERATIONS = {BACKUP_REPOSITORY} | {f'backup.{job}' for job in BACKUP_JOB
 BACKUP_INTERVAL = timedelta(minutes=10)
 BACKUP_TIMEOUT = 60
 ONEC_OPERATIONS = {DOWNLOAD, IMPORT, IMPORT_FRESH}
+# The storefronts' orders in Yandex Metrika's CRM data, see shop/tasks/metrika.py
+METRIKA_OPERATIONS = {'shop.tasks.ym_upload_user', 'shop.tasks.ym_upload_order'}
 # The sites' TLS certificates, one check for all of them: those named in the enabled nginx sites, as the Ansible role
 # reads them (deploy/ansible/roles/server/tasks/certificates.yml), each asked for by its name, which is its first domain,
 # from nginx on this server. certbot renews a certificate with a third of its lifetime left (30 of 90 days, and Let's
@@ -169,6 +171,8 @@ OPERATIONS = {
     'integrations.ym.tasks.sync_integration_order': Operation('уведомления о заказах'),
     'integrations.ym.tasks.notify_order_status': Operation('передача готовности заказов к отгрузке'),
     'integrations.ym.tasks.notify_product_stocks': Operation('передача остатков'),
+    'shop.tasks.ym_upload_user': Operation('передача покупателей в Яндекс Метрику'),
+    'shop.tasks.ym_upload_order': Operation('передача заказов в Яндекс Метрику'),
     TOKEN: Operation('срок действия токена API'),
     SMS: Operation('отправка SMS'),
     DOWNLOAD: Operation('загрузка выгрузки 1С с Яндекс.Диска'),
@@ -202,8 +206,8 @@ def operations(group_name):
 
 def subject(check):
     """
-    Whose operation the check's is, for the admin's list: the integration, the SMS provider, 1C, the backups, or the
-    server for the rest, such as Celery's queues and the database
+    Whose operation the check's is, for the admin's list: the integration, the SMS provider, 1C, Yandex Metrika, the
+    backups, or the server for the rest, such as Celery's queues and the database
     """
     if check.integration_id:
         return str(check.integration)
@@ -212,6 +216,8 @@ def subject(check):
         return choices.get(config.sw_sms_provider, config.sw_sms_provider)
     if check.operation in ONEC_OPERATIONS:
         return '1С'
+    if check.operation in METRIKA_OPERATIONS:
+        return 'Яндекс Метрика'
     if check.operation in BACKUP_OPERATIONS:
         return 'резервные копии'
     return 'сервер'

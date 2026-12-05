@@ -23,7 +23,8 @@ from shop.revalidation import CATEGORY_TREE_FIELDS, category_listing_tags, categ
 from shop.tasks.user_interaction import notify_user_order_collected, notify_user_order_delivered_shop, \
     notify_user_order_delivered, notify_user_review_products
 from shop.tasks.admin import notify_review_posted, notify_manager, notify_manager_sms, notify_manager_telegram
-from shop.tasks.integrations import create_modulpos_order, delete_modulpos_order, ym_upload_user, ym_upload_order
+from shop.tasks.integrations import create_modulpos_order, delete_modulpos_order
+from shop.tasks.metrika import FINISHED_STATUSES, ym_upload_order, ym_upload_user
 
 
 @receiver(post_save, sender=OrderItem, dispatch_uid='order_item_saved_receiver')
@@ -85,8 +86,10 @@ def order_saved(sender, **kwargs):
         if order.integration and order.integration.uses_api:
             return
 
+        # Orders of a storefront's checkout carry the visitor's Metrika client id, see shop/tasks/metrika.py
         if not order.integration and order.meta and 'clientID' in order.meta:
-            ym_upload_order.apply_async_on_commit((order.id,), countdown=360)  # let user data be uploaded before order data for new order
+            # a new order waits for its buyer's contact, which Metrika needs first
+            ym_upload_order.apply_async_on_commit((order.id, order.status in FINISHED_STATUSES), countdown=360)
 
         # An order on its way with a courier who has a ModulPOS terminal is on that terminal until its status changes
         if order.status == Order.STATUS_SENT:

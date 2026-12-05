@@ -12,7 +12,7 @@ from django.test import TestCase
 from sewingworld.models import SiteProfile
 from integrations.ym.tasks import notify_order_status
 from shop.models import Box, Integration, Order, ShopUser
-from shop.tasks import admin, integrations, user_interaction
+from shop.tasks import admin, metrika, user_interaction
 from shop.tasks.admin import notify_manager_sms
 from shop.tasks.user_interaction import notify_user_order_collected
 
@@ -109,14 +109,14 @@ class DeletedOrderTests(TestCase):
             (user_interaction.notify_user_order_delivered_shop, (order_id,)),
             (user_interaction.notify_user_order_delivered, (order_id,)),
             (user_interaction.notify_user_review_products, (order_id,)),
-            (integrations.ym_upload_user, (user.id, order_id)),
-            (integrations.ym_upload_order, (order_id,)),
+            (metrika.ym_upload_user, (user.id, order_id)),
+            (metrika.ym_upload_order, (order_id,)),
         ]
         with mock.patch('shop.tasks.admin.send_mail') as admin_mail, \
                 mock.patch('shop.tasks.admin.send_message') as telegram, \
                 mock.patch('shop.tasks.user_interaction.send_mail') as user_mail, \
                 mock.patch('shop.tasks.user_interaction.send_sms') as sms, \
-                mock.patch('shop.tasks.integrations.urlopen') as upload:
+                mock.patch('shop.tasks.metrika.urlopen') as upload:
             for task, args in tasks:
                 with self.subTest(task.name):
                     result = task.apply(args)

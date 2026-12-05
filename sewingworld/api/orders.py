@@ -31,6 +31,7 @@ from constance import config
 
 from shop import order_lock
 from shop.models import Basket, Contractor, Order, OrderItem, PosTerminal, ShopUser, Serial, Stock
+from shop.tasks import metrika
 from shop.tasks.user_interaction import notify_user_order_new_sms, notify_user_order_new_mail
 from shop.tasks.workflow import RESERVATION_EXPIRED_ALERT, update_order, without_alert, write_order
 
@@ -265,7 +266,8 @@ class OrderViewSet(viewsets.ModelViewSet):
                     return Response({'detail': BASKET_EMPTY}, status=status.HTTP_400_BAD_REQUEST)
 
                 # Keep the storefront site in the key because an integration can override the order's site.
-                order = Order.register(basket, site=request.site, basket_checkout_key=f'{request.site.pk}:{basket.pk}')
+                order = Order.register(basket, site=request.site, basket_checkout_key=f'{request.site.pk}:{basket.pk}',
+                                       **metrika.checkout_fields(request.site, request.COOKIES))
                 basket.delete()
                 transaction.on_commit(lambda: notify_new_order(order.id), robust=True)
         except Exception:
