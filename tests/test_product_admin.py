@@ -306,11 +306,19 @@ class StockPageTests(AdminPageTests):
     def test_the_product_page_links_it_for_those_who_correct_stock(self):
         def links():
             response = self.admin.change_view(self.request(user=self.manager), str(self.product.pk)).render()
-            return f'/admin/shop/product/{self.product.pk}/stock/' in response.content.decode()
+            return f'/admin/shop/product/{self.product.pk}/stock/?_popup=1' in response.content.decode()  # a dialog
         self.grant('view_product', 'change_product')
         self.assertFalse(links())
         self.grant('change_stock')
         self.assertTrue(links())
+
+    def test_popup_has_no_admin_header(self):
+        def page(path):
+            return self.admin.stock_view(self.request(path=path), self.product.pk).render().content.decode()
+        self.assertIn('id="header"', page('/'))
+        content = page('/?_popup=1')
+        self.assertNotIn('id="header"', content)
+        self.assertIn('class="popup', content)
 
     def test_permissions(self):
         self.grant('view_product', 'change_product')

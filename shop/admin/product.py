@@ -552,6 +552,7 @@ class ProductAdmin(ImportExportMixin, SortableAdminBase, admin.ModelAdmin, Dynam
                 {'supplier': stock.supplier_id, 'correction': stock.correction, 'reason': stock.reason} for stock in rows.values()])
             new = NewStockForm(product=product, prefix='new') if can_add else None
         context = {
+            **self.admin_site.each_context(request),  # first, as its is_popup is always False
             'title': f'Запасы {product}',
             'product': product,
             # each row's stock as it is now and its form, a posted one by the supplier it posted
@@ -562,7 +563,6 @@ class ProductAdmin(ImportExportMixin, SortableAdminBase, admin.ModelAdmin, Dynam
             'running': running,
             'cl': self,
             'is_popup': request.GET.get('_popup', 0),
-            **self.admin_site.each_context(request)
         }
         return TemplateResponse(request, 'admin/shop/product/stock.html', context)
 
