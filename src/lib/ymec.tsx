@@ -3,7 +3,7 @@
 import Script from 'next/script'
 
 export type YMParams = {
-  ymId: string
+  ymId: number
   trackHash?: boolean,
   trackLinks?: boolean,
   accurateTrackBounce?: boolean,
@@ -49,11 +49,9 @@ export function YandexMetrika(props: YMParams) {
 
 // Metrika's e-commerce reads these pushes from the container it was given as `ecommerce`, see app/layout.tsx
 export function eCommerce(payload: Record<string, unknown>) {
-  if (window['dataLayer'] === undefined) {
-    if (process.env.NEXT_PUBLIC_YANDEX_METRIKA_ID)
-      console.warn('Yandex metrika is not initialized or Ad blocker is used')
+  // No Metrika on this site: its profile in the backend has no counter, see app/layout.tsx
+  if (window['dataLayer'] === undefined)
     return
-  }
 
   window['dataLayer'].push({
     ecommerce: {

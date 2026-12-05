@@ -684,6 +684,7 @@ export interface Site {
   phone: string
   city?: City
   wholesale?: boolean // products sold in packs only are ordered in whole packs; missing from older backends
+  metrika_counter?: number // the site's Yandex Metrika counter, missing when its profile has none
 }
 
 export interface Advert {

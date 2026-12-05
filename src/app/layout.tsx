@@ -1,4 +1,4 @@
-import { ReactNode } from 'react'
+import { cache, ReactNode } from 'react'
 import { Metadata } from 'next/types'
 import { Roboto } from 'next/font/google'
 
@@ -11,9 +11,12 @@ import '@/lib/moment'
 
 import Header from '@/components/layout/header'
 import Footer from '@/components/layout/footer'
+import { loadCurrentSite } from '@/lib/queries'
 import { YandexMetrika } from '@/lib/ymec'
 
 import Providers from './providers'
+
+const getSite = cache(loadCurrentSite)
 
 // the variable font covers all weights, as on the old pages
 const roboto = Roboto({
@@ -39,7 +42,9 @@ export const metadata: Metadata = {
   },
 }
 
-export default function RootLayout({ children }: { children: ReactNode }) {
+export default async function RootLayout({ children }: { children: ReactNode }) {
+  const site = await getSite()
+
   return (
     // the font variable is set on the root element, the theme's --font-sans refers to it there
     <html lang="ru" className={roboto.variable}>
@@ -55,14 +60,15 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           </div>
         </Providers>
       </body>
-      {process.env.NEXT_PUBLIC_YANDEX_METRIKA_ID && <YandexMetrika
-        ymId={process.env.NEXT_PUBLIC_YANDEX_METRIKA_ID}
+      {/* The counter is in the site's profile in the backend */}
+      {site.metrika_counter ? <YandexMetrika
+        ymId={site.metrika_counter}
         trackLinks
         accurateTrackBounce
         webvisor
         clickmap
         ecommerce="dataLayer"
-      />}
+      /> : null}
     </html>
   )
 }
