@@ -42,6 +42,11 @@ const nextConfig: NextConfig = {
         permanent: true
       },
       {
+        source: '/user/favorites',
+        destination: '/favorites/',
+        permanent: true
+      },
+      {
         source: '/extend_warranty',
         destination: '/warranty/extend',
         permanent: true

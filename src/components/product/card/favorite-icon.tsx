@@ -5,26 +5,19 @@ import { IconHeart } from '@tabler/icons-react'
 import Tooltip from '@/components/ui/tooltip'
 
 import useFavorites from '@/lib/favorites'
-import { useSession } from '@/lib/session'
 import { ProductInfo } from '@/lib/types'
 
 import { SearchProduct } from '.'
 
 export default function FavoriteIcon({ product }: { product: ProductInfo | SearchProduct }) {
-  const { status } = useSession()
   const { favorites, favoritize, unfavoritize } = useFavorites()
 
   const handleFavoritesClick = () => {
-    if (status === 'authenticated') {
-      if (favorites.includes(product.id))
-        unfavoritize(product.id)
-      else
-        favoritize(product.id)
-    }
+    if (favorites.includes(product.id))
+      unfavoritize(product.id)
+    else
+      favoritize(product.id)
   }
-
-  if (status !== 'authenticated')
-    return null
 
   return (
     <Tooltip side="left" content={favorites.includes(product.id) ? "В избранном" : "Отложить"}>

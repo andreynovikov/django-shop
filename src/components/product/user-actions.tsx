@@ -7,22 +7,18 @@ import { buttonClass } from '@/components/ui/button'
 
 import useComparison from '@/lib/comparison'
 import useFavorites from '@/lib/favorites'
-import { useSession } from '@/lib/session'
 import { Product } from '@/lib/types'
 
 export default function ProductUserActions({ product }: { product: Product }) {
   const router = useRouter()
-  const { status } = useSession()
   const { favorites, favoritize, unfavoritize } = useFavorites()
   const { comparisons, compare } = useComparison()
 
   const handleFavoritesClick = () => {
-    if (status === 'authenticated') {
-      if (favorites.includes(product.id))
-        unfavoritize(product.id)
-      else
-        favoritize(product.id)
-    } // TODO: else show dialog or tooltip
+    if (favorites.includes(product.id))
+      unfavoritize(product.id)
+    else
+      favoritize(product.id)
   }
 
   const handleComparisonClick = () => {
@@ -34,7 +30,7 @@ export default function ProductUserActions({ product }: { product: Product }) {
 
   return (
     <div className="mb-6 flex">
-      {(status === 'authenticated' && product.enabled) && (
+      {product.enabled && (
         <button
           type="button"
           onClick={handleFavoritesClick}
@@ -50,7 +46,7 @@ export default function ProductUserActions({ product }: { product: Product }) {
         <button
           type="button"
           onClick={handleComparisonClick}
-          className={`${buttonClass({ variant: comparisons.includes(product.id) ? 'accent' : 'secondary', size: 'sm', block: true })} ${status === 'authenticated' ? 'ms-4' : ''}`}>
+          className={`${buttonClass({ variant: comparisons.includes(product.id) ? 'accent' : 'secondary', size: 'sm', block: true })} ${product.enabled ? 'ms-4' : ''}`}>
           <IconRepeat size={18} stroke={1.5} className="me-2" />
           <span>
             {comparisons.includes(product.id) ? "Сравнение" : "Сравнить"}

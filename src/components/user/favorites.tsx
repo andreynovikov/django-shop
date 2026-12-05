@@ -6,19 +6,21 @@ import { useQuery } from '@tanstack/react-query'
 
 import { IconShoppingCart, IconTrash } from '@tabler/icons-react'
 
-import { ButtonLoading } from '@/components/loading'
+import { ButtonLoading, PageLoading } from '@/components/loading'
 import NoImage from '@/components/product/no-image'
 import { buttonClass } from '@/components/ui/button'
 import ProductPrice from '@/components/product/price'
-import UserTopbar from '@/components/user/topbar'
 
 import useBasket from '@/lib/basket'
 import useFavorites from '@/lib/favorites'
+import { useSession } from '@/lib/session'
 import { productKeys, loadProducts } from '@/lib/queries'
 
+// The favorites page, for anyone: the backend keeps an anonymous visitor's favorites in the session
 export default function UserFavorites() {
+  const { status } = useSession()
   const { addItem, addingProductId } = useBasket()
-  const { favorites, unfavoritize } = useFavorites()
+  const { favorites, unfavoritize, isLoading } = useFavorites()
 
   const { data: products, isSuccess } = useQuery({
     queryKey: productKeys.list(1, 999, { id: favorites }, 'title'),
@@ -26,11 +28,17 @@ export default function UserFavorites() {
     enabled: favorites.length > 0
   })
 
+  if (isLoading)
+    return <PageLoading />
+
   return (
     <>
-      <UserTopbar>
-        <div className="me-4 flex w-full text-center text-white">&nbsp;</div>
-      </UserTopbar>
+      {status === 'unauthenticated' && (
+        <p className="mb-6 text-muted">
+          <Link href={`/login?callbackUrl=${encodeURIComponent('/favorites/')}`}>Войдите</Link>, чтобы отложенные товары
+          сохранились в личном кабинете и были видны на других устройствах.
+        </p>
+      )}
       {favorites.length > 0 ? (
         isSuccess && products.results.map((product, index) => (
           <div className={`mb-6 pb-4 sm:flex sm:justify-between sm:pb-2 lg:mt-6 ${index < products.results.length - 1 ? "border-b" : ""}`} key={product.id}>

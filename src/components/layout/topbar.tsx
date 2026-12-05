@@ -22,7 +22,6 @@ import CatalogDropDown from './catalog-dropdown'
 import useComparison from '@/lib/comparison'
 import useFavorites from '@/lib/favorites'
 import { useSite } from '@/lib/site'
-import { useSession } from '@/lib/session'
 import { useTopbar } from '@/lib/topbar'
 import { formatPhone } from '@/lib/format'
 
@@ -43,7 +42,6 @@ export default function TopBar({ catalog }: { catalog: ReactNode }) {
   const [stuck, setStuck] = useState(false)
   const [stuckMenuOpen, setStuckMenuOpen] = useState(false)
   const { site } = useSite()
-  const { status } = useSession()
   const { hideSignIn, hideCartNotice, topMenuOpen, toggleTopMenu } = useTopbar()
 
   const navbarRef = useRef<HTMLDivElement>(null)
@@ -169,16 +167,14 @@ export default function TopBar({ catalog }: { catalog: ReactNode }) {
                   <div className={navbarToolIconClass()}><IconMenu2 size={22} stroke={1.5} /></div>
                 </button>
               </Tooltip>
-              {status === 'authenticated' && (
-                <Tooltip content="Избранное">
-                  <Link className={`${navbarToolClass} hidden lg:flex`} href="/user/favorites" aria-label="Избранное">
-                    <div className={navbarToolIconClass()}>
-                      {favorites.length > 0 && <span className={navbarToolLabelClass}>{favorites.length}</span>}
-                      <IconHeart size={22} stroke={1.5} />
-                    </div>
-                  </Link>
-                </Tooltip>
-              )}
+              <Tooltip content="Избранное">
+                <Link className={`${navbarToolClass} hidden lg:flex`} href="/favorites/" aria-label="Избранное">
+                  <div className={navbarToolIconClass()}>
+                    {favorites.length > 0 && <span className={navbarToolLabelClass}>{favorites.length}</span>}
+                    <IconHeart size={22} stroke={1.5} />
+                  </div>
+                </Link>
+              </Tooltip>
               {!hideSignIn && <UserProfileLink />}
               {!hideCartNotice && <CartNotice />}
             </div>
