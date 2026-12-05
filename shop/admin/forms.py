@@ -16,7 +16,7 @@ from filemanager.widgets import HTMLTextarea
 
 from sewingworld.widgets import AutosizedTextarea, JsonAutosizedTextarea
 
-from shop.models import Category, Supplier, Product, Order, OrderItem, Box, ActOrder, Integration, Contractor, ImportRun
+from shop.models import Category, Supplier, Product, Order, OrderItem, Box, ActOrder, Integration, Contractor
 from shop.tasks.stocks import import1c
 from shop.tidy import tidy_html5
 
@@ -122,14 +122,6 @@ class SelectSupplierForm(forms.Form):
         }
 
 
-class StockInlineForm(forms.ModelForm):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if self.instance.pk:
-            self.fields['supplier'].widget = ReadOnlyInput(self.instance.supplier)
-            self.fields['quantity'].widget = ReadOnlyInput(self.instance.quantity)
-
-
 class IntegrationInlineForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -157,7 +149,45 @@ class ProductExportForm(ExportForm):
     product_fields = ModelFieldListFormField(source_model=Product, label='Поля для экспорта', widget=FilteredSelectMultiple('свойства товара', False))
 
 
-class ProductAdminForm(forms.ModelForm):
+class ChangedFieldsFormMixin:
+    """
+    A model form that tells which fields the staff member changed on the page. Every field, or those of
+    tracked_fields, posts the value the page showed along with the one in the input (show_hidden_initial), and
+    changed_data compares the two. Django otherwise compares the input with the object as it is when the form is
+    posted: a field that something else, such as an integration, changed in the meantime would look changed, and the
+    save would put the old value back.
+    """
+    tracked_fields = None  # all
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for name, field in self.fields.items():
+            if self.tracked_fields is None or name in self.tracked_fields:
+                field.show_hidden_initial = True
+
+    def changed_model_fields(self):
+        """ The changed fields that are columns of the model, for save(update_fields=...) """
+        columns = {field.name for field in self._meta.model._meta.concrete_fields}
+        return [name for name in self.changed_data if name in columns]
+
+    def shown_value(self, name):
+        """ The value of a tracked field as the page showed it, None if the page posted none that is valid """
+        field = self[name]
+        try:
+            return field.field.to_python(self._widget_data_value(field.field.hidden_widget(), field.html_initial_name))
+        except forms.ValidationError:
+            return None
+
+
+class ProductAdminForm(ChangedFieldsFormMixin, forms.ModelForm):
+    """
+    The product's page. It saves only the fields the staff member changed (ProductAdmin.save_model()), so that it
+    can be saved while the 1C import runs. The prices that the import writes are tracked: one the staff member left
+    as it was keeps what the import wrote since the page opened, and one they changed that the import changed too
+    is refused with the new value, to be saved again if theirs is still right.
+    """
+    tracked_fields = Product.IMPORTED_FIELDS
+
     class Meta:
         model = Product
         fields = '__all__'
@@ -207,17 +237,35 @@ class ProductAdminForm(forms.ModelForm):
         # test for code presence is required for mass edit
         if code and not reg.fullmatch(code):
             self.add_error('code', forms.ValidationError("Код товара содержит недопустимые символы"))
-        # no saving while the 1C import replaces prices and stock, see ImportRun
-        if ImportRun.running() is not None:
-            self.add_error(None, forms.ValidationError("Сохранение невозможно во время импорта склада, попробуйте позже."))
+        # Mass editing (massadmin) gives every product the value posted for the first one's page
+        if self.instance.pk is not None and '_mass_change' not in self.data:
+            self.keep_imported_prices(cleaned_data)
         return cleaned_data
 
+    def keep_imported_prices(self, cleaned_data):
+        """ See the class; the instance is still as read when the form was posted """
+        for name in self.tracked_fields:
+            if name not in cleaned_data:
+                continue  # not in the form, or invalid
+            stored = getattr(self.instance, name)
+            if name not in self.changed_data:
+                cleaned_data[name] = stored
+            elif self.shown_value(name) != stored:
+                field = self[name]
+                self.add_error(name, forms.ValidationError(
+                    'Пока страница была открыта, значение изменилось (обычно это импорт 1С), теперь: %(value)s. '
+                    'Сохраните ещё раз, если ваше значение верно.', params={'value': stored}))
+                # the page shown again counts the stored value as the one it showed
+                self.data = self.data.copy()
+                self.data[field.html_initial_name] = str(field.field.prepare_value(stored))
 
-class ProductListAdminForm(forms.ModelForm):
+
+class ProductListAdminForm(ChangedFieldsFormMixin, forms.ModelForm):
     """
     Form of each row of the product list. Its integrations, checkboxes in the column of that name, put the product in
     the feeds of the integrations that don't output all products, at price 0 when it is new there.
     """
+    tracked_fields = ()  # changed_model_fields() for ProductAdmin.save_model(); the list reads the rows as it saves
     integrations = forms.ModelMultipleChoiceField(
         queryset=Integration.objects.filter(enabled=True, output_all=False).select_related('target_site'),
         widget=forms.CheckboxSelectMultiple,
@@ -243,29 +291,41 @@ class ProductListAdminForm(forms.ModelForm):
         fields = '__all__'
 
 
+class StockCorrectionForm(forms.Form):
+    """ The correction of the product's stock at a supplier it has stock at, see ProductAdmin.stock_view() """
+    supplier = forms.IntegerField(widget=forms.HiddenInput)
+    correction = forms.FloatField(label='коррекция', widget=forms.TextInput(attrs={'style': 'width: 6em'}))
+    reason = forms.CharField(label='причина', max_length=100, required=False, widget=forms.TextInput(attrs={'size': 40}))
+
+
+StockCorrectionFormSet = forms.formset_factory(StockCorrectionForm, extra=0)
+
+
+class NewStockForm(forms.Form):
+    """ A correction at a supplier the product has no stock at yet; left empty, it adds nothing """
+    supplier = forms.ModelChoiceField(label='поставщик', queryset=Supplier.objects.none(), required=False)
+    correction = forms.FloatField(label='коррекция', required=False, widget=forms.TextInput(attrs={'style': 'width: 6em'}))
+    reason = forms.CharField(label='причина', max_length=100, required=False, widget=forms.TextInput(attrs={'size': 40}))
+
+    def __init__(self, *args, product, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['supplier'].queryset = Supplier.objects.exclude(stock__product=product)
+
+    def clean(self):
+        cleaned_data = super().clean()
+        if cleaned_data.get('supplier') is None:
+            if cleaned_data.get('correction') or cleaned_data.get('reason'):
+                self.add_error('supplier', 'Выберите поставщика')
+        elif not cleaned_data.get('correction'):
+            self.add_error('correction', 'Укажите коррекцию')
+        return cleaned_data
+
+
 class ProductKindForm(forms.ModelForm):
     class Meta:
         widgets = {
             'comparison': FilteredSelectMultiple('свойства товара', False)
         }
-
-
-class ChangedFieldsFormMixin:
-    """
-    A model form that tells which fields the staff member changed on the page. Every field posts the value the page
-    showed along with the one in the input (show_hidden_initial), and changed_data compares the two. Django otherwise
-    compares the input with the object as it is when the form is posted: a field that something else, such as an
-    integration, changed in the meantime would look changed, and the save would put the old value back.
-    """
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        for field in self.fields.values():
-            field.show_hidden_initial = True
-
-    def changed_model_fields(self):
-        """ The changed fields that are columns of the model, for save(update_fields=...) """
-        columns = {field.name for field in self._meta.model._meta.concrete_fields}
-        return [name for name in self.changed_data if name in columns]
 
 
 class ChangedFieldsInlineFormSet(forms.BaseInlineFormSet):

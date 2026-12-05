@@ -1,22 +1,23 @@
 """
-The product admin beyond what Django does: saving a product, the list of products, how categories are labelled and
-copying a product. See settings.py on how to run.
+The product admin beyond what Django does: saving a product, the list of products, how categories are labelled,
+the stock page and copying a product. See settings.py on how to run.
 """
 import json
 import shutil
 import tempfile
 from unittest import mock
 
+from django.contrib.admin.models import LogEntry
 from django.contrib.admin.sites import site as admin_site
+from django.contrib.auth.models import Permission
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.contrib.sessions.backends.db import SessionStore
 from django.contrib.sites.models import Site
+from django.core.exceptions import PermissionDenied
 from django.core.files.base import ContentFile
 from django.db import connection
-from django.forms.utils import ErrorDict
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import path
-from django.utils import timezone
 
 from shop.admin.forms import ProductAdminForm
 from shop.models import Category, Currency, ImportRun, Integration, Order, OrderItem, Product, ProductImage, ProductSet, ShopUser, \
@@ -25,6 +26,7 @@ from shop.tasks.workflow import post_update_product
 
 from .clients import add_storefront_key, count_queries
 from .fixtures import add_catalog, add_marketplace_sites, add_product
+from .test_order_admin import FormData
 
 # The admin is served by a process of its own (ADMIN=True), its views and templates need its URLs
 urlpatterns = [path('admin/', admin_site.urls)]
@@ -40,7 +42,8 @@ class ProductSaveTests(TestCase):
         product = add_product(1)
         with mock.patch.object(post_update_product, 'delay') as delay:
             with self.captureOnCommitCallbacks(execute=True):
-                admin_site._registry[Product].save_model(RequestFactory().post('/'), product, form=None, change=True)
+                form = mock.Mock(changed_model_fields=mock.Mock(return_value=[]))
+                admin_site._registry[Product].save_model(RequestFactory().post('/'), product, form=form, change=True)
                 delay.assert_not_called()
             delay.assert_called_once_with(1, 'admin')
 
@@ -159,24 +162,167 @@ class CategoryLabelTests(TestCase):
         self.assertEqual([result['text'] for result in json.loads(response.content)['results']], [str(Product.objects.get())])
 
 
-class ImportGuardTests(TestCase):
-    """ No product is saved while the 1C import replaces prices and stock, see ImportRun """
+class AdminPageTests(TestCase):
+    """ Pages of the product admin rendered, and their forms posted back, as a browser would """
 
     def setUp(self):
-        self.product = add_product(1)
+        add_marketplace_sites()
+        self.admin = admin_site._registry[Product]
+        self.staff = ShopUser.objects.create(phone='+79990000000', is_staff=True, is_superuser=True)
+        self.product = add_product(1, ws_cur_price=800, sp_cur_price=700)
+        Product.objects.get().save()  # the prices in roubles as save() works them out
 
-    def clean(self):
-        form = ProductAdminForm(instance=self.product)
-        form.cleaned_data, form._errors = {}, ErrorDict()  # as full_clean() leaves them for clean()
-        form.clean()
-        return form.non_field_errors()
+    def request(self, data=None, user=None, path='/'):
+        """ POST of the data, or GET, by the superuser unless another user is given """
+        request = RequestFactory().post(path, data) if data is not None else RequestFactory().get(path)
+        request.user = user or self.staff
+        request.user.is_verified = lambda: True  # passed the second factor, as OTPMiddleware tells the admin site
+        request._dont_enforce_csrf_checks = True  # as the test client does
+        request.session = SessionStore()
+        request._messages = FallbackStorage(request)
+        return request
 
-    def test_saving_waits_for_a_live_run_only(self):
-        self.assertEqual(self.clean(), [])
-        run = ImportRun.objects.create(file='stock.csv', active=True)
-        self.assertEqual(self.clean(), ['Сохранение невозможно во время импорта склада, попробуйте позже.'])
-        ImportRun.objects.filter(pk=run.pk).update(started_at=timezone.now() - ImportRun.STALE)
-        self.assertEqual(self.clean(), [])  # its worker died
+    def form_data(self, response, form_id):
+        form = FormData(form_id)
+        form.feed(response.render().content.decode())
+        return form.data
+
+
+@override_settings(ROOT_URLCONF=__name__)
+class ImportedPriceTests(AdminPageTests):
+    """
+    The product's page saves only what the staff member changed, so that it can be saved while the 1C import runs:
+    the prices the import wrote since the page opened stay, see ProductAdminForm
+    """
+
+    def open(self):
+        return self.form_data(self.admin.change_view(self.request(), str(self.product.pk)), 'product_form')
+
+    def post(self, data, **changes):
+        data = {**data, '_continue': 'yes', **{name: [value] for name, value in changes.items()}}
+        return self.admin.change_view(self.request(data), str(self.product.pk))
+
+    def imports(self, **prices):
+        """ The import's save of the product's prices, see _import1c() """
+        product = Product.objects.only('forbid_ws_price_import', 'forbid_price_import', 'cur_code', 'cur_price', 'price', 'ws_price').get()
+        for name, value in prices.items():
+            setattr(product, name, value)
+        product.save()
+
+    def test_saving_while_the_import_runs_keeps_its_prices(self):
+        ImportRun.objects.create(file='stock.csv', active=True)
+        data = self.open()
+        self.imports(cur_price=1500, ws_cur_price=900)
+        response = self.post(data, title='Janome 1')
+        self.assertEqual(response.status_code, 302)
+        product = Product.objects.get()
+        self.assertEqual((product.title, product.cur_price, product.price, product.ws_cur_price, product.ws_price, product.sp_cur_price),
+                         ('Janome 1', 1500, 1500, 900, 900, 700))
+        self.assertEqual(product.num, -1)  # counted again
+
+    def test_a_price_changed_on_the_page_is_saved(self):
+        response = self.post(self.open(), cur_price='1200')
+        self.assertEqual(response.status_code, 302)
+        product = Product.objects.get()
+        self.assertEqual((product.cur_price, product.price), (1200, 1200))
+
+    def test_a_price_the_import_changed_too_is_refused_once(self):
+        data = self.open()
+        self.imports(cur_price=1500)
+        response = self.post(data, cur_price='1200')
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('теперь: 1500.00', response.context_data['adminform'].form.errors['cur_price'][0])
+        self.assertEqual(Product.objects.get().cur_price, 1500)
+        # the page shown again saves the staff member's price
+        response = self.post(self.form_data(response, 'product_form'))
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(Product.objects.get().cur_price, 1200)
+
+    def test_mass_editing_sets_the_price_of_every_product(self):
+        """ massadmin posts the first product's page for each product, with the inputs it changes """
+        other = add_product(2, cur_price=3000)
+        form = ProductAdminForm({**{name: values[-1] for name, values in self.open().items()}, 'code': 'p2', 'cur_price': '1200',
+                                 '_mass_change': 'cur_price'}, instance=other)
+        self.assertNotIn('cur_price', form.errors)
+        self.assertEqual(form.cleaned_data['cur_price'], 1200)
+
+
+@override_settings(ROOT_URLCONF=__name__)
+class StockPageTests(AdminPageTests):
+    """ The product's stock, where staff correct it, see ProductAdmin.stock_view() """
+
+    def setUp(self):
+        super().setUp()
+        self.suppliers = [Supplier.objects.create(code=f'С{i}', code1c=f's{i}', name=f'Склад {i}', order=i) for i in range(1, 4)]
+        Stock.objects.create(product=self.product, supplier=self.suppliers[0], quantity=5)
+        Stock.objects.create(product=self.product, supplier=self.suppliers[1], correction=2, reason='витрина')
+        self.manager = ShopUser.objects.create(phone='+79990000001', is_staff=True)
+
+    def grant(self, *codenames):
+        self.manager.user_permissions.add(*Permission.objects.filter(content_type__app_label='shop', codename__in=codenames))
+        self.manager = ShopUser.objects.get(pk=self.manager.pk)  # without the cached permissions
+
+    def open(self, user=None):
+        return self.admin.stock_view(self.request(user=user), self.product.pk)
+
+    def post(self, data, user=None, **changes):
+        request = self.request({**data, **{name: [value] for name, value in changes.items()}}, user=user, path='/?_popup=1')
+        return request, self.admin.stock_view(request, self.product.pk)
+
+    def stock(self):
+        return {stock.supplier.code: (stock.quantity, stock.correction, stock.reason)
+                for stock in Stock.objects.select_related('supplier').order_by('supplier__order')}
+
+    def test_corrections_are_saved_and_the_stock_counted_again(self):
+        data = self.form_data(self.open(), 'stock_form')
+        self.assertEqual(data['stock-1-correction'], ['2.0'])
+        Stock.objects.filter(supplier=self.suppliers[0]).update(quantity=7)  # what an import did meanwhile
+        request, response = self.post(data, **{'stock-0-correction': '-1', 'stock-0-reason': 'брак',
+                                               'new-supplier': str(self.suppliers[2].pk), 'new-correction': '3'})
+        self.assertEqual((response.status_code, response['Location']), (302, '/?_popup=1'))
+        self.assertEqual(self.stock(), {'С1': (7, -1, 'брак'), 'С2': (0, 2, 'витрина'), 'С3': (0, 3, '')})
+        product = Product.objects.get()
+        self.assertEqual(product.num, -1)
+        self.assertEqual(LogEntry.objects.get().get_change_message(), 'Изменено коррекция и причина у запас “С1“. Добавлен запас “С3“.')
+
+    def test_nothing_is_saved_while_the_import_runs(self):
+        data = self.form_data(self.open(), 'stock_form')
+        ImportRun.objects.create(file='stock.csv', active=True)
+        self.assertIn('Идёт импорт склада', self.open().render().content.decode())
+        request, response = self.post(data, **{'stock-0-correction': '-1'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([str(message) for message in request._messages],
+                         ['Коррекция невозможна во время импорта склада, попробуйте позже.'])
+        self.assertEqual(self.stock()['С1'], (5, 0, ''))
+
+    def test_a_row_gone_since_the_page_opened_is_not_saved(self):
+        data = self.form_data(self.open(), 'stock_form')
+        Stock.objects.filter(supplier=self.suppliers[1]).delete()
+        request, response = self.post(data, **{'stock-0-correction': '-1'})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('Запаса у этого поставщика больше нет', response.render().content.decode())
+        self.assertEqual(self.stock(), {'С1': (5, 0, '')})
+
+    def test_the_product_page_links_it_for_those_who_correct_stock(self):
+        def links():
+            response = self.admin.change_view(self.request(user=self.manager), str(self.product.pk)).render()
+            return f'/admin/shop/product/{self.product.pk}/stock/' in response.content.decode()
+        self.grant('view_product', 'change_product')
+        self.assertFalse(links())
+        self.grant('change_stock')
+        self.assertTrue(links())
+
+    def test_permissions(self):
+        self.grant('view_product', 'change_product')
+        self.assertEqual(list(self.form_data(self.open(self.manager), 'stock_form')), ['csrfmiddlewaretoken'])  # shown, not edited
+        with self.assertRaises(PermissionDenied):
+            self.post({'stock-TOTAL_FORMS': '0', 'stock-INITIAL_FORMS': '0'}, user=self.manager)
+        self.grant('change_stock')
+        data = self.form_data(self.open(self.manager), 'stock_form')
+        self.assertNotIn('new-supplier', data)  # adding takes add_stock
+        request, response = self.post(data, user=self.manager, **{'stock-0-correction': '1'})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.stock()['С1'], (5, 1, ''))
 
 
 @override_settings(ROOT_URLCONF=__name__)

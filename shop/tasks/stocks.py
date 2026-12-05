@@ -241,8 +241,8 @@ def _import1c(file, run):
     Prices are saved and the storefronts revalidated for those that changed. The stock table is replaced as a whole,
     keeping staff's corrections, and the products' stock is reset for count_stocks(). The result goes to the main
     site's managers by mail and to the staff channel, with frozen orders whose products are in stock again. While it
-    runs, the admin shows its run's stage and can't save products (see ProductAdminForm.clean()), and another import
-    does nothing. A file whose format stops the import before the stock table is replaced fails the run.
+    runs, the admin shows its run's stage and can't save stock corrections (see ProductAdmin.stock_view()), and
+    another import does nothing. A file whose format stops the import before the stock table is replaced fails the run.
     """
     log.info('1C import started')
 

@@ -6,34 +6,67 @@
 <a href="{% url 'admin:index' %}">{% trans 'Home' %}</a>
 &rsaquo; <a href="{% url 'admin:app_list' app_label=cl.opts.app_label %}">{{ cl.opts.app_config.verbose_name }}</a>
 &rsaquo; <a href="{% url cl.opts|admin_urlname:'changelist' %}">{{ cl.opts.verbose_name_plural|capfirst }}</a>
-&rsaquo; {{ title }}
+&rsaquo; <a href="{% url cl.opts|admin_urlname:'change' product.pk|admin_urlquote %}">{{ product|truncatewords:"18" }}</a>
+&rsaquo; Запасы
 </div>
 {% endblock %}
 
 {% block extrastyle %}
 {{ block.super }}
 <style>
-table thead th.sorted .sortoptions { padding: 0 }
+#stock_form td { vertical-align: middle }
+#stock_form td.number { text-align: right }
+#stock_form ul.errorlist { margin: 0 }
 </style>
 {% endblock %}
 
 {% block content %}
-<table class="table">
+<div id="content-main">
+{% if running %}<p class="errornote">Идёт импорт склада: коррекцию можно будет сохранить, когда он закончится.</p>{% endif %}
+<form method="post" id="stock_form">{% csrf_token %}
+{% if can_change %}{{ formset.management_form }}{{ formset.non_form_errors }}{% endif %}
+<table>
 <thead>
 <tr>
     <th>Поставщик</th>
     <th>Кол-во</th>
     <th>Коррекция</th>
-    <th>Причины</th>
-</th>
-</thead>
-{% for item in stock %}
-<tr>
-<td>{{ item.supplier }}</td>
-<td style="text-align: right">{{ item.quantity|floatformat }}</td>
-<td style="text-align: right">{{ item.correction|floatformat }}</td>
-<td>{{ item.reason }}</td>
+    <th>Причина</th>
 </tr>
+</thead>
+<tbody>
+{% for stock, form in rows %}
+{% if form.errors %}<tr><td colspan="4">{{ form.non_field_errors }}{{ form.correction.errors }}{{ form.reason.errors }}</td></tr>{% endif %}
+<tr>
+    <td>{{ stock.supplier|default:"?" }}</td>
+    <td class="number">{{ stock.quantity|floatformat }}</td>
+{% if can_change %}
+    <td>{{ form.supplier }}{{ form.correction }}</td>
+    <td>{{ form.reason }}</td>
+{% else %}
+    <td class="number">{{ stock.correction|floatformat }}</td>
+    <td>{{ stock.reason }}</td>
+{% endif %}
+</tr>
+{% empty %}
+<tr><td colspan="4">Запасов нет</td></tr>
 {% endfor %}
+{% if new %}
+{% if new.errors %}<tr><td colspan="4">{{ new.supplier.errors }}{{ new.correction.errors }}{{ new.reason.errors }}</td></tr>{% endif %}
+<tr>
+    <td>{{ new.supplier }}</td>
+    <td></td>
+    <td>{{ new.correction }}</td>
+    <td>{{ new.reason }}</td>
+</tr>
+{% endif %}
+</tbody>
 </table>
+{% if can_change %}
+<div class="submit-row">
+    <input type="submit" value="Сохранить" class="default" name="_save"{% if running %} disabled{% endif %}>
+</div>
+{% endif %}
+</form>
+</div>
 {% endblock %}

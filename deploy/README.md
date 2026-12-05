@@ -694,7 +694,7 @@ so a migration of products, prices or stock is best deployed when no import runs
 a reboot, wait for the import up to `TimeoutStopSec` (`server_celery_drain_stop_timeout`), longer than the task's
 time limit, `ImportRun.TIME_LIMIT`.
 
-A run whose worker is killed anyway stays active, which holds back the next imports and product saves. The worker
+A run whose worker is killed anyway stays active, which holds back the next imports and stock corrections. The worker
 marks it failed when it starts again (`abandon_interrupted_import()` in `shop/tasks/stocks.py`), and posts that to the
 staff channel; otherwise it counts as dead `ImportRun.STALE` after its start.
 

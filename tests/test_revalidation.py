@@ -185,7 +185,8 @@ class ProductTests(RevalidationTestCase):
     def save_in_admin(self, **fields):
         for name, value in fields.items():
             setattr(self.product, name, value)
-        admin_site._registry[Product].save_model(RequestFactory().post('/'), self.product, form=None, change=True)
+        form = mock.Mock(changed_model_fields=mock.Mock(return_value=list(fields)))  # the fields changed on the page
+        admin_site._registry[Product].save_model(RequestFactory().post('/'), self.product, form=form, change=True)
 
     def test_admin_save_revalidates_the_pages_with_the_product_at_once(self):
         tags = {'product:p1', 'firstpage', 'action:discounts'} | self.lists

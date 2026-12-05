@@ -16,8 +16,9 @@ class ImportRun(models.Model):
     A run of the 1C stock and price import (shop/tasks/stocks.py), its stage and result. active is True while it runs
     and unique, so that one runs at a time. A run whose worker died stays active until the import's worker starts
     again, which marks it failed (abandon()), or until STALE after its start, killed at TIME_LIMIT: it no longer counts
-    as running then, and the next run takes over and marks it failed. While a run runs, products can't be saved
-    (ProductAdminForm.clean()). The admin's top bar shows status().
+    as running then, and the next run takes over and marks it failed. While a run runs, stock corrections can't be
+    saved (ProductAdmin.stock_view()); a product's page saves only what staff changed (ProductAdminForm). The admin's
+    top bar shows status().
     """
     RUNNING, COPYING, DONE, FAILED = 'running', 'copying', 'done', 'failed'
     STAGES = [(RUNNING, 'идёт'), (COPYING, 'замена остатков'), (DONE, 'завершён'), (FAILED, 'не удался')]

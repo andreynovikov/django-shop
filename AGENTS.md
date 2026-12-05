@@ -75,7 +75,7 @@ python manage.py postman_spec /tmp/spec.json  # OpenAPI spec of the Postman coll
 - Marketplace tasks wrap their API exchange in `health.monitor()` and raise `IntegrationFailure` with the reply's status and body (`shop/health.py`). Monitoring outside Celery: "Health check" in `deploy/README.md`.
 - Staff edit orders under `shop/order_lock.py`; background changes go through `update_order` (with `append` for added text), never a plain save.
 - Admin notices (`sewingworld/notifications.py`) are a convenience: pages must work without them.
-- The 1C import runs as an `ImportRun` on the `import` queue (`shop/models/import_run.py`, "The import worker" in `deploy/README.md`); products can't be saved while it runs.
+- The 1C import runs as an `ImportRun` on the `import` queue (`shop/models/import_run.py`, "The import worker" in `deploy/README.md`); stock corrections can't be saved while it runs, and the product page saves only the fields staff changed, keeping the prices it imported.
 - `product.num = -1` means recount; keep `Product.save_stock()` so post-save receivers run. Count marketplace/feed stock in bulk with `Product.get_stocks()`; clamp computed stock at zero so it never becomes a perpetual recount marker.
 
 ## Revalidation

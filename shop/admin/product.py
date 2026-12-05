@@ -8,11 +8,11 @@ from django.db import transaction
 from django.db.models import PositiveSmallIntegerField, PositiveIntegerField, \
     DecimalField, FloatField, ImageField, Prefetch, Q
 from django.conf import settings
-from django.contrib import admin
+from django.contrib import admin, messages
 from django.contrib.admin.views.main import ChangeList
 from django.contrib.sites.models import Site
 from django.core.exceptions import PermissionDenied
-from django.http import JsonResponse, HttpResponse
+from django.http import HttpResponseRedirect, JsonResponse, HttpResponse
 from django.template.response import TemplateResponse
 from django.urls import path
 from django.utils.html import format_html
@@ -33,8 +33,8 @@ from shop.models import Category, Product, ProductImage, ProductPrice, ProductRe
 from shop.revalidation import product_tag, revalidate_products
 from shop.tasks.workflow import post_update_product
 from .forms import ProductImportForm, ProductConfirmImportForm, ProductExportForm, \
-    ProductAdminForm, ProductListAdminForm, ProductKindForm, StockInlineForm, IntegrationInlineForm, \
-    ProductCloneForm, OneSImportForm
+    ProductAdminForm, ProductListAdminForm, ProductKindForm, IntegrationInlineForm, \
+    ProductCloneForm, OneSImportForm, StockCorrectionFormSet, NewStockForm
 from .decorators import admin_changelist_link
 from .views import STOCK_PREFETCH, check_permission, join_html, permitted_object, product_stock_view
 from .widgets import ImageWidget
@@ -88,20 +88,6 @@ class ProductPriceInline(admin.TabularInline):
     }
     verbose_name = "цена на сайте"
     verbose_name_plural = "цены на сайтах"
-
-
-class StockInline(admin.TabularInline):
-    model = Stock
-    form = StockInlineForm
-    fields = ['supplier', 'quantity', 'correction', 'reason']
-    extra = 0
-    classes = ['collapse']
-    formfield_overrides = {
-        FloatField: {'widget': TextInput(attrs={'style': 'width: 8em'})},
-    }
-
-    def has_delete_permission(self, request, obj=None):
-        return obj is None  # False
 
 
 class IntegrationInline(admin.TabularInline):
@@ -290,7 +276,7 @@ class ProductAdmin(ImportExportMixin, SortableAdminBase, admin.ModelAdmin, Dynam
     readonly_fields = ['price', 'ws_price', 'sp_price']
     ordering = ('-id',)
     save_on_top = True
-    inlines = (ProductImageInline, ProductPriceInline, ProductSetInline, ProductRelationInline, IntegrationInline, StockInline)
+    inlines = (ProductImageInline, ProductPriceInline, ProductSetInline, ProductRelationInline, IntegrationInline)
     show_facets = admin.ShowFacets.NEVER
     filter_vertical = ('categories',)
     autocomplete_fields = ('manufacturer',)
@@ -492,7 +478,12 @@ class ProductAdmin(ImportExportMixin, SortableAdminBase, admin.ModelAdmin, Dynam
         before = Product.objects.filter(pk=obj.pk).values('code', 'firstpage').first() if change else None
         # Mark cached stock for recount.
         obj.num = -1
-        super().save_model(request, obj, form, change)
+        if change:
+            # What the staff member changed, with the prices in roubles save() works out: what the 1C import wrote
+            # meanwhile stays, see ProductAdminForm
+            obj.save(update_fields={*form.changed_model_fields(), 'num', *Product.CONVERTED_FIELDS})
+        else:
+            super().save_model(request, obj, form, change)
         # Rebuild the search vector after commit so the worker sees the saved product.
         post_update_product.delay_on_commit(obj.pk, 'admin')
         # Revalidation runs after save_related() updates site assignments. Include pages that used to show the product.
@@ -504,12 +495,6 @@ class ProductAdmin(ImportExportMixin, SortableAdminBase, admin.ModelAdmin, Dynam
         revalidate_products([obj.pk], tags=tags)
 
     def save_related(self, request, form, formsets, change):
-        # this is a hack to avoid stock saving for duplicated products (gives error if stock correction is not zero)
-        if '_saveasnew' in request.POST:
-            to_remove = [i for i, formset in enumerate(formsets) if isinstance(formset.empty_form.instance, Stock)]
-            for index in reversed(to_remove):
-                # start at the end to avoid recomputing offsets
-                del formsets[index]
         super().save_related(request, form, formsets, change)
         obj = form.instance
         # The product is on the sites whose catalogs have its categories: the root of each category's tree is a
@@ -530,17 +515,80 @@ class ProductAdmin(ImportExportMixin, SortableAdminBase, admin.ModelAdmin, Dynam
         return my_urls + urls
 
     def stock_view(self, request, id):
+        """
+        The product's stock at each supplier, a popup of its page and of orders. Staff who may change stock correct
+        it here, and add a supplier with a correction, but not while the 1C import runs: it replaces the stock
+        table, keeping the corrections that were there when it started. The quantities are the import's.
+        """
         product = permitted_object(self, request, id)
-        stock = product.stock_items.all().order_by('supplier__order')
+        rows = {stock.supplier_id: stock for stock in product.stock_items.select_related('supplier').order_by('supplier__order', 'supplier__code')}
+        can_change = self.has_change_permission(request, product) and request.user.has_perm('shop.change_stock')
+        can_add = can_change and request.user.has_perm('shop.add_stock')
+        running = ImportRun.running() is not None
+
+        def stock_of(form):
+            """ The row's stock as it is now, by the supplier the form has """
+            try:
+                return rows.get(int(form['supplier'].value()))
+            except (TypeError, ValueError):
+                return None
+
+        if request.method == 'POST':
+            if not can_change:
+                raise PermissionDenied
+            formset = StockCorrectionFormSet(request.POST, prefix='stock')
+            new = NewStockForm(request.POST, product=product, prefix='new') if can_add else None
+            if running:
+                messages.error(request, 'Коррекция невозможна во время импорта склада, попробуйте позже.')
+            elif formset.is_valid() and (new is None or new.is_valid()):
+                missing = [form for form in formset if form.cleaned_data['supplier'] not in rows]
+                for form in missing:  # gone since the page opened, which only an import does
+                    form.add_error(None, 'Запаса у этого поставщика больше нет, откройте страницу заново.')
+                if not missing:
+                    self.save_stock_corrections(request, product, rows, formset, new)
+                    return HttpResponseRedirect(request.get_full_path())
+        else:
+            formset = StockCorrectionFormSet(prefix='stock', initial=[
+                {'supplier': stock.supplier_id, 'correction': stock.correction, 'reason': stock.reason} for stock in rows.values()])
+            new = NewStockForm(product=product, prefix='new') if can_add else None
         context = {
-            'title': 'Запасы %s' % str(product),
+            'title': f'Запасы {product}',
             'product': product,
-            'stock': stock,
+            # each row's stock as it is now and its form, a posted one by the supplier it posted
+            'rows': [(stock_of(form), form) for form in formset],
+            'formset': formset,
+            'new': new,
+            'can_change': can_change,
+            'running': running,
             'cl': self,
             'is_popup': request.GET.get('_popup', 0),
             **self.admin_site.each_context(request)
         }
         return TemplateResponse(request, 'admin/shop/product/stock.html', context)
+
+    def save_stock_corrections(self, request, product, rows, formset, new):
+        """ Saves the corrections that differ from the stored ones and the new supplier's, then has the stock recounted """
+        changes = []
+        with transaction.atomic():
+            for form in formset:
+                stock = rows[form.cleaned_data['supplier']]
+                changed = {field: form.cleaned_data[field] for field in ('correction', 'reason') if form.cleaned_data[field] != getattr(stock, field)}
+                if changed:
+                    Stock.objects.filter(pk=stock.pk).update(**changed)
+                    changes.append({'changed': {'name': Stock._meta.verbose_name, 'object': stock.supplier.code,
+                                                'fields': [Stock._meta.get_field(field).verbose_name for field in changed]}})
+            if new is not None and new.cleaned_data['supplier'] is not None:
+                supplier = new.cleaned_data['supplier']
+                Stock.objects.update_or_create(product=product, supplier=supplier, defaults={
+                    'correction': new.cleaned_data['correction'], 'reason': new.cleaned_data['reason']})
+                changes.append({'added': {'name': Stock._meta.verbose_name, 'object': supplier.code}})
+            if changes:
+                product.num = -1  # counted again, and the marketplaces sent the new stock
+                product.save(update_fields=['num'])
+                self.log_change(request, product, changes)
+        if changes:
+            revalidate_products([product.pk])
+            messages.success(request, 'Коррекция сохранена.')
 
     def stock_correction_view(self, request):
         check_permission(self, request)

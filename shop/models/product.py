@@ -45,6 +45,10 @@ def product_big_image_path(instance, filename):
 
 
 class Product(models.Model):
+    # The prices that the 1C import writes (shop/tasks/stocks.py), and those in roubles that save() works out
+    IMPORTED_FIELDS = ('cur_price', 'ws_cur_price', 'ws_cur_code', 'sp_cur_price', 'sp_cur_code')
+    CONVERTED_FIELDS = ('price', 'ws_price', 'sp_price')
+
     code = models.CharField('идентификатор', max_length=20, unique=True, db_index=True)
     article = models.CharField('код товара', help_text='код 1С', max_length=20, blank=True, db_index=True)
     partnumber = models.CharField('артикул', max_length=200, blank=True, db_index=True)
