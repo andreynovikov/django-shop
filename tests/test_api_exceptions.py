@@ -44,7 +44,7 @@ class SessionMessageTests(TestCase):
         self.user = ShopUser.objects.create(phone='+79161234567')
 
     def test_not_signed_in(self):
-        response = StorefrontClient().post('/api/v0/favorites/add/', {'product': 1}, format='json')
+        response = StorefrontClient().post('/api/v0/serials/', {'number': '123'}, format='json')
         self.assertEqual((response.status_code, response.json()), (403, {'detail': NOT_AUTHENTICATED}))
 
     def test_csrf_failure(self):

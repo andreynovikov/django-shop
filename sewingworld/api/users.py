@@ -17,7 +17,7 @@ from drf_spectacular.utils import extend_schema, extend_schema_view, inline_seri
 
 # from integrations.rarus.tasks import get_bonus_value
 from shop import email_confirmation
-from shop.models import Basket, ShopUser, ShopUserManager, LoginCode, PhoneCode, Bonus
+from shop.models import Basket, Favorites, ShopUser, ShopUserManager, LoginCode, PhoneCode, Bonus
 from shop.tasks.user_interaction import send_password, send_phone_code, send_email_confirmation
 
 from sewingworld.serializers.common import ErrorDetailSerializer, validation_error_serializer
@@ -28,6 +28,7 @@ from sewingworld.throttles import LoginIpThrottle, CheckIpThrottle, CheckPhoneTh
 
 from .common import FORBIDDEN, NOT_FOUND, THROTTLED, READ_USERS, ReadsAllUsers, StandardResultsSetPagination, \
     ensure_session, reads_all
+from .shopping import SESSION_FAVORITES, session_favorites
 
 # Built once, drf-spectacular expects one serializer class per component name
 USER_ERRORS = validation_error_serializer(UserSerializer)
@@ -55,7 +56,11 @@ CURRENT_USER = PolymorphicProxySerializer(
 
 
 def sign_in(request, user):
-    """ Logs the user in and keeps the basket, which is tied to the session key that login rotates """
+    """
+    Logs the user in and keeps the basket, which is tied to the session key that login rotates.
+    The favorites marked before signing in are added to the account's.
+    """
+    favorites = session_favorites(request)
     basket = None
     if request.session.session_key:  # without it, the query would match every basket left without a session
         try:
@@ -64,6 +69,14 @@ def sign_in(request, user):
             pass
 
     login(request, user)
+
+    # login keeps the session's data when it had no user, and flushes it when it had another
+    request.session.pop(SESSION_FAVORITES, None)
+    if favorites:
+        Favorites.objects.bulk_create(
+            [Favorites(site=request.site, user=user, product_id=product_id) for product_id in favorites],
+            ignore_conflicts=True  # those the account has already
+        )
 
     if basket is not None:
         ensure_session(request)

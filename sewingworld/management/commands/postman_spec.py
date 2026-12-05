@@ -149,7 +149,8 @@ TAGS = [
     ('products', 'Products. The list takes the filters of `ProductFilterSet` (sewingworld/filters.py), ranges as '
                  '`price=a-b`; a category list and a full-text search bring the facets in `filters`.'),
     ('baskets', 'The basket of the session. It lives in the session cookie, so it needs `frontendKey`.'),
-    ('favorites', 'Favorite products of the signed-in user.'),
+    ('favorites', 'Favorite products of the signed-in user, or of the session for an anonymous visitor; signing in adds '
+                  'those to the account. It needs `frontendKey`.'),
     ('comparisons', 'Products compared in the session.'),
     ('orders', "The signed-in user's orders."),
     ('serials', 'Serial numbers registered to the signed-in user.'),

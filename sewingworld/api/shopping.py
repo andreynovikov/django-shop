@@ -7,7 +7,6 @@ from django.db.models import Prefetch
 from rest_framework import viewsets, serializers, status
 from rest_framework.decorators import action
 from rest_framework.exceptions import MethodNotAllowed
-from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from drf_spectacular.types import OpenApiTypes
@@ -19,7 +18,7 @@ from sewingworld.serializers.common import validation_error_serializer
 from sewingworld.serializers.shopping import BasketSerializer, BasketItemActionSerializer, FavoritesSerializer, \
     ComparisonSerializer
 
-from .common import FORBIDDEN, NOT_FOUND, ensure_session, id_params
+from .common import NOT_FOUND, ensure_session, id_params
 
 # Built once, drf-spectacular expects one serializer class per component name
 BASKET_ITEM_ERRORS = validation_error_serializer(BasketItemActionSerializer)
@@ -30,6 +29,8 @@ BAD_BASKET_LINK = 'Ссылка недействительна'
 
 BASKET_ITEM_ACTIONS = ('add_item', 'remove_item', 'update_item')
 MAX_QUANTITY = 32767  # the range of BasketItem.quantity, a PositiveSmallIntegerField
+
+SESSION_FAVORITES = 'favorites'  # an anonymous visitor's favorite product ids
 
 PRODUCT_IDS = OpenApiResponse(response={'type': 'array', 'items': {'type': 'integer'}}, description='Product ids')
 
@@ -183,17 +184,33 @@ class BasketViewSet(viewsets.ModelViewSet):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+def session_favorites(request):
+    """ The products an anonymous visitor marked as favorites, those that still exist, in the order they were marked """
+    product_ids = request.session.get(SESSION_FAVORITES, [])
+    existing = set(Product.objects.filter(pk__in=product_ids).values_list('id', flat=True))
+    return [product_id for product_id in product_ids if product_id in existing]
+
+
 @extend_schema_view(
-    list=extend_schema(responses={200: FavoritesSerializer(many=True), 403: FORBIDDEN}),
+    list=extend_schema(responses={200: FavoritesSerializer(many=True)}),
 )
 class FavoritesViewSet(viewsets.ModelViewSet):
+    """
+    The favorites of the signed-in user on the site. An anonymous visitor's are kept in the session,
+    and signing in adds them to the account's, see sign_in()
+    """
     serializer_class = FavoritesSerializer
     queryset = Favorites.objects.none()  # model for the API schema, get_queryset() needs a request
-    permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        queryset = Favorites.objects.filter(site=self.request.site, user=self.request.user)
-        return queryset
+        if not self.request.user.is_authenticated:
+            return Favorites.objects.none()
+        return Favorites.objects.filter(site=self.request.site, user=self.request.user)
+
+    def list(self, request, *args, **kwargs):
+        if not request.user.is_authenticated:
+            return Response(session_favorites(request))
+        return super().list(request, *args, **kwargs)
 
     def create(self, request):
         raise MethodNotAllowed(request.method)
@@ -208,7 +225,6 @@ class FavoritesViewSet(viewsets.ModelViewSet):
         responses={
             204: None,
             400: FAVORITE_ERRORS,
-            403: FORBIDDEN,
         },
         methods=['POST']
     )
@@ -216,16 +232,19 @@ class FavoritesViewSet(viewsets.ModelViewSet):
     def add_item(self, request):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        favorite, created = Favorites.objects.get_or_create(site=request.site, user=request.user, product=serializer.validated_data['product'])
-        if created:
-            favorite.save()
+        product = serializer.validated_data['product']
+        if request.user.is_authenticated:
+            Favorites.objects.get_or_create(site=request.site, user=request.user, product=product)
+        else:
+            product_ids = request.session.get(SESSION_FAVORITES, [])
+            if product.id not in product_ids:
+                request.session[SESSION_FAVORITES] = product_ids + [product.id]
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     @extend_schema(
         responses={
             204: None,
             400: FAVORITE_ERRORS,
-            403: FORBIDDEN,
         },
         methods=['POST']
     )
@@ -233,9 +252,13 @@ class FavoritesViewSet(viewsets.ModelViewSet):
     def remove_item(self, request):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        favorite = Favorites.objects.filter(site=request.site, user=request.user, product=serializer.validated_data['product']).first()
-        if favorite is not None:
-            favorite.delete()
+        product = serializer.validated_data['product']
+        if request.user.is_authenticated:
+            Favorites.objects.filter(site=request.site, user=request.user, product=product).delete()
+        else:
+            product_ids = request.session.get(SESSION_FAVORITES, [])
+            if product.id in product_ids:
+                request.session[SESSION_FAVORITES] = [product_id for product_id in product_ids if product_id != product.id]
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

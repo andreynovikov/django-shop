@@ -5,8 +5,9 @@ import copy
 import threading
 
 from django.contrib.sites.models import Site
+from django.core.cache import cache
 from django.db import connection
-from django.test import TestCase, TransactionTestCase
+from django.test import TestCase, TransactionTestCase, override_settings
 
 from sewingworld.serializers.shopping import PRODUCT_NOT_FOUND
 from shop.models import Basket, BasketItem, Favorites, Product, ProductKind, ProductPrice, ShopUser
@@ -227,12 +228,6 @@ class FavoritesTests(Base):
         response = self.post('add', 999)
         self.assertEqual((response.status_code, response.json()), (400, {'product': [PRODUCT_NOT_FOUND]}))
 
-    def test_anonymous(self):
-        anonymous = StorefrontClient()
-        self.assertEqual(anonymous.get('/api/v0/favorites/').status_code, 403)
-        self.assertEqual(self.post('add', 1, client=anonymous).status_code, 403)
-        self.assertFalse(Favorites.objects.exists())
-
     def test_only_add_and_remove_change_them(self):
         self.post('add', 1)
         favorite = Favorites.objects.get()
@@ -240,6 +235,81 @@ class FavoritesTests(Base):
         self.assertEqual(self.client.put(f'/api/v0/favorites/{favorite.id}/', {'product': 2}, format='json').status_code, 405)
         self.assertEqual(self.client.delete(f'/api/v0/favorites/{favorite.id}/').status_code, 405)
         self.assertEqual(self.favorites(), [1])
+
+
+class AnonymousFavoritesBase(Base):
+    def post(self, action, product, client=None):
+        return (client or self.client).post(f'/api/v0/favorites/{action}/', {'product': product}, format='json')
+
+    def favorites(self, client=None):
+        return (client or self.client).get('/api/v0/favorites/').json()
+
+
+class AnonymousFavoritesTests(AnonymousFavoritesBase):
+    """ An anonymous visitor's favorites are kept in the session """
+
+    def test_add_and_remove(self):
+        self.assertEqual(self.favorites(), [])
+        self.assertEqual(self.post('add', 2).status_code, 204)
+        self.post('add', 1)
+        self.post('add', 2)
+        self.assertEqual(self.favorites(), [2, 1])
+        self.assertEqual(self.post('remove', 2).status_code, 204)
+        self.assertEqual(self.post('remove', 2).status_code, 204)
+        self.assertEqual(self.favorites(), [1])
+        self.assertFalse(Favorites.objects.exists())
+
+    def test_kept_in_the_session(self):
+        self.post('add', 1)
+        self.assertEqual(self.favorites(client=StorefrontClient()), [])
+
+    def test_deleted_products_left_out(self):
+        self.post('add', 1)
+        session = self.client.session
+        session['favorites'] = [999, 1]  # deleting a product here would reach legacy tables that tests don't have
+        session.save()
+        self.assertEqual(self.favorites(), [1])
+
+    def test_unknown_product(self):
+        response = self.post('add', 999)
+        self.assertEqual((response.status_code, response.json()), (400, {'product': [PRODUCT_NOT_FOUND]}))
+
+
+# The login throttles count attempts in cache and tests clear it, so that they never touch the shared memcached
+@override_settings(CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}})
+class FavoritesSignInTests(AnonymousFavoritesBase):
+    """ Signing in adds the session's favorites to the account's """
+
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        self.user = ShopUser.objects.create(phone='+79161234567', permanent_password=True)
+        self.user.set_password('long-enough')
+        self.user.save()
+
+    def sign_in(self):
+        response = self.client.post('/api/v0/users/login/', {'phone': '+79161234567', 'password': 'long-enough'}, format='json')
+        self.assertEqual(response.status_code, 200)
+
+    def test_added_to_the_account(self):
+        Favorites.objects.create(user=self.user, site=self.site, product_id=2)
+        self.post('add', 1)
+        self.post('add', 2)
+        self.sign_in()
+        self.assertEqual(self.favorites(), [2, 1])
+        self.assertEqual(Favorites.objects.count(), 2)
+        self.assertNotIn('favorites', self.client.session)
+
+    def test_logout_leaves_them_in_the_account(self):
+        self.post('add', 1)
+        self.sign_in()
+        self.assertEqual(self.client.post('/api/v0/users/logout/').status_code, 204)
+        self.assertEqual(self.favorites(), [])
+        self.assertEqual(list(Favorites.objects.values_list('user', 'product')), [(self.user.id, 1)])
+
+    def test_nothing_to_add(self):
+        self.sign_in()
+        self.assertEqual(self.favorites(), [])
 
 
 class ComparisonTests(Base):
