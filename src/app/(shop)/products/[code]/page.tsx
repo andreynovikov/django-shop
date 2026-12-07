@@ -13,7 +13,6 @@ import { ProductTab, ProductTabs, ProductTabsProvider } from '@/components/produ
 import { baseFilters } from '@/lib/catalog'
 import { prettifyProductFieldValue } from '@/lib/format'
 import { rows } from '@/lib/partition'
-import { productImage } from '@/lib/product-image'
 import { getProductFields, loadProducts } from '@/lib/queries'
 import { Product } from '@/lib/types'
 
@@ -182,7 +181,7 @@ export default async function ProductPage({ params }: PageProps<'/products/[code
           <div className="relative order-2 min-w-0 lg:order-1">
             <ProductRibbons product={product} detail />
             {product.image ? (
-              <ImageCarousel image={productImage(product.image).src} images={product.images} />
+              <ImageCarousel image={product.image.src} images={product.images} />
             ) : (
               <div className="hidden lg:block">
                 <NoImage size={300} block />
