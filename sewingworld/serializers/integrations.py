@@ -6,7 +6,7 @@ from rest_framework import serializers
 from shop.models import Category, Product, Stock, Integration
 
 from .common import MediaModelSerializer, NonNullModelSerializer
-from .catalog import ManufacturerSerializer, product_columns
+from .catalog import ManufacturerSerializer, SizedImageField, product_columns
 
 
 class StockSerializer(serializers.ModelSerializer):
@@ -34,6 +34,7 @@ class IntegrationProductListSerializer(serializers.ListSerializer):
 
 
 class IntegrationProductSerializer(MediaModelSerializer):
+    image = SizedImageField('image_width', 'image_height', read_only=True)
     categories = serializers.SerializerMethodField()
     price = serializers.SerializerMethodField()
     cost = serializers.SerializerMethodField()

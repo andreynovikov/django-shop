@@ -15,7 +15,7 @@ from drf_spectacular.drainage import GENERATOR_STATS
 from rest_framework.authtoken.models import Token
 
 from sewingworld.models import SiteProfile
-from shop.models import Category, Integration, Order, OrderItem, ProductIntegration, ProductSet, ShopUser, Stock, Supplier
+from shop.models import Category, Integration, Order, OrderItem, Product, ProductIntegration, ProductSet, ShopUser, Stock, Supplier
 
 from .clients import StorefrontClient, add_storefront_key, count_queries, signed_in, token_client
 from .fixtures import add_catalog, add_product
@@ -156,13 +156,17 @@ class IntegrationTests(Base):
                 with open(path, 'wb') as file:
                     file.write(content)
                 version = hashlib.sha256(content).hexdigest()[:16]
-                self.assertEqual(self.feed()[1]['image'], f'http://testserver/media/products/test/p1.jpg?v={version}')
+                self.assertEqual(self.feed()[1]['image']['src'], f'http://testserver/media/products/test/p1.jpg?v={version}')
 
             image(b'first')
             image(b'second')
             os.remove(path)
-            self.assertEqual(self.feed()[1]['image'], 'http://testserver/media/products/test/p1.jpg')
+            self.assertEqual(self.feed()[1]['image']['src'], 'http://testserver/media/products/test/p1.jpg')
             self.assertIsNone(self.feed()[2]['image'])
+
+    def test_feed_images_have_their_size(self):
+        Product.objects.filter(pk=1).update(image_width=120, image_height=90)
+        self.assertEqual(self.feed()[1]['image'], {'src': 'http://testserver/media/products/test/p1.jpg', 'width': 120, 'height': 90})
 
     def test_feed_without_categories(self):
         products = self.feed(output_skip_categories=True)
