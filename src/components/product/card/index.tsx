@@ -4,6 +4,7 @@ import BuyButton from '@/components/product/buy-button'
 import { buttonClass } from '@/components/ui/button'
 import NoImage from '@/components/product/no-image'
 
+import { productImage } from '@/lib/product-image'
 import { Category, ProductInfo } from '@/lib/types'
 
 import { ProductCardImpression, ProductCardLink } from './ecommerce'
@@ -27,7 +28,7 @@ export default function ProductCard({ product, gtmCategory = undefined, gtmList 
           {product.image ? (
             <div className="relative mx-auto" style={{ width: 160, height: 160 }}>
               <Image
-                src={product.image}
+                src={productImage(product.image).src}
                 fill
                 style={{ objectFit: 'contain' }}
                 sizes="160px"

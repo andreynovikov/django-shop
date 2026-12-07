@@ -1,4 +1,4 @@
-import { CategoryBrief, Country, Manufacturer, Product, ProductImage, ProductInfo, SalesAction } from './types'
+import { Country, Manufacturer, Product } from './types'
 
 export function formatPhone(phone: string) {
   const match = phone.match(/(\+7)(\d{3})(\d{2,3})(\d{2})(\d{2})/)
@@ -33,7 +33,7 @@ export function parsePhones(phones: string[]): PhoneEntry[] {
 }
 
 // we need to accept all types for TypeScript to be happy, but we do not in fact process all product fields
-export function prettifyProductFieldValue(field: keyof Product, value: string | number | boolean | Country | string[] | ProductImage[] | number[] | CategoryBrief[] | ProductInfo[] | SalesAction[] | Manufacturer | undefined) {
+export function prettifyProductFieldValue(field: keyof Product, value: Product[keyof Product]) {
   if (value === undefined)
     return ""
   if (field === 'manufacturer')

@@ -12,6 +12,7 @@ import { buttonClass } from '@/components/ui/button'
 
 import { baseFilters } from '@/lib/catalog'
 import { prettifyProductFieldValue } from '@/lib/format'
+import { productImage } from '@/lib/product-image'
 import { loadProducts, getProductFields } from '@/lib/queries'
 import { Product } from '@/lib/types'
 
@@ -96,8 +97,8 @@ export default async function ProductPage({ params }: PageProps<'/products/[code
 
   // the main image is the first slide, the other images follow it. The backend leaves out an empty list.
   const images = product.images ?? []
-  const mainImage = product.big_image ?? product.image
-  const slides = [...(mainImage ? [{ src: mainImage }] : []), ...images]
+  const mainImage = productImage(product.big_image ?? product.image)
+  const slides = [...(mainImage ? [mainImage] : []), ...images]
   const firstImageSlide = mainImage ? 1 : 0
 
   return (
@@ -123,7 +124,7 @@ export default async function ProductPage({ params }: PageProps<'/products/[code
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     className="xsi-product-image mx-auto"
-                    src={product.image}
+                    src={productImage(product.image).src}
                     alt={`${product.title} ${product.whatis}`}
                     itemProp="image" />
                 </GalleryLink>
