@@ -10,6 +10,7 @@ import ProductFilter from '@/components/product/filter'
 import PageSelector from '@/components/page-selector'
 import { Loading } from '@/components/loading'
 import { IconAdjustmentsHorizontal } from '@tabler/icons-react'
+import { cardClass } from '@/components/ui/card'
 import { handheldIconClass, handheldItemClass, handheldLabelClass } from '@/components/ui/handheld-toolbar'
 import Offcanvas, { OffcanvasHeader, OffcanvasBody } from '@/components/ui/offcanvas'
 import { widgetTitleClass } from '@/components/ui/widget'
@@ -17,7 +18,7 @@ import { widgetTitleClass } from '@/components/ui/widget'
 import { productKeys, loadProducts } from '@/lib/queries'
 import { useToolbar } from '@/lib/toolbar'
 import { productSearchParams, productSearchParamsSerializer, ProductSearchParamsType } from '@/lib/search-params'
-import { CategoryFilter, ProductFilterFacet, ProductList } from '@/lib/types'
+import { CategoryFilter, ProductFilterFacet, ProductInfo, ProductList } from '@/lib/types'
 
 const pageStaleTime = 3600
 
@@ -39,7 +40,7 @@ export interface CategoryProductsQuery {
 interface CategoryProductsContextValue {
   query: CategoryProductsQuery
   initialProducts: ProductList
-  initialRecommended?: ProductList
+  fallback?: ProductInfo[]  // shown instead of the products when the category has none of its own
 }
 
 const CategoryProductsContext = createContext<CategoryProductsContextValue | null>(null)
@@ -71,7 +72,7 @@ function filterQuery(filters: ProductSearchParamsType) {
 
 // Reads search params, so callers need a Suspense boundary to keep the rest of the page statically rendered
 function useCategoryProducts() {
-  const { query: { categoryId, filters, order, page, pageSize }, initialProducts, initialRecommended } = useCategoryProductsContext()
+  const { query: { categoryId, filters, order, page, pageSize }, initialProducts } = useCategoryProductsContext()
   const [values, setValues] = useQueryStates(productSearchParams)
 
   // the page comes from the path
@@ -94,15 +95,6 @@ function useCategoryProducts() {
     staleTime: pageStaleTime * 1000
   })
 
-  const recommendedFilters = { ...filters, categories: null, in_category: [categoryId], recomended: true }
-  const recommended = useQuery({
-    queryKey: productKeys.list(page, pageSize, recommendedFilters, order),
-    queryFn: () => loadProducts(page, pageSize, recommendedFilters, order),
-    initialData: isFiltered ? undefined : initialRecommended,
-    enabled: products.isSuccess && products.data.count === 0,
-    staleTime: pageStaleTime * 1000
-  })
-
   const setFilter: FilterChangeHandler = (name, value) => {
     setValues({ [name]: value } as Partial<typeof values>)
   }
@@ -115,9 +107,9 @@ function useCategoryProducts() {
   return {
     values: values as FilterValues,
     setFilter,
+    isFiltered,
     productList: showResults ? products.data : undefined,
-    recommendedList: showResults ? recommended.data : undefined,
-    loading: hydrated && (products.isLoading || recommended.isLoading),
+    loading: hydrated && products.isLoading,
     linkQuery: filterQuery(queryFilters),
   }
 }
@@ -186,12 +178,32 @@ interface ProductGridProps {
   children?: ReactNode  // shown before the products, each in a column with mb-6
 }
 
-function ProductGrid({ products, recommended, loading, linkQuery, categoryName, pathname, gridClassName, children }: ProductGridProps & {
-  products: ProductList | undefined
-  recommended: boolean
+interface ShownProducts {
+  list?: ProductList  // the category's own products
+  fallback?: ProductInfo[]  // products of its subcategories instead, which have no pages
+  emptyNote?: string  // why there is nothing to show
+}
+
+// The category's products, or when it has none, those of its subcategories that the server picked. A filter that
+// matches nothing gets a note, not unrelated products.
+function shownProducts(list: ProductList | undefined, fallback: ProductInfo[] | undefined, isFiltered: boolean): ShownProducts {
+  if (list === undefined)
+    return {}
+  if (list.count > 0)
+    return { list }
+  if (isFiltered)
+    return { emptyNote: 'Нет товаров, подходящих под выбранные фильтры' }
+  if (fallback?.length)
+    return { fallback }
+  return { emptyNote: 'В этой категории пока нет товаров' }
+}
+
+function ProductGrid({ list, fallback, emptyNote, loading, linkQuery, categoryName, pathname, gridClassName, children }: ProductGridProps & ShownProducts & {
   loading: boolean
   linkQuery?: ParsedUrlQuery  // filters kept in the page links
 }) {
+  const products = list ? list.results : fallback
+
   return (
     <>
       <div className={`grid gap-x-4 ${gridClassName}`}>
@@ -199,27 +211,33 @@ function ProductGrid({ products, recommended, loading, linkQuery, categoryName, 
         {loading && (
           <Loading className="mb-6 flex items-center justify-center" mega />
         )}
-        {products?.results.map((product, index) => (
+        {products?.map((product, index) => (
           <div className="mb-6" key={product.id}>
             <ProductCard
               product={product}
               gtmCategory={{ name: categoryName }}
-              gtmList={recommended ? "Рекомендуем в каталоге" : "Каталог"}
+              gtmList={list ? "Каталог" : "Рекомендуем в каталоге"}
               gtmPosition={index} />
             <hr className="sm:hidden" />
           </div>
         ))}
       </div>
 
-      {products !== undefined && products.totalPages > 1 && (
+      {(emptyNote && !loading) && (
+        <div className={`${cardClass} mb-6`}>
+          <p className="px-6 py-5">{emptyNote}</p>
+        </div>
+      )}
+
+      {list !== undefined && list.totalPages > 1 && (
         <>
           <hr className="my-4" />
           <PageSelector
             pathname={pathname}
             query={linkQuery}
             pageInPath
-            totalPages={products.totalPages}
-            currentPage={products.currentPage} />
+            totalPages={list.totalPages}
+            currentPage={list.currentPage} />
         </>
       )}
     </>
@@ -227,27 +245,25 @@ function ProductGrid({ products, recommended, loading, linkQuery, categoryName, 
 }
 
 function CurrentProductGrid(props: ProductGridProps) {
-  const { productList, recommendedList, loading, linkQuery } = useCategoryProducts()
+  const { fallback } = useCategoryProductsContext()
+  const { isFiltered, productList, loading, linkQuery } = useCategoryProducts()
 
-  const found = productList !== undefined && productList.count > 0
   return (
     <ProductGrid
-      products={found ? productList : recommendedList}
-      recommended={!found}
+      {...shownProducts(productList, fallback, isFiltered)}
       loading={loading}
       linkQuery={linkQuery}
       {...props} />
   )
 }
 
-// Recommended products of the category are shown when nothing is found
+// Products of the subcategories are shown when the category has none of its own
 export function CategoryProducts(props: ProductGridProps) {
-  const { initialProducts, initialRecommended } = useCategoryProductsContext()
+  const { initialProducts, fallback } = useCategoryProductsContext()
 
-  const found = initialProducts.count > 0
   return (
     // the server renders unfiltered products, the query is applied after hydration
-    <Suspense fallback={<ProductGrid products={found ? initialProducts : initialRecommended} recommended={!found} loading={false} {...props} />}>
+    <Suspense fallback={<ProductGrid {...shownProducts(initialProducts, fallback, false)} loading={false} {...props} />}>
       <CurrentProductGrid {...props} />
     </Suspense>
   )
