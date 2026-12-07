@@ -22,7 +22,7 @@ function resultToProduct(result: ProductResult) {
     title: result.name,
     price: Number(result.price),
     cost: Number(result.price),
-    image: result.image_url,
+    image: result.image_url ? { src: result.image_url } : undefined,
   } as SearchProduct
 }
 

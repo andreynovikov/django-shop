@@ -20,7 +20,6 @@ import useBasket from '@/lib/basket'
 import useComparison from '@/lib/comparison'
 import { deepCompare } from '@/lib/compare'
 import { prettifyProductFieldValue } from '@/lib/format'
-import { productImage } from '@/lib/product-image'
 import { kindKeys, productKeys, loadKinds, loadKind, loadProduct, getProductFields } from '@/lib/queries'
 import { Product } from '@/lib/types'
 
@@ -177,7 +176,7 @@ export default function ProductComparison() {
                     href={`/products/${product.code}`}>
                     {product.image ? (
                       <Image
-                        src={productImage(product.image).src}
+                        src={product.image.src}
                         fill
                         style={{ objectFit: 'contain' }}
                         sizes="80px"

@@ -22,7 +22,6 @@ import { badgeClass, badgeShadows } from '@/components/ui/badge'
 import { cardBodyClass, cardClass } from '@/components/ui/card'
 import { contentClass } from '@/components/ui/content'
 
-import { productImage } from '@/lib/product-image'
 import { baseFilters } from '@/lib/catalog'
 import { prettifyProductFieldValue } from '@/lib/format'
 import { loadProducts, getProductFields, loadCurrentSite, loadCategories } from '@/lib/queries'
@@ -145,7 +144,7 @@ export default async function ProductPage({ params }: PageProps<'/products/[code
         <ProductImpression product={product} />
         <meta itemProp="name" content={`${product.whatis ? product.whatis + ' ' : ''}${product.title}`} />
         {product.article && <meta itemProp="sku" content={product.article} />}
-        {product.image && <meta itemProp="image" content={productImage(product.image).src} />}
+        {product.image && <meta itemProp="image" content={product.image.src} />}
         <div className="mb-12 rounded-lg bg-white px-6 py-4 shadow-lg">
           <div className="lg:px-4">
             <div className="grid lg:grid-cols-12 lg:gap-x-4">
@@ -153,7 +152,7 @@ export default async function ProductPage({ params }: PageProps<'/products/[code
                 {product.image ? (
                   <div className="block text-center">
                     <ImageCarousel
-                      image={productImage(product.big_image ?? product.image).src}
+                      image={(product.big_image ?? product.image).src}
                       images={product.images}
                       alt={`${product.whatis ? product.whatis + ' ' : ''}${product.title}`} />
                   </div>
@@ -270,7 +269,7 @@ export default async function ProductPage({ params }: PageProps<'/products/[code
                     <div className="px-4">
                       <div className="relative aspect-square">
                         <Image
-                          src={productImage(item.image).src}
+                          src={item.image.src}
                           fill
                           style={{ objectFit: "contain" }}
                           sizes="230px"

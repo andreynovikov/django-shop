@@ -7,8 +7,7 @@ import ProductPrice from '@/components/product/price'
 import { buttonClass } from '@/components/ui/button'
 import { contentClass } from '@/components/ui/content'
 
-import { productImage } from '@/lib/product-image'
-import { Category, ProductInfo } from '@/lib/types'
+import { Category, ProductImage, ProductInfo } from '@/lib/types'
 
 import FavoriteIcon from './favorite-icon'
 import BasketButton from './basket-button'
@@ -22,7 +21,7 @@ export interface SearchProduct {
   title: string
   price: number
   cost: number
-  image: string | undefined
+  image: ProductImage | undefined
   isnew: undefined
   recomended: undefined
   enabled: true
@@ -53,7 +52,7 @@ export default function ProductCard({ product, limitedBadges = false, gtmCategor
           <div className="relative aspect-square overflow-hidden p-4">
             {product.image ? (
               <Image
-                src={productImage(product.image).src}
+                src={product.image.src}
                 fill
                 style={{ objectFit: "contain" }}
                 sizes="(min-width: 640px) 50vw, (min-width: 768px) 33vw, 100vw"
