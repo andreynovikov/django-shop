@@ -27,7 +27,7 @@
           <categoryId><%= category.id %></categoryId>
           <% }) -%>
           <% if(product.image) { -%>
-          <picture><%= product.image %></picture>
+          <picture><%= product.image.src %></picture>
           <% } -%>
           <% if(product.manufacturer) { -%>
           <vendor><%= product.manufacturer.name %></vendor>
