@@ -7,6 +7,7 @@ import NoImage from '@/components/product/no-image'
 import ProductRibbons from '@/components/product/ribbons'
 import { buttonClass } from '@/components/ui/button'
 
+import { productImage } from '@/lib/product-image'
 import { ProductInfo } from '@/lib/types'
 
 export default function ProductCard({ product }: { product: ProductInfo }) {
@@ -20,7 +21,7 @@ export default function ProductCard({ product }: { product: ProductInfo }) {
         {product.image ? (
           <div className="relative mx-auto aspect-square w-full max-w-[350px]">
             <Image
-              src={product.image}
+              src={productImage(product.image).src}
               fill
               style={{ objectFit: "contain" }}
               sizes="350px"
