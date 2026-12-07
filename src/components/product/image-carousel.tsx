@@ -11,7 +11,6 @@ import { carouselIconSizes, carouselNavClass } from '@/components/ui/carousel'
 import SizedImage from './sized-image'
 import ImageGallery, { Picture } from './image-gallery'
 
-import { productImage } from '@/lib/product-image'
 import { ProductImage } from '@/lib/types'
 
 // The width of a slide on the product page: 7 of 12 columns from lg, in its card's px-6 and lg:px-4 in the container
@@ -19,7 +18,7 @@ import { ProductImage } from '@/lib/types'
 const slideSizes = '(min-width: 1280px) 664px, (min-width: 1024px) calc(58.33vw - 71px), calc(100vw - 78px)'
 
 interface ImageCarouselProps {
-  image: string | ProductImage,
+  image: ProductImage,
   images: ProductImage[] | undefined,  // the backend leaves out an empty list
   alt: string,
 }
@@ -27,7 +26,7 @@ interface ImageCarouselProps {
 export default function ImageCarousel({ image, images, alt }: ImageCarouselProps) {
   // the main image, then the additional ones numbered from 1
   const pictures: Picture[] = useMemo(() => [
-    { image: productImage(image), alt },
+    { image, alt },
     ...(images ?? []).map((image, index) => ({ image, alt: `${alt} - №${index + 1}` })),
   ], [image, images, alt])
   const [thumbsSwiper, setThumbsSwiper] = useState<SwiperClass>()

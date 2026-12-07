@@ -27,7 +27,7 @@ import { contentClass } from '@/components/ui/content'
 import { baseFilters } from '@/lib/catalog'
 import { prettifyProductFieldValue } from '@/lib/format'
 import { loadProducts, getProductFields, loadCurrentSite, loadCategories } from '@/lib/queries'
-import { productImage, productImageAlt } from '@/lib/product-image'
+import { productImageAlt } from '@/lib/product-image'
 import { Product } from '@/lib/types'
 
 import { getProduct } from './load'
@@ -147,7 +147,7 @@ export default async function ProductPage({ params }: PageProps<'/products/[code
         <ProductImpression product={product} />
         <meta itemProp="name" content={`${product.whatis ? product.whatis + ' ' : ''}${product.title}`} />
         {product.article && <meta itemProp="sku" content={product.article} />}
-        {product.image && <meta itemProp="image" content={productImage(product.image).src} />}
+        {product.image && <meta itemProp="image" content={product.image.src} />}
         <div className="mb-12 rounded-lg bg-white px-6 py-4 shadow-lg">
           <div className="lg:px-4">
             <div className="grid lg:grid-cols-12 lg:gap-x-4">
