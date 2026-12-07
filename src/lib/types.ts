@@ -110,7 +110,7 @@ export interface ProductInfo {
   cost: number  // the price that the site shows, discounts taken off
   discount: number
   instock: number
-  image?: string | ProductImage  // a URL until the backend sends the object, read it with productImage()
+  image?: ProductImage
   enabled: boolean
   isnew: boolean
   recomended: boolean
@@ -143,8 +143,8 @@ export interface Product {
   ws_pct_discount: number
   max_val_discount: number
   discount: number
-  image?: string | ProductImage  // URLs until the backend sends the objects, read them with productImage()
-  big_image?: string | ProductImage
+  image?: ProductImage
+  big_image?: ProductImage
   images: ProductImage[]
   kind?: Array<number>
   categories: Array<CategoryBrief>

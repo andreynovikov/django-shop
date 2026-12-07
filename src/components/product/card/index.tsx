@@ -12,7 +12,6 @@ import NoImage from '@/components/product/no-image'
 import QuantityInput from '@/components/cart/quantity-input'
 import { buttonClass } from '@/components/ui/button'
 
-import { productImage } from '@/lib/product-image'
 import useBasket from '@/lib/basket'
 import { productKeys, getProductImages } from '@/lib/queries'
 import { Category, ProductInfo } from '@/lib/types'
@@ -72,7 +71,7 @@ export default function ProductCard({ product, gtmCategory = undefined, gtmList 
         {productAction(product.image ? (
           <div className="relative mx-auto" style={{ width: 120, height: 120 }}>
             <Image
-              src={productImage(product.image).src}
+              src={product.image.src}
               fill
               style={{ objectFit: 'contain' }}
               sizes="160px"
@@ -131,7 +130,7 @@ export default function ProductCard({ product, gtmCategory = undefined, gtmList 
           <Lightbox
             open={showImage}
             close={() => setShowImage(false)}
-            slides={[{ src: productImage(product.image).src }, ...(images ?? [])]}
+            slides={[product.image, ...(images ?? [])]}
             carousel={{
               finite: true
             }}
