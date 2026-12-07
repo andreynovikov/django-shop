@@ -31,6 +31,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import connection, models, transaction
 
 from shop.models import ImportRun, Product, ProductImage
+from shop.models.product import image_size
 from shop.revalidation import revalidate_products
 
 FOLDER = 'products'
@@ -192,10 +193,17 @@ class Command(BaseCommand):
 
         with transaction.atomic():
             for product, field, files in links:
+                # with the images' sizes, as the models' save() stores them
                 if field == 'images':
-                    ProductImage.objects.bulk_create(ProductImage(product=product, image=name, order=order) for order, name in files)
+                    images = []
+                    for order, name in files:
+                        width, height = image_size(default_storage.path(name))
+                        images.append(ProductImage(product=product, image=name, order=order, width=width, height=height))
+                    ProductImage.objects.bulk_create(images)
                 else:
-                    Product.objects.filter(pk=product.pk).update(**{field: files[0][1]})
+                    _, width_field, height_field = next(sizes for sizes in Product.IMAGE_SIZE_FIELDS if sizes[0] == field)
+                    width, height = image_size(default_storage.path(files[0][1]))
+                    Product.objects.filter(pk=product.pk).update(**{field: files[0][1], width_field: width, height_field: height})
             # one revalidation of all the products, as the updates skip their save receivers
             revalidate_products({product.pk for product, _, _ in links}, background=True)
 

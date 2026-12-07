@@ -61,8 +61,9 @@ class MediaVersionTests(TestCase):
         self.write('logos/test.svg', b'<svg/>')
 
         data = self.get('products/1/')
-        self.assertEqual(data['image'], f'http://testserver/media/products/test/p1.jpg?v={version(b"image")}')
-        self.assertEqual(data['big_image'], f'http://testserver/media/products/test/p1.b.jpg?v={version(b"big image")}')
+        # no size of a file that is no image
+        self.assertEqual(data['image'], {'src': f'http://testserver/media/products/test/p1.jpg?v={version(b"image")}'})
+        self.assertEqual(data['big_image'], {'src': f'http://testserver/media/products/test/p1.b.jpg?v={version(b"big image")}'})
         self.assertEqual(data['manufacturer']['logo'], f'http://testserver/media/logos/test.svg?v={version(b"<svg/>")}')
         self.assertIn(f'src="http://testserver/media/images/test/stitches/p1_stitches.jpg?v={version(b"stitches")}"', data['stitches'])
         self.assertEqual(self.get('products/1/images/'), [

@@ -36,6 +36,9 @@ tests check this API's schema.
 - Media URLs carry `?v=<content hash>` (`media_version()` in `common.py`): feed consumers and the storefronts' image
   caches fetch a file again only for a new URL. Model serializers with file fields derive from `MediaModelSerializer`;
   URLs built by hand go through `versioned_url()`. The storefronts' `next/image` remote patterns must allow the query.
+- A product's `image` and `big_image`, in lists and on its page, and its additional `images` are `{src, width,
+  height}` (`PRODUCT_IMAGE`), the sizes that `Product.save()` and `ProductImage.save()` store, so storefronts don't
+  stretch small images. Baskets, orders and integrations keep the URL string.
 
 ## Performance
 

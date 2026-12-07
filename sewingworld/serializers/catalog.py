@@ -15,7 +15,7 @@ from shop.models import Category, Product, ProductRelation, ProductKind, Manufac
 
 from sewingworld.filters import category_filters
 
-from .common import NumberReadOnlyField, NonNullModelSerializer, DynamicFieldsModelSerializer, versioned_url
+from .common import NumberReadOnlyField, NonNullModelSerializer, DynamicFieldsModelSerializer, VersionedImageField, versioned_url
 from .content import CountrySerializer, SalesActionSerializer
 
 
@@ -147,14 +147,29 @@ class ManufacturerSerializer(NonNullModelSerializer):
         fields = '__all__'  # TODO: refactor
 
 
+# A product's image in the API: the URL with ?v=<version>, and its size in pixels when it is known, so that a storefront
+# shows a small image at its size rather than stretched
+PRODUCT_IMAGE = inline_serializer('ProductImage', {
+    'src': serializers.CharField(),
+    'width': serializers.IntegerField(required=False, help_text='In pixels, when known'),
+    'height': serializers.IntegerField(required=False, help_text='In pixels, when known'),
+})
+
+
+def sized_image(src, width, height):
+    image = {'src': src}
+    if width and height:
+        image.update(width=width, height=height)
+    return image
+
+
 class ProductImagesSerializer(serializers.BaseSerializer):  # BaseSerializer is used to be able to return list instead of dict
     def to_representation(self, obj):
         request = self.context.get('request')
         images = []
         for product_image in obj.all():
-            images.append({
-                'src': versioned_url(request.build_absolute_uri(product_image.image.url), product_image.image.name, product_image.image.storage),
-            })
+            src = versioned_url(request.build_absolute_uri(product_image.image.url), product_image.image.name, product_image.image.storage)
+            images.append(sized_image(src, product_image.width, product_image.height))
         return images
 
 
@@ -162,21 +177,30 @@ class ProductImagesSerializerExtension(OpenApiSerializerExtension):
     target_class = ProductImagesSerializer
 
     def map_serializer(self, auto_schema, direction: Direction):
-        item_schema = {
-            'type': 'object',
-            'properties': {
-                'src': {'type': 'string', 'readOnly': True},
-            },
-        }
         return {
             'type': 'array',
-            'items': item_schema
+            'items': auto_schema.resolve_serializer(PRODUCT_IMAGE, direction).ref,
         }
 
 
-# Columns that the fields computed by the product serializers read, see Product.site_price(), site_cost(), discount
-# and instock
+@extend_schema_field(PRODUCT_IMAGE)
+class SizedImageField(VersionedImageField):
+    """ A product's image field as PRODUCT_IMAGE, with the size from the fields of the product named """
+    def __init__(self, width_field, height_field, **kwargs):
+        self.width_field, self.height_field = width_field, height_field
+        super().__init__(**kwargs)
+
+    def to_representation(self, value):
+        src = super().to_representation(value)
+        if not src:
+            return None
+        return sized_image(src, getattr(value.instance, self.width_field), getattr(value.instance, self.height_field))
+
+
+# Columns that the fields computed by the product serializers read, see Product.site_price(), site_cost(), discount,
+# instock and SizedImageField
 COMPUTED_FIELD_COLUMNS = {
+    'image': ('image_width', 'image_height'),
     'price': ('price', 'ws_price'),
     'cost': ('price', 'ws_price', 'pct_discount', 'val_discount', 'ws_pct_discount'),
     'discount': ('price', 'pct_discount', 'val_discount'),
@@ -199,6 +223,7 @@ def product_columns(serializer_class, fields=None):
 
 
 class ProductListSerializer(DynamicFieldsModelSerializer):
+    image = SizedImageField('image_width', 'image_height', read_only=True)
     price = serializers.SerializerMethodField()
     cost = serializers.SerializerMethodField()
     instock = serializers.SerializerMethodField()
@@ -260,6 +285,8 @@ class ProductListSerializer(DynamicFieldsModelSerializer):
 
 
 class ProductSerializer(NonNullModelSerializer):
+    image = SizedImageField('image_width', 'image_height', read_only=True)
+    big_image = SizedImageField('big_image_width', 'big_image_height', read_only=True)
     images = ProductImagesSerializer(read_only=True)
     country = CountrySerializer(read_only=True)
     developer_country = CountrySerializer(read_only=True)
@@ -281,7 +308,8 @@ class ProductSerializer(NonNullModelSerializer):
         exclude = ('sp_price', 'sp_cur_price', 'cur_price', 'max_discount', 'ws_max_discount',
                    'forbid_price_import', 'forbid_ws_price_import', 'show_on_sw', 'market', 'firstpage',
                    'num', 'recalculate_price', 'ws_cur_price', 'cur_code', 'ws_cur_code', 'sp_cur_code',
-                   'sites', 'sales_actions', 'stock', 'related', 'bid', 'cbid', 'fts_vector')
+                   'sites', 'sales_actions', 'stock', 'related', 'bid', 'cbid', 'fts_vector',
+                   'image_width', 'image_height', 'big_image_width', 'big_image_height')  # in image and big_image
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

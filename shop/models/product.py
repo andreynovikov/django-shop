@@ -8,6 +8,7 @@ from django.conf import settings
 from django.contrib.postgres.search import SearchVector, SearchVectorField
 from django.contrib.postgres.indexes import GinIndex, OpClass
 from django.contrib.sites.models import Site
+from django.core.files.images import get_image_dimensions
 from django.db import models
 from django.db.models import Case, DecimalField, F, FilteredRelation, Q, When
 from django.db.models.functions import Ceil, Greatest, Round, Upper
@@ -44,7 +45,29 @@ def product_big_image_path(instance, filename):
     return 'products/{0}/{1}.b{2}'.format(instance.manufacturer.code, instance.code, extension)
 
 
+def image_size(image):
+    """
+    (width, height) of an image, a field's file or the path of one, or (None, None) when there is none, its file is
+    missing or it is no image. A field's file is closed again if it was.
+    """
+    if not image:
+        return None, None
+    try:
+        if isinstance(image, str):
+            return get_image_dimensions(image)
+        closed = image.closed
+        try:
+            return get_image_dimensions(image)
+        finally:
+            if closed:
+                image.close()
+    except (OSError, ValueError):
+        return None, None
+
+
 class Product(models.Model):
+    # The image fields and the fields of their sizes in pixels, which save() sets
+    IMAGE_SIZE_FIELDS = (('image', 'image_width', 'image_height'), ('big_image', 'big_image_width', 'big_image_height'))
     # The prices that the 1C import writes (shop/tasks/stocks.py), and those in roubles that save() works out
     IMPORTED_FIELDS = ('cur_price', 'ws_cur_price', 'ws_cur_code', 'sp_cur_price', 'sp_cur_code')
     CONVERTED_FIELDS = ('price', 'ws_price', 'sp_price')
@@ -79,7 +102,14 @@ class Product(models.Model):
     max_val_discount = models.DecimalField('макс. скидка, руб', max_digits=10, decimal_places=2, null=True, blank=True)
     ws_max_discount = models.PositiveSmallIntegerField('опт. макс. скидка, %', default=10)
     image = models.ImageField('изображение', upload_to=product_image_path, max_length=255, null=True, blank=True)
+    # The size of the image in pixels, as of the big image below, set by save() (not the field's width_field and
+    # height_field: those open the file whenever a product is loaded without them, and fail when it is missing), see
+    # image_size()
+    image_width = models.PositiveIntegerField('ширина изображения', null=True, blank=True, editable=False)
+    image_height = models.PositiveIntegerField('высота изображения', null=True, blank=True, editable=False)
     big_image = models.ImageField('большое изображение', upload_to=product_big_image_path, max_length=255, null=True, blank=True)
+    big_image_width = models.PositiveIntegerField('ширина большого изображения', null=True, blank=True, editable=False)
+    big_image_height = models.PositiveIntegerField('высота большого изображения', null=True, blank=True, editable=False)
     kind = models.ManyToManyField('shop.ProductKind', verbose_name='тип', related_name='products', related_query_name='product', blank=True)
     categories = TreeManyToManyField('shop.Category', related_name='products', related_query_name='product', verbose_name='категории', blank=True)
     sites = models.ManyToManyField(Site, verbose_name='сайты', related_name='products', related_query_name='product', blank=True)
@@ -265,9 +295,17 @@ class Product(models.Model):
         """
         Converts the currency prices to roubles, or prices a set from its parts, then passes the changes on to the
         sets the product is part of. A copy read without cur_code keeps its prices (and logs an error), one read
-        without num leaves the sets alone.
+        without num leaves the sets alone. Saving an image stores its size.
         """
         deferred = self.get_deferred_fields()
+        update_fields = kwargs.get('update_fields')
+        for field, width_field, height_field in self.IMAGE_SIZE_FIELDS:
+            if field not in deferred and (update_fields is None or field in update_fields):
+                width, height = image_size(getattr(self, field))
+                setattr(self, width_field, width)
+                setattr(self, height_field, height)
+                if update_fields is not None:
+                    update_fields = kwargs['update_fields'] = {*update_fields, width_field, height_field}
         if 'cur_code' not in deferred:
             if self.pk is None or self.constituents.count() == 0 or not self.recalculate_price:
                 self.price = self.cur_price * self.cur_code.rate
@@ -563,12 +601,23 @@ def product_extra_image_path(instance, filename):
 class ProductImage(models.Model):
     product = models.ForeignKey(Product, related_name='images', on_delete=models.CASCADE)
     image = models.ImageField('изображение', upload_to=product_extra_image_path, max_length=255)
+    # the size of the image in pixels, set by save(), see Product.image_width
+    width = models.PositiveIntegerField('ширина', null=True, blank=True, editable=False)
+    height = models.PositiveIntegerField('высота', null=True, blank=True, editable=False)
     order = models.PositiveIntegerField()
 
     class Meta:
         verbose_name = 'изображение товара'
         verbose_name_plural = 'изображения товара'
         ordering = ['order']
+
+    def save(self, *args, **kwargs):
+        update_fields = kwargs.get('update_fields')
+        if 'image' not in self.get_deferred_fields() and (update_fields is None or 'image' in update_fields):
+            self.width, self.height = image_size(self.image)
+            if update_fields is not None:
+                kwargs['update_fields'] = {*update_fields, 'width', 'height'}
+        super().save(*args, **kwargs)
 
 
 class ProductPrice(models.Model):
