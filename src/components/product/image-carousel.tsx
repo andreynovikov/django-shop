@@ -1,8 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
-
-import Image from 'next/image'
+import { useEffect, useMemo, useState } from 'react'
 
 import { Swiper, SwiperSlide, SwiperClass } from 'swiper/react'
 import { FreeMode, Navigation, Pagination, Thumbs } from 'swiper/modules'
@@ -10,17 +8,28 @@ import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react'
 
 import { carouselIconSizes, carouselNavClass } from '@/components/ui/carousel'
 
-import ImageGallery from './image-gallery'
+import SizedImage from './sized-image'
+import ImageGallery, { Picture } from './image-gallery'
 
+import { productImage } from '@/lib/product-image'
 import { ProductImage } from '@/lib/types'
 
+// The width of a slide on the product page: 7 of 12 columns from lg, in its card's px-6 and lg:px-4 in the container
+// (15px gutters, 1260px wide from xl)
+const slideSizes = '(min-width: 1280px) 664px, (min-width: 1024px) calc(58.33vw - 71px), calc(100vw - 78px)'
+
 interface ImageCarouselProps {
-  image: string,
-  images: ProductImage[],
+  image: string | ProductImage,
+  images: ProductImage[] | undefined,  // the backend leaves out an empty list
   alt: string,
 }
 
 export default function ImageCarousel({ image, images, alt }: ImageCarouselProps) {
+  // the main image, then the additional ones numbered from 1
+  const pictures: Picture[] = useMemo(() => [
+    { image: productImage(image), alt },
+    ...(images ?? []).map((image, index) => ({ image, alt: `${alt} - №${index + 1}` })),
+  ], [image, images, alt])
   const [thumbsSwiper, setThumbsSwiper] = useState<SwiperClass>()
   const [currentIndex, setCurrentIndex] = useState(-1)
   const [galleryOpen, setGalleryOpen] = useState(false)
@@ -74,36 +83,21 @@ export default function ImageCarousel({ image, images, alt }: ImageCarouselProps
         className="sm:[&>.swiper-pagination]:hidden"
       >
         <span className={carouselNavClass({ side: 'prev', size: 'lg', fromSm: true })}><IconChevronLeft size={carouselIconSizes.lg} stroke={2} /></span>
-        {/* Swiper's styles are unlayered, display utilities on slides need ! */}
-        <SwiperSlide key={image} className="relative flex! aspect-4/3">
-          <Image
-            src={image}
-            fill
-            style={{ objectFit: "contain", cursor: "pointer" }}
-            sizes="(max-width: 1024px) 100vw, 800px"
-            onClick={() => setGalleryOpen(true)}
-            priority
-            itemProp="image"
-            loading="eager"
-            alt={alt}
-            role="button" />
-        </SwiperSlide>
-        {images && images.map((image, index) => (
-          <SwiperSlide key={image.src} className="relative flex! aspect-4/3">
-            <Image
-              src={image.src}
-              fill
-              style={{ objectFit: "contain", cursor: "pointer" }}
-              sizes="(max-width: 1024px) 100vw, 800px"
-              onClick={() => setGalleryOpen(true)}
-              loading="lazy"
-              alt={`${alt} - №${index + 1}`}
+        {pictures.map(({ image, alt }, index) => (
+          // Swiper's styles are unlayered, display utilities on slides need !. The whole slide opens the gallery, a
+          // small image doesn't fill it.
+          <SwiperSlide key={image.src} className="relative flex! aspect-4/3 cursor-pointer" onClick={() => setGalleryOpen(true)}>
+            <SizedImage
+              image={image}
+              sizes={slideSizes}
+              {...(index === 0 ? { priority: true, loading: 'eager', itemProp: 'image' } : { loading: 'lazy' })}
+              alt={alt}
               role="button" />
           </SwiperSlide>
         ))}
         <span className={carouselNavClass({ side: 'next', size: 'lg', fromSm: true })}><IconChevronRight size={carouselIconSizes.lg} stroke={2} /></span>
       </Swiper>
-      {images && <Swiper
+      {pictures.length > 1 && <Swiper
         slidesPerView={'auto'}
         spaceBetween={10}
         freeMode={true}
@@ -118,34 +112,17 @@ export default function ImageCarousel({ image, images, alt }: ImageCarouselProps
         className="my-2 hidden! md:block!"
       >
         <span className={carouselNavClass({ side: 'prev', size: 'sm' })}><IconChevronLeft size={carouselIconSizes.sm} stroke={2} /></span>
-        <SwiperSlide className="relative inline-block! rounded-md border" style={{ width: 80, height: 80 }}>
-          <Image
-            src={image}
-            fill
-            style={{ objectFit: 'contain' }}
-            sizes="80px"
-            loading="lazy"
-            alt="" />
-        </SwiperSlide>
-        {images.map(image => (
+        {pictures.map(({ image }) => (
           <SwiperSlide key={image.src} className="relative inline-block! rounded-md border" style={{ width: 80, height: 80 }}>
-            <Image
-              src={image.src}
-              fill
-              style={{ objectFit: 'contain' }}
-              sizes="80px"
-              loading="lazy"
-              alt="" />
+            {/* the thumbnails repeat the slides, which name the images */}
+            <SizedImage image={image} sizes="80px" loading="lazy" alt="" />
           </SwiperSlide>
         ))}
         <span className={carouselNavClass({ side: 'next', size: 'sm' })}><IconChevronRight size={carouselIconSizes.sm} stroke={2} /></span>
       </Swiper>}
       <ImageGallery
         currentImage={currentIndex}
-        images={[
-          image,
-          ...(images ?? []).map(image => image.src)
-        ]}
+        pictures={pictures}
         open={galleryOpen}
         setOpen={setGalleryOpen} />
     </>

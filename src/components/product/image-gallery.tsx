@@ -2,17 +2,25 @@
 
 import { Dispatch, SetStateAction, useEffect } from 'react'
 
-import Image from 'next/image'
 import { IconX } from '@tabler/icons-react'
+
+import SizedImage from './sized-image'
+
+import { ProductImage } from '@/lib/types'
+
+export interface Picture {
+  image: ProductImage
+  alt: string
+}
 
 interface ImageGalleryProps {
   currentImage: number,
-  images: string[],
+  pictures: Picture[],
   open: boolean,
   setOpen: Dispatch<SetStateAction<boolean>>
 }
 
-export default function ImageGallery({ currentImage, images, open, setOpen }: ImageGalleryProps) {
+export default function ImageGallery({ currentImage, pictures, open, setOpen }: ImageGalleryProps) {
   useEffect(() => {
     if (!open)
       return
@@ -21,7 +29,7 @@ export default function ImageGallery({ currentImage, images, open, setOpen }: Im
       if (el !== null)
         el.scrollIntoView({ behavior: 'smooth', block: 'center' })
     }
-  }, [currentImage, images, open])
+  }, [currentImage, pictures, open])
 
   if (!open)
     return null
@@ -37,15 +45,14 @@ export default function ImageGallery({ currentImage, images, open, setOpen }: Im
       </button>
       <div className="size-full overflow-auto p-2 lg:p-6">
         <div className="grid gap-2 lg:grid-cols-2 lg:gap-4">
-          {images.map((image, index) => (
-            <div key={image} id={`gallery-image-${index}`}>
+          {pictures.map(({ image, alt }, index) => (
+            <div key={image.src} id={`gallery-image-${index}`}>
               <div className="relative mx-0 aspect-4/3 w-full bg-white lg:mx-1">
-                <Image
-                  src={image}
-                  alt=""
-                  fill
-                  style={{ objectFit: 'contain' }}
-                  sizes="(min-width: 1024px) 50vw, 100vw"
+                <SizedImage
+                  image={image}
+                  alt={alt}
+                  // a column of the window less its p-2 (lg:p-6) and the gap
+                  sizes="(min-width: 1024px) calc(50vw - 32px), calc(100vw - 16px)"
                 />
               </div>
             </div>

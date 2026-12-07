@@ -2,7 +2,6 @@
 
 import { useState, useEffect, useMemo } from 'react'
 import Link from 'next/link'
-import Image from 'next/image'
 import { useQuery, useQueries } from '@tanstack/react-query'
 import { useQueryStates, parseAsInteger, parseAsNativeArrayOf } from 'nuqs'
 
@@ -13,6 +12,7 @@ import { Alert } from '@/components/ui/alert'
 import { buttonClass } from '@/components/ui/button'
 import { checkClass, checkInputClass, checkLabelClass } from '@/components/ui/form'
 import NoImage from '@/components/product/no-image'
+import SizedImage from '@/components/product/sized-image'
 import ProductPrice from '@/components/product/price'
 import { ButtonLoading, PageLoading } from '@/components/loading'
 
@@ -20,6 +20,7 @@ import useBasket from '@/lib/basket'
 import useComparison from '@/lib/comparison'
 import { deepCompare } from '@/lib/compare'
 import { prettifyProductFieldValue } from '@/lib/format'
+import { productImageAlt } from '@/lib/product-image'
 import { kindKeys, productKeys, loadKinds, loadKind, loadProduct, getProductFields } from '@/lib/queries'
 import { Product } from '@/lib/types'
 
@@ -175,12 +176,7 @@ export default function ProductComparison() {
                     className="relative mb-4 inline-block size-20"
                     href={`/products/${product.code}`}>
                     {product.image ? (
-                      <Image
-                        src={product.image}
-                        fill
-                        style={{ objectFit: 'contain' }}
-                        sizes="80px"
-                        alt={`${product.whatis ? product.whatis + ' ' : ''}${product.title}`} />
+                      <SizedImage image={product.image} sizes="80px" alt={productImageAlt(product)} />
                     ) : (
                       <NoImage size={80} />
                     )}

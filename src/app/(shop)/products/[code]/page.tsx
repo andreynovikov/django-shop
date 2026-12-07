@@ -1,6 +1,5 @@
 import { cache } from 'react'
 import { Metadata } from 'next/types'
-import Image from 'next/image'
 import Link from 'next/link'
 
 import { Menu } from '@base-ui/react/menu'
@@ -8,6 +7,7 @@ import { IconAlertCircle, IconGift, IconMapPin, IconMessageDots, IconShieldCheck
 
 import ProductImpression from '@/components/product/ecommerce'
 import FieldHelp from '@/components/product/field-help'
+import SizedImage from '@/components/product/sized-image'
 import NoImage from '@/components/product/no-image'
 import ProductMiniCard from '@/components/product/mini-card'
 import ProductPrice from '@/components/product/price'
@@ -27,6 +27,7 @@ import { contentClass } from '@/components/ui/content'
 import { baseFilters } from '@/lib/catalog'
 import { prettifyProductFieldValue } from '@/lib/format'
 import { loadProducts, getProductFields, loadCurrentSite, loadCategories } from '@/lib/queries'
+import { productImage, productImageAlt } from '@/lib/product-image'
 import { Product } from '@/lib/types'
 
 import { getProduct } from './load'
@@ -146,7 +147,7 @@ export default async function ProductPage({ params }: PageProps<'/products/[code
         <ProductImpression product={product} />
         <meta itemProp="name" content={`${product.whatis ? product.whatis + ' ' : ''}${product.title}`} />
         {product.article && <meta itemProp="sku" content={product.article} />}
-        {product.image && <meta itemProp="image" content={product.image} />}
+        {product.image && <meta itemProp="image" content={productImage(product.image).src} />}
         <div className="mb-12 rounded-lg bg-white px-6 py-4 shadow-lg">
           <div className="lg:px-4">
             <div className="grid lg:grid-cols-12 lg:gap-x-4">
@@ -156,7 +157,7 @@ export default async function ProductPage({ params }: PageProps<'/products/[code
                     <ImageCarousel
                       image={product.big_image ?? product.image}
                       images={product.images}
-                      alt={`${product.whatis ? product.whatis + ' ' : ''}${product.title}`} />
+                      alt={productImageAlt(product)} />
                   </div>
                 ) : (
                   <div className="hidden lg:block">
@@ -283,13 +284,11 @@ export default async function ProductPage({ params }: PageProps<'/products/[code
                   {item.image ? (
                     <div className="px-4">
                       <div className="relative aspect-square">
-                        <Image
-                          src={item.image}
-                          fill
-                          style={{ objectFit: "contain" }}
-                          sizes="230px"
+                        <SizedImage
+                          image={item.image}
+                          sizes="198px"
                           loading="lazy"
-                          alt={`${item.whatis ? item.whatis + ' ' : ''}${item.title}`} />
+                          alt={productImageAlt(item)} />
                       </div>
                     </div>
                   ) : (

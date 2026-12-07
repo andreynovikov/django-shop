@@ -64,6 +64,8 @@ export default async function SalesActionPage({ params }: PageProps<'/actions/[s
             src={action.image}
             width={action.image_width}
             height={action.image_height}
+            // the container; a narrower banner keeps its width
+            sizes="(min-width: 1280px) 1230px, calc(100vw - 30px)"
             alt={action.name}
             preload />
         )}

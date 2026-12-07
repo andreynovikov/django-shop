@@ -1,10 +1,15 @@
 import Link from 'next/link'
-import Image from 'next/image'
 
+import SizedImage from '@/components/product/sized-image'
 import NoImage from '@/components/product/no-image'
 import ProductPrice from '@/components/product/price'
 
+import { productImageAlt } from '@/lib/product-image'
 import { ProductInfo } from '@/lib/types'
+
+// The width of the image in the related products' carousel (related.tsx): Swiper's 1, 640:2, 770:3 and 1100:4 slides
+// across the container (15px gutters, 1260px wide from xl), each less its px-4
+const sizes = '(min-width: 1280px) 276px, (min-width: 1100px) calc(25vw - 40px), (min-width: 770px) calc(33.33vw - 42px), (min-width: 640px) calc(50vw - 47px), calc(100vw - 62px)'
 
 export default function ProductMiniCard({ product }: { product: ProductInfo }) {
   return (
@@ -13,13 +18,11 @@ export default function ProductMiniCard({ product }: { product: ProductInfo }) {
         className="relative inline-block aspect-4/3 w-full overflow-hidden"
         href={`/products/${product.code}`}>
         {product.image ? (
-          <Image
-            src={product.image}
-            fill
-            style={{ objectFit: "contain" }}
-            sizes="(min-width: 640px) 50vw, (min-width: 768px) 33vw, (min-width: 1100px) 25vw, 100vw"
+          <SizedImage
+            image={product.image}
+            sizes={sizes}
             loading="lazy"
-            alt={`${product.whatis ? product.whatis + ' ' : ''}${product.title}`} />
+            alt={productImageAlt(product)} />
         ) : (
           <NoImage />
         )}

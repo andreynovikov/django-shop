@@ -6,6 +6,7 @@ import { notFound } from 'next/navigation'
 import { pageContentWrapper } from '@/components/layout/page-content-wrapper'
 import CurrentCatalog from '@/components/current-catalog'
 import StickySidebar from '@/components/category/sticky-sidebar'
+import { productImageSizes } from '@/components/product/card'
 import { CategoryFilters, CategoryProducts, CategoryProductsProvider, type CategoryProductsQuery } from '@/components/category/products'
 import { cardClass } from '@/components/ui/card'
 import { advertClass, contentClass } from '@/components/ui/content'
@@ -162,6 +163,7 @@ export default async function CategoryPage({ params }: PageProps<'/catalog/[...p
   const hasSidebar = subcategories !== undefined || filters !== undefined
   // the sidebar takes a column from lg up, leaving room for two products in a row
   const gridClassName = `sm:grid-cols-2 md:grid-cols-3 ${hasSidebar ? "lg:grid-cols-2" : "lg:grid-cols-4"}`
+  const imageSizes = hasSidebar ? productImageSizes.sidebar : productImageSizes.wide
 
   const breadcrumbs = [
     { label: 'Каталог', href: '/catalog/' },
@@ -212,7 +214,7 @@ export default async function CategoryPage({ params }: PageProps<'/catalog/[...p
                 </div>
               )}
 
-              <CategoryProducts categoryName={category.name} gridClassName={gridClassName}>
+              <CategoryProducts categoryName={category.name} gridClassName={gridClassName} imageSizes={imageSizes}>
                 {adverts.map(advert => (
                   <div className="mb-6" key={advert.id}>
                     <div className={`${cardClass} ${advertClass} h-full overflow-hidden`} dangerouslySetInnerHTML={{ __html: advert.content }} />

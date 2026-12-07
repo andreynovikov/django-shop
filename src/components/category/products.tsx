@@ -195,6 +195,7 @@ export function CategoryFilters({ filters }: { filters: CategoryFilter[] }) {
 interface ProductGridProps {
   categoryName: string
   gridClassName: string  // grid columns of the products
+  imageSizes: string  // the sizes of the product images in those columns, one of productImageSizes
   children?: ReactNode  // shown before the products, each in a column with mb-6
 }
 
@@ -284,7 +285,7 @@ function shownProducts(pages: ProductList[] | undefined, fallback: ProductInfo[]
 }
 
 // Pages loaded one after another are shown as one list, followed by the link to the next page and the page links
-function ProductGrid({ pages, fallback, emptyNote, loading, linkQuery, nextPage, categoryName, gridClassName, children }: ProductGridProps & ShownProducts & {
+function ProductGrid({ pages, fallback, emptyNote, loading, linkQuery, nextPage, categoryName, gridClassName, imageSizes, children }: ProductGridProps & ShownProducts & {
   loading: boolean
   linkQuery?: ParsedUrlQuery  // filters kept in the page links
   nextPage?: NextPageLoader
@@ -307,6 +308,7 @@ function ProductGrid({ pages, fallback, emptyNote, loading, linkQuery, nextPage,
           <div className="mb-6" key={product.id}>
             <ProductCard
               product={product}
+              sizes={imageSizes}
               gtmCategory={{ name: categoryName }}
               gtmList={pages ? "Каталог" : "Рекомендуем в каталоге"}
               gtmPosition={offset + index} />

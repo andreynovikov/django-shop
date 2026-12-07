@@ -1,17 +1,18 @@
 'use client'
 
 import Link from 'next/link'
-import Image from 'next/image'
 import { useQuery } from '@tanstack/react-query'
 
 import { IconShoppingCart, IconTrash } from '@tabler/icons-react'
 
 import { ButtonLoading, PageLoading } from '@/components/loading'
+import SizedImage from '@/components/product/sized-image'
 import NoImage from '@/components/product/no-image'
 import { buttonClass } from '@/components/ui/button'
 import ProductPrice from '@/components/product/price'
 
 import useBasket from '@/lib/basket'
+import { productImageAlt } from '@/lib/product-image'
 import useFavorites from '@/lib/favorites'
 import { useSession } from '@/lib/session'
 import { productKeys, loadProducts } from '@/lib/queries'
@@ -46,12 +47,10 @@ export default function UserFavorites() {
               <Link className="mx-auto block w-40 shrink-0 sm:me-6" href={`/products/${product.code}`}>
                 {product.image ? (
                   <div className="relative size-40">
-                    <Image
-                      src={product.image}
-                      fill
-                      style={{ objectFit: 'contain' }}
+                    <SizedImage
+                      image={product.image}
                       sizes="160px"
-                      alt={`${product.whatis ? product.whatis + ' ' : ''}${product.title}`} />
+                      alt={productImageAlt(product)} />
                   </div>
                 ) : (
                   <NoImage size={160} />

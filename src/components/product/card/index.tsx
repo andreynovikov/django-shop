@@ -1,13 +1,14 @@
 import Link from 'next/link'
-import Image from 'next/image'
 import { IconEye } from '@tabler/icons-react'
 
+import SizedImage from '@/components/product/sized-image'
 import NoImage from '@/components/product/no-image'
 import ProductPrice from '@/components/product/price'
 import { buttonClass } from '@/components/ui/button'
 import { contentClass } from '@/components/ui/content'
 
-import { Category, ProductInfo } from '@/lib/types'
+import { productImageAlt } from '@/lib/product-image'
+import { Category, ProductImage, ProductInfo } from '@/lib/types'
 
 import FavoriteIcon from './favorite-icon'
 import BasketButton from './basket-button'
@@ -21,7 +22,7 @@ export interface SearchProduct {
   title: string
   price: number
   cost: number
-  image: string | undefined
+  image: ProductImage | undefined
   isnew: undefined
   recomended: undefined
   enabled: true
@@ -34,14 +35,28 @@ export interface SearchProduct {
   sales_notes: undefined
 }
 
+// The width of the card's image in the product grids, for its sizes: a grid column less the card's m-4 p-4 (64px).
+// The container has 15px gutters and is 1260px wide from xl, the product grids have a 16px gap, and a sidebar takes a
+// third of the container with a 30px gap. Change an entry with the grid it describes.
+const productImageSizesBelowLg = '(min-width: 768px) calc(33.33vw - 85px), (min-width: 640px) calc(50vw - 87px), calc(100vw - 94px)'
+export const productImageSizes = {
+  // 1, sm:2, md:3 and lg:4 columns in the container: the home page, actions, a catalog without sidebar
+  wide: `(min-width: 1280px) 232px, (min-width: 1024px) calc(25vw - 84px), ${productImageSizesBelowLg}`,
+  // 1, sm:2, md:3 and lg:2 columns beside a sidebar: a catalog with sidebar
+  sidebar: `(min-width: 1280px) 333px, (min-width: 1024px) calc(33.33vw - 87px), ${productImageSizesBelowLg}`,
+  // 1, sm:2 and md:3 columns, beside a sidebar from lg: the search results
+  search: `(min-width: 1280px) 196px, (min-width: 1024px) calc(22.22vw - 85px), ${productImageSizesBelowLg}`,
+}
+
 interface ProductCardProps {
-  product: ProductInfo | SearchProduct 
+  product: ProductInfo | SearchProduct
+  sizes?: string  // of the image, one of productImageSizes
   limitedBadges?: boolean
   gtmCategory?: Pick<Category, 'name'>
   gtmList?: string
   gtmPosition?: number
 }
-export default function ProductCard({ product, limitedBadges = false, gtmCategory = undefined, gtmList = '', gtmPosition = 0 }: ProductCardProps) {
+export default function ProductCard({ product, sizes = productImageSizes.wide, limitedBadges = false, gtmCategory = undefined, gtmList = '', gtmPosition = 0 }: ProductCardProps) {
   return (
     // Cartzilla's product card: from lg up hovering raises it with a shadow and shows its hidden body below
     <div className="group relative flex h-full min-w-0 flex-col rounded-lg bg-white pb-5 transition-all duration-150 min-[500px]:pb-0 lg:hover:z-10 lg:hover:shadow-lg" itemProp="itemListElement" itemScope itemType="http://schema.org/Offer">
@@ -51,13 +66,11 @@ export default function ProductCard({ product, limitedBadges = false, gtmCategor
         <div className="m-4 p-4">
           <div className="relative aspect-square overflow-hidden">
             {product.image ? (
-              <Image
-                src={product.image}
-                fill
-                style={{ objectFit: "contain" }}
-                sizes="(min-width: 640px) 50vw, (min-width: 768px) 33vw, 100vw"
+              <SizedImage
+                image={product.image}
+                sizes={sizes}
                 loading="lazy"
-                alt={`${product.title} ${product.whatisit ?? product.whatis}`}
+                alt={productImageAlt(product)}
                 itemProp="image" />
             ) : (
               <NoImage />

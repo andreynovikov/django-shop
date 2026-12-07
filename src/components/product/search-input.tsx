@@ -8,6 +8,7 @@ import { Autocomplete } from '@base-ui/react/autocomplete'
 import { IconSearch } from '@tabler/icons-react'
 
 import { inputClass } from '@/components/ui/form'
+import NoImage from '@/components/product/no-image'
 import { AutocompletePopup, AutocompleteStatus, AutocompleteGroup, AutocompleteItem, Highlighter } from '@/components/ui/autocomplete'
 
 import { productKeys } from '@/lib/queries'
@@ -108,7 +109,7 @@ export default function ProductSearchInput({ mobile = false }: { mobile?: boolea
                       <div className="w-16 shrink-0">
                         {/* Diginetica's image host isn't in images.remotePatterns, the name next to it describes the product */}
                         {/* eslint-disable-next-line @next/next/no-img-element */}
-                        {item.product.image_url ? <img src={item.product.image_url} className="h-auto max-w-full" alt="" /> : "no img"}
+                        {item.product.image_url ? <img src={item.product.image_url} className="h-auto max-w-full" alt="" /> : <NoImage size={64} />}
                       </div>
                       <div className="flex min-w-0 flex-col">
                         <div>

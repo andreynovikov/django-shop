@@ -1,6 +1,7 @@
 import { APIRequestContext, Page, Route } from '@playwright/test'
 
 import type { AnonymousUser, Basket, BasketItem, BasketItemProduct, Order, OrderInfo, OrderItem, PaginatedResult, ProductInfo, Reservation, ReserveAvailability, StoreInfo, StoreReservations, User } from '@/lib/types'
+import { productImage } from '@/lib/product-image'
 import {
   DELIVERY_SELF,
   DELIVERY_UNKNOWN,
@@ -119,7 +120,7 @@ export function normalizePhone(phone: string) {
 // The backend serializes basket products with NonNullModelSerializer, which leaves out empty values,
 // and caps instock at 10 (BasketItemProductSerializer.get_instock)
 function toBasketProduct(product: ProductInfo | BasketItemProduct): BasketItemProduct {
-  const optional = { whatis: product.whatis, partnumber: product.partnumber, article: product.article, image: product.image }
+  const optional = { whatis: product.whatis, partnumber: product.partnumber, article: product.article, image: productImage(product.image)?.src }
   return {
     id: product.id,
     code: product.code,

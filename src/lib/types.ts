@@ -16,8 +16,11 @@ export type JSONValue =
   | { [x: string]: JSONValue }
   | Array<JSONValue>
 
+// A product's image, with its size in pixels where the backend knows it
 export interface ProductImage {
   src: string
+  width?: number
+  height?: number
 }
 
 interface CategoryBreadcrumb {
@@ -107,7 +110,7 @@ export interface ProductInfo {
   cost: number  // the price that the site shows, discounts taken off
   discount: number
   instock: number
-  image?: string
+  image?: string | ProductImage  // a URL until the backend sends the object, read it with productImage()
   enabled: boolean
   isnew: boolean
   recomended: boolean
@@ -140,8 +143,8 @@ export interface Product {
   ws_pct_discount: number
   max_val_discount: number
   discount: number
-  image?: string
-  big_image?: string
+  image?: string | ProductImage  // URLs until the backend sends the objects, read them with productImage()
+  big_image?: string | ProductImage
   images: ProductImage[]
   kind?: Array<number>
   categories: Array<CategoryBrief>

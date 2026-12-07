@@ -286,7 +286,7 @@ export default function OrderDetails({ id }: { id: number }) {
       {order.items.map((item, index) => (
         <div className={`pb-4 sm:flex sm:justify-between sm:pb-2 ${index === 0 ? "mb-4" : "my-4"} ${index < order.items.length - 1 ? "border-b" : ""}`} key={item.product.id}>
           <div className="text-center sm:flex sm:text-start">
-            <ProductLink className="relative mx-auto inline-block w-40 shrink-0" code={item.product.code}>
+            <ProductLink className="relative mx-auto inline-block size-40 shrink-0" code={item.product.code}>
               {item.product.image ? (
                 <Image
                   src={item.product.image}

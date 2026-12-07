@@ -22,11 +22,11 @@ function resultToProduct(result: ProductResult) {
     title: result.name,
     price: Number(result.price),
     cost: Number(result.price),
-    image: result.image_url,
+    image: result.image_url ? { src: result.image_url } : undefined,
   } as SearchProduct
 }
 
-export default function ProductSearchCard({ result, position }: { result: ProductResult, position: number }) {
+export default function ProductSearchCard({ result, position, sizes }: { result: ProductResult, position: number, sizes?: string }) {
   const searchProduct = useMemo(() => resultToProduct(result), [result])
 
   // Render from the search hit immediately and use current storefront data when Django responds.
@@ -35,5 +35,5 @@ export default function ProductSearchCard({ result, position }: { result: Produc
     queryFn: () => loadProductInfo(Number(result.id)),
   })
 
-  return <ProductCard product={isSuccess ? product : searchProduct} gtmList="Результаты поиска" gtmPosition={position} />
+  return <ProductCard product={isSuccess ? product : searchProduct} sizes={sizes} gtmList="Результаты поиска" gtmPosition={position} />
 }
