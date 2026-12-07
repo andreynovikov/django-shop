@@ -187,3 +187,19 @@ test('back button returns to the category pages loaded on scroll', async ({ page
   await page.goBack()
   await expect(productTitles(page).filter({ hasText: name })).toBeInViewport()
 })
+
+test('category without products of its own shows those of its subcategories', async ({ page }) => {
+  // its products are all in its subcategories
+  await gotoHydrated(page, '/catalog/accessories/embroidery_machines/')
+  await expect(productTitles(page).first()).toBeVisible()
+  await expect(page.getByText('В этой категории пока нет товаров')).toBeHidden()
+  // they are not the category's own pages
+  await expect(page.getByRole('link', { name: 'Показать ещё' })).toBeHidden()
+  await expect(pageLinks(page)).toBeHidden()
+})
+
+test('filter that matches nothing says so', async ({ page }) => {
+  await gotoHydrated(page, '/catalog/sewing_machines/?cost=1-2')
+  await expect(page.getByText('Нет товаров, подходящих под выбранные фильтры')).toBeVisible()
+  await expect(page.getByRole('main').locator('a[href^="/products/"]')).toHaveCount(0)
+})

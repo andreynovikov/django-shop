@@ -14,7 +14,7 @@ import { widgetLinkClass, widgetListItemClass, widgetTitleClass } from '@/compon
 import { HttpError, loadAdverts, loadCategories, loadCategory, loadCurrentSite, loadProducts } from '@/lib/queries'
 import { baseFilters } from '@/lib/catalog'
 import { parsePageParam } from '@/lib/pagination'
-import { Category, CategoryTreeItem } from '@/lib/types'
+import { Category, CategoryTreeItem, ProductInfo } from '@/lib/types'
 
 // Catches the changes that revalidation by cache tags misses (lib/queries/cache-tags.ts)
 export const revalidate = 3600
@@ -63,6 +63,52 @@ async function getProducts(...args: Parameters<typeof loadProducts>) {
   }
 }
 
+const subcategoryProducts = 4
+const randomProducts = 16
+// the most a list of products gives at once
+const maxPageSize = 1000
+
+function pickRandom<T>(items: T[], count: number) {
+  const picked = [...items]
+  // the first count items of a Fisher–Yates shuffle
+  for (let i = 0; i < Math.min(count, picked.length - 1); i++) {
+    const j = i + Math.floor(Math.random() * (picked.length - i))
+    ;[picked[i], picked[j]] = [picked[j], picked[i]]
+  }
+  return picked.slice(0, count)
+}
+
+function uniqueProducts(products: ProductInfo[]) {
+  const ids = new Set<number>()
+  return products.filter(({ id }) => !ids.has(id) && ids.add(id))
+}
+
+// A category without products of its own, one that groups its subcategories, shows the first that finds any of:
+// the recommended products of its whole tree, the first few products of each subcategory in its own order, some
+// products of its tree picked at random. The tree's products are tagged category-tree:<id> by the first request,
+// so a change of any of them renders the page again, with another random pick.
+async function loadFallbackProducts(category: Category, path: string[], order: string): Promise<ProductInfo[]> {
+  const recommended = await loadProducts(null, pageSize, { ...baseFilters, in_category: [category.id], recomended: true }, order)
+  if (recommended.results.length > 0)
+    return recommended.results
+
+  const subcategoryLists = await Promise.all((category.children ?? []).map(async (child) => {
+    const subcategory = await loadCategory([...path, child.slug])
+    const list = await loadProducts(null, subcategoryProducts, { ...baseFilters, categories: child.id }, subcategory.product_order || defaultOrder)
+    return list.results
+  }))
+  const subcategoryTops = uniqueProducts(subcategoryLists.flat())
+  if (subcategoryTops.length > 0)
+    return subcategoryTops
+
+  // the pick is made among the first products by id of a larger tree
+  const tree = await loadProducts(null, maxPageSize, { ...baseFilters, in_category: [category.id] }, 'id', ['id'])
+  if (tree.results.length === 0)
+    return []
+  const picked = await loadProducts(null, randomProducts, { ...baseFilters, id: pickRandom(tree.results, randomProducts).map(({ id }) => id) }, order)
+  return picked.results
+}
+
 export async function generateMetadata({ params }: PageProps<'/catalog/[...path]'>): Promise<Metadata> {
   const { path: segments } = await params
   const { path, currentPage } = parsePath(segments)
@@ -108,10 +154,8 @@ export default async function CategoryPage({ params }: PageProps<'/catalog/[...p
     getProducts(query.page, query.pageSize, query.filters, query.order),
     loadAdverts(['categories'], category.id),
   ])
-  // A category without products of its own shows the recommended ones from its whole tree (in_category) instead
-  const recommended = products.count === 0
-    ? await getProducts(query.page, query.pageSize, { ...query.filters, categories: null, in_category: [category.id], recomended: true }, query.order)
-    : undefined
+  // its only page is the first one, the following ones are not found
+  const fallback = products.count === 0 ? await loadFallbackProducts(category, path, query.order) : undefined
 
   const subcategories = category.children?.length ? category.children : undefined
   const filters = category.filters?.length ? category.filters : undefined
@@ -135,7 +179,7 @@ export default async function CategoryPage({ params }: PageProps<'/catalog/[...p
     children: (
       <div className="container mb-2 py-12 md:mb-6">
         <CurrentCatalog />
-        <CategoryProductsProvider query={query} pathname={categoryPathname(path)} initialProducts={products} initialRecommended={recommended}>
+        <CategoryProductsProvider query={query} pathname={categoryPathname(path)} initialProducts={products} fallback={fallback}>
           <div className={`grid gap-x-7.5 ${hasSidebar ? "lg:grid-cols-3" : ""}`}>
             {hasSidebar && (
               <StickySidebar>
