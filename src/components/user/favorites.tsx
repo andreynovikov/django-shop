@@ -11,6 +11,7 @@ import NoImage from '@/components/product/no-image'
 import { buttonClass } from '@/components/ui/button'
 import ProductPrice from '@/components/product/price'
 
+import { productImage } from '@/lib/product-image'
 import useBasket from '@/lib/basket'
 import useFavorites from '@/lib/favorites'
 import { useSession } from '@/lib/session'
@@ -47,7 +48,7 @@ export default function UserFavorites() {
                 {product.image ? (
                   <div className="relative size-40">
                     <Image
-                      src={product.image}
+                      src={productImage(product.image).src}
                       fill
                       style={{ objectFit: 'contain' }}
                       sizes="160px"

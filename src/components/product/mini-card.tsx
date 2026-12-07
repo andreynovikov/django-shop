@@ -4,6 +4,7 @@ import Image from 'next/image'
 import NoImage from '@/components/product/no-image'
 import ProductPrice from '@/components/product/price'
 
+import { productImage } from '@/lib/product-image'
 import { ProductInfo } from '@/lib/types'
 
 export default function ProductMiniCard({ product }: { product: ProductInfo }) {
@@ -14,7 +15,7 @@ export default function ProductMiniCard({ product }: { product: ProductInfo }) {
         href={`/products/${product.code}`}>
         {product.image ? (
           <Image
-            src={product.image}
+            src={productImage(product.image).src}
             fill
             style={{ objectFit: "contain" }}
             sizes="(min-width: 640px) 50vw, (min-width: 768px) 33vw, (min-width: 1100px) 25vw, 100vw"

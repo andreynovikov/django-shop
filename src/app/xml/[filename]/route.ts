@@ -5,6 +5,7 @@ import sanitizeHtml from 'sanitize-html'
 import { flattenCategoryTree, getCategoryDescendants } from '@/lib/categories'
 import { HttpError, loadCategories, loadCurrentSite, loadProducts } from '@/lib/queries'
 import { retriveIntegrationByUtm, retriveIntegrationProducts } from '@/lib/queries'
+import { productImage } from '@/lib/product-image'
 import { CategoryTree, CategoryTreeItem, Integration, IntegrationProduct, ProductInfo } from '@/lib/types'
 
 export const revalidate = 3600
@@ -76,7 +77,8 @@ export async function GET(request: Request, { params }: RouteContext<'/xml/[file
       let currentPage = 1
       while (true) {
         const productsPage = await loadProducts(currentPage, pageSize, filters, order)
-        products.push(...productsPage.results)
+        // The templates, which SEO edits on the server, print the image's URL
+        products.push(...productsPage.results.map(product => ({ ...product, image: productImage(product.image)?.src })))
         if (productsPage.totalPages <= currentPage)
           break;
         currentPage++
