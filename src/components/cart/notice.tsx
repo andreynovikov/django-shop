@@ -1,12 +1,12 @@
 'use client'
 
 import Link from 'next/link'
-import Image from 'next/image'
 import { useRouter } from 'next/navigation'
 import { IconBasket, IconChevronRight, IconShoppingCart } from '@tabler/icons-react'
 
 import { ButtonLoading } from '@/components/loading'
 import NoImage from '@/components/product/no-image'
+import SizedImage from '@/components/product/sized-image'
 import { badgeClass } from '@/components/ui/badge'
 import { buttonClass } from '@/components/ui/button'
 import { handheldBadgeClass, handheldIconClass, handheldItemClass, handheldLabelClass } from '@/components/ui/handheld-toolbar'
@@ -16,6 +16,7 @@ import { widgetProductMetaClass, widgetProductTitleClass } from '@/components/ui
 
 import useBasket from '@/lib/basket'
 import { useCreateOrder } from '@/lib/order'
+import { productImageAlt } from '@/lib/product-image'
 import { useSession } from '@/lib/session'
 import { BasketItemProduct } from '@/lib/types'
 
@@ -87,13 +88,7 @@ export default function CartNotice() {
                     className="relative block size-16 shrink-0"
                     href={`/products/${item.product.code}`}>
                     {item.product.image ? (
-                      <Image
-                        src={item.product.image}
-                        fill
-                        style={{ objectFit: 'contain' }}
-                        sizes="64px"
-                        loading="lazy"
-                        alt={`${item.product.whatis ? item.product.whatis + ' ' : ''}${item.product.title}`} />
+                      <SizedImage image={item.product.image} sizes="64px" loading="lazy" alt={productImageAlt(item.product)} />
                     ) : (
                       <NoImage size={64} />
                     )}

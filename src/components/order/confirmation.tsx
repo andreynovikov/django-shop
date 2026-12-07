@@ -2,13 +2,13 @@
 
 import { useState, useEffect, useMemo, SubmitEvent } from 'react'
 import Link from 'next/link'
-import Image from 'next/image'
 import { useRouter } from 'next/navigation'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 
 import { IconBasket } from '@tabler/icons-react'
 
 import NoImage from '@/components/product/no-image'
+import SizedImage from '@/components/product/sized-image'
 import ProductLink from '@/components/product/product-link'
 import { buttonClass } from '@/components/ui/button'
 import { Alert } from '@/components/ui/alert'
@@ -21,6 +21,7 @@ import { fieldErrors, formErrors } from '@/lib/errors'
 import { useSession } from '@/lib/session'
 import { basketKeys, orderKeys, userKeys, loadOrder, updateOrder, FormDataJson } from '@/lib/queries'
 import { User } from '@/lib/types'
+import { productImageAlt } from '@/lib/product-image'
 
 // The fields of the order the buyer fills in, the backend's messages about them are shown under them
 const ORDER_FIELDS = ['name', 'email', 'address', 'comment']
@@ -191,13 +192,7 @@ export default function OrderConfirmation() {
                 <div className={`flex items-center border-b ${index === 0 ? "pb-4" : "py-4"}`} key={item.product.id}>
                   <ProductLink className="relative block size-16 shrink-0" code={item.product.code}>
                     {item.product.image ? (
-                      <Image
-                        src={item.product.image}
-                        fill
-                        style={{ objectFit: 'contain' }}
-                        sizes="64px"
-                        loading="lazy"
-                        alt={`${item.product.whatis ? item.product.whatis + ' ' : ''}${item.product.title}`} />
+                      <SizedImage image={item.product.image} sizes="64px" loading="lazy" alt={productImageAlt(item.product)} />
                     ) : (
                       <NoImage size={64} />
                     )}
