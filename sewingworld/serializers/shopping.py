@@ -7,6 +7,7 @@ from drf_spectacular.utils import Direction
 
 from shop.models import Basket, BasketItem, Favorites, Product
 
+from .catalog import SizedImageField
 from .common import NumberReadOnlyField, IntegerReadOnlyField, NonNullModelSerializer
 
 # A product removed since the page was loaded; the storefronts show it to the customer
@@ -14,6 +15,7 @@ PRODUCT_NOT_FOUND = 'Товар не найден'
 
 
 class BasketItemProductSerializer(NonNullModelSerializer):
+    image = SizedImageField('image_width', 'image_height', read_only=True)
     price = serializers.SerializerMethodField()
     cost = serializers.SerializerMethodField()
     instock = serializers.SerializerMethodField()

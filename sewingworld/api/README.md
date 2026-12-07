@@ -38,8 +38,8 @@ tests check this API's schema.
   URLs built by hand go through `versioned_url()`. The storefronts' `next/image` remote patterns must allow the query.
 - A product's `image` and `big_image`, in lists, feeds and on its page, and its additional `images` are `{src,
   width, height}` (`PRODUCT_IMAGE`), the sizes that `Product.save()` and `ProductImage.save()` store, so storefronts
-  don't stretch small images. The feed templates on the storefronts' servers print `product.image.src`. Baskets and
-  orders keep the URL string.
+  don't stretch small images. The feed templates on the storefronts' servers print `product.image.src`. Basket and order
+  items send their product's image the same way.
 
 ## Performance
 
