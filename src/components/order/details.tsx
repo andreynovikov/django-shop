@@ -1,16 +1,17 @@
 'use client'
 
 import { useMemo } from 'react'
-import Image from 'next/image'
 import { useQuery } from '@tanstack/react-query'
 
 import { useSite } from '@/lib/site'
 import { useSession } from '@/lib/session'
 import { orderKeys, loadOrder } from '@/lib/queries'
 import { formatPhone } from '@/lib/format'
+import { productImageAlt } from '@/lib/product-image'
 
 import { Loading } from '@/components/loading'
 import NoImage from '@/components/product/no-image'
+import SizedImage from '@/components/product/sized-image'
 import ProductLink from '@/components/product/product-link'
 import UserTopbar from '@/components/user/topbar'
 import OrderPaymentButton from '@/components/order/payment-button'
@@ -288,12 +289,7 @@ export default function OrderDetails({ id }: { id: number }) {
           <div className="text-center sm:flex sm:text-start">
             <ProductLink className="relative mx-auto inline-block size-40 shrink-0" code={item.product.code}>
               {item.product.image ? (
-                <Image
-                  src={item.product.image}
-                  fill
-                  style={{ objectFit: 'contain' }}
-                  sizes="10rem"
-                  alt={`${item.product.whatis ? item.product.whatis + ' ' : ''}${item.product.title}`} />
+                <SizedImage image={item.product.image} sizes="10rem" alt={productImageAlt(item.product)} />
               ) : (
                 <NoImage size={160} />
               )}
