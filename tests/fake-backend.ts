@@ -117,9 +117,9 @@ export function normalizePhone(phone: string) {
 }
 
 // The backend serializes basket products with NonNullModelSerializer, which leaves out empty values,
-// caps instock at 10 (BasketItemProductSerializer.get_instock) and sends the image's URL
+// and caps instock at 10 (BasketItemProductSerializer.get_instock)
 function toBasketProduct(product: ProductInfo | BasketItemProduct): BasketItemProduct {
-  const optional = { whatis: product.whatis, partnumber: product.partnumber, article: product.article, image: typeof product.image === 'string' ? product.image : product.image?.src }
+  const optional = { whatis: product.whatis, partnumber: product.partnumber, article: product.article, image: product.image }
   return {
     id: product.id,
     code: product.code,

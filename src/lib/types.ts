@@ -356,7 +356,7 @@ export interface BasketItemProduct {
   whatis?: string
   partnumber?: string
   article?: string
-  image?: string
+  image?: ProductImage
   ws_pack_only: boolean
   pack_factor: number
   price: number

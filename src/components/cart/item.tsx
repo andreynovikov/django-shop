@@ -1,16 +1,17 @@
 import { KeyboardEventHandler, useState, useEffect, FocusEventHandler } from 'react'
-import Image from 'next/image'
 
 import { IconCircleX } from '@tabler/icons-react'
 
 import { buttonClass } from '@/components/ui/button'
 import { formTextClass, inputClass, labelClass } from '@/components/ui/form'
 import NoImage from '@/components/product/no-image'
+import SizedImage from '@/components/product/sized-image'
 import ProductLink from '@/components/product/product-link'
 
 import { useDebounce } from '@/lib/debounce'
 import { useSite } from '@/lib/site'
 import { BasketItem, BasketItemProduct } from '@/lib/types'
+import { productImageAlt } from '@/lib/product-image'
 
 // The quantity typed, in whole packs up to 10000, or the current one when nothing is typed
 function getUpdatedQuantity(value: string, quantity: number, pack: number) {
@@ -78,12 +79,7 @@ export default function CartItem({ item, first, last, removeItem, setQuantity, i
         <ProductLink className="mx-auto inline-block shrink-0 sm:me-6" code={item.product.code}>
           {item.product.image ? (
             <div className="relative size-40">
-              <Image
-                src={item.product.image}
-                fill
-                style={{ objectFit: 'contain' }}
-                sizes="160px"
-                alt={`${item.product.whatis ? item.product.whatis + ' ' : ''}${item.product.title}`} />
+              <SizedImage image={item.product.image} sizes="160px" alt={productImageAlt(item.product)} />
             </div>
           ) : (
             <NoImage size={160} />
