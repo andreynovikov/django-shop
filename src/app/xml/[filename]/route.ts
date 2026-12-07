@@ -76,8 +76,6 @@ export async function GET(request: Request, { params }: RouteContext<'/xml/[file
       let currentPage = 1
       while (true) {
         const productsPage = await loadProducts(currentPage, pageSize, filters, order)
-        // With for_xml the backend answers with the integrations' serializer, so the image is its URL, as the
-        // templates print it, though ProductInfo says otherwise
         products.push(...productsPage.results)
         if (productsPage.totalPages <= currentPage)
           break;
