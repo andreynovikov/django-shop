@@ -91,9 +91,9 @@ class YandexMarketOrderTests(TestCase):
         params = {'campaignId': 123, 'businessId': 456, 'orderId': 789}
         self.market.expect(MARKET_SPEC, path, method, response, path_params=params, **kwargs)
 
-    def expect_campaign(self):
+    def expect_campaign(self, **fields):
         self.expect(CAMPAIGN, 'GET', {
-            'campaign': {'id': 123, 'business': {'id': 456, 'name': 'Швейный Мир'}, 'placementType': 'FBS'},
+            'campaign': {'id': 123, 'business': {'id': 456, 'name': 'Швейный Мир'}, 'placementType': 'FBS', **fields},
         })
 
     def expect_orders(self, orders, filters, *, token=None, next_token=None):
@@ -394,6 +394,31 @@ class YandexMarketOrderTests(TestCase):
         check.refresh_from_db()
         self.assertEqual((check.failures, check.error), (0, ''))
         self.assertIsNotNone(check.last_success_at)
+
+    def test_polling_raises_a_campaign_whose_api_market_disabled(self):
+        # Market still lists the business's orders, so polling would pass and see none
+        self.expect_campaign(apiAvailability='DISABLED_BY_INACTIVITY')
+        with self.assertRaisesRegex(TaskFailure, 'отключил API кампании 123: магазин не размещал товары'):
+            self.poll()
+        check = self.health('get_integration_orders')
+        self.assertEqual(check.failures, 1)
+        self.assertIn('не размещал товары на витрине больше 90 дней', check.error)
+
+        self.expect_campaign(apiAvailability='AVAILABLE')
+        self.expect_orders([], AWAITING_PACKING)
+        self.assertEqual(self.poll(), 0)
+        check.refresh_from_db()
+        self.assertEqual((check.failures, check.error), (0, ''))
+
+    def test_order_of_a_disabled_campaign_is_a_problem_with_the_reason(self):
+        order = self.pack_order()
+        self.expect_campaign(apiAvailability='MANUALLY_DISABLED')
+        with self.assertRaises(TaskFailure):
+            self.send_ready(order)
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.STATUS_PROBLEM)
+        self.assertIn('интеграция выключена вручную', order.delivery_info)
+        self.assertEqual(self.health('notify_order_status').failures, 1)
 
     def test_notification_sync_records_its_health(self):
         self.integration.settings['notifications'] = True

@@ -6,8 +6,9 @@ that wait for packing (PROCESSING/STARTED). An integration with "notifications":
 Market's notifications (views.notification), each of which syncs one order. Both hold the integration's ORDER_SYNC_LOCK.
 When the admin marks an order collected, notify_order_status sends its boxes and READY_TO_SHIP; a failure
 that a retry can't mend puts the order into the problem status with the reason in delivery_info.
-The tasks record the health of their exchange with Market (shop/health.py). Packing that doesn't match Market's
-order (PackingFailure) is not a failed exchange: the order's problem status shows it to the managers.
+The tasks record the health of their exchange with Market (shop/health.py). An order exchange fails when Market
+has disabled the campaign's API (its apiAvailability), as the order list would only come back empty. Packing that
+doesn't match Market's order (PackingFailure) is not a failed exchange: the order's problem status shows it to the managers.
 """
 import json
 import logging
@@ -85,6 +86,15 @@ ORDER_SUBSTATUS = {
 }
 
 
+# Campaign's apiAvailability other than AVAILABLE
+API_DISABLED_REASONS = {
+    'DISABLED_BY_INACTIVITY': 'магазин не размещал товары на витрине больше 90 дней',
+    'DISABLED_BY_NO_ACTIVE_CONTRACT': 'нет активного договора с Маркетом',
+    'MANUALLY_DISABLED': 'интеграция выключена вручную',
+    'DISABLED_BY_NO_PLACEMENT_TYPE': 'магазин не подключён к программе размещения',
+}
+
+
 def _positive_id(value):
     if type(value) is int:
         return value if value > 0 else None
@@ -144,8 +154,21 @@ def _campaign_ids(integration):
     if isinstance(campaign, dict) and campaign.get('id') == campaign_id:
         business = campaign.get('business')
         if isinstance(business, dict) and (business_id := _positive_id(business.get('id'))) is not None:
+            _check_api_availability(campaign_id, campaign.get('apiAvailability'))
             return campaign_id, business_id
     raise MarketUnavailable(f'Yandex.Market returned invalid campaign details for {campaign_id}')
+
+
+def _check_api_availability(campaign_id, availability):
+    """
+    Market blocks a campaign's methods when it disables its API, while the business-wide order list still answers,
+    with no orders: the order exchanges would pass and see nothing. Not given, the API counts as available.
+    """
+    if availability in (None, 'AVAILABLE'):
+        return
+    reason = API_DISABLED_REASONS.get(availability, availability)
+    raise TaskFailure(f'Яндекс Маркет отключил API кампании {campaign_id}: {reason}. '
+                      'Доступ восстанавливается в кабинете продавца на Маркете')
 
 
 def _market_orders(integration, campaign_id, business_id, filters):
