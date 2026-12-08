@@ -63,7 +63,7 @@ export default function ProductCard({ product, sizes = productImageSizes.wide, l
       <ProductCardImpression product={product} gtmList={gtmList} gtmPosition={gtmPosition} />
       <FavoriteIcon product={product} />
       <ProductCardLink className="mt-4 block" product={product} gtmCategory={gtmCategory} gtmList={gtmList} gtmPosition={gtmPosition}>
-        <div className="m-4 p-4">
+        <div className="m-4">
           <div className="relative aspect-square overflow-hidden">
             {product.image ? (
               <SizedImage
