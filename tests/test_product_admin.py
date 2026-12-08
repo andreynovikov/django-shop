@@ -385,7 +385,7 @@ class AddIntegrationsActionTests(AdminPageTests):
     def test_selected_products_are_added(self):
         response, data = self.dialog(_selected_action=['1', '2'], select_across='0')
         html = response.render().content.decode()
-        self.assertIn('товаров: 2', html)
+        self.assertIn('<li aria-current="page">Добавить в интеграции товаров: 2</li>', html)  # styled breadcrumbs
         self.assertEqual(sorted(data['_selected_action']), ['1', '2'])
         self.assertEqual(sorted(re.findall(r'name="integrations" value="\d+"[^>]*>\s*([^<]+)</label>', html)), ['Озон', 'Фид'])
         response, notices = self.apply(data, [self.feed, self.ozon])
