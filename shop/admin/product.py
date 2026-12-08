@@ -262,11 +262,11 @@ class ProductAdmin(ImportExportMixin, SortableAdminBase, admin.ModelAdmin, Dynam
     resource_classes = [ProductResource]
     export_form_class = ProductExportForm
     list_display = ['product_codes', 'title', 'combined_price', 'combined_discount', 'enabled', 'show_on_sw',
-                    'market', 'integrations', 'product_stock', 'orders_link', 'product_link']
+                    'integrations', 'product_stock', 'orders_link', 'product_link']
     list_display_links = ['title']
-    list_editable = ['enabled', 'show_on_sw', 'market']
+    list_editable = ['enabled', 'show_on_sw']
     list_filter = ['enabled', 'preorder', 'show_on_sw', OzonLinkFilter, WBLinkFilter, IntegrationsFilter,
-                   'market', 'isnew', 'recomended',
+                   'isnew', 'recomended',
                    'forbid_price_import', 'cur_code', ('pct_discount', DropdownFilter), ('val_discount', DropdownFilter),
                    ('categories', CategoryDropdownFilter), ('manufacturer', RelatedDropdownFilter)]
     list_per_page = 50
@@ -302,7 +302,7 @@ class ProductAdmin(ImportExportMixin, SortableAdminBase, admin.ModelAdmin, Dynam
         }),
         ('Маркетинг', {
             'classes': ('collapse',),
-            'fields': (('enabled', 'show_on_sw', 'firstpage'), 'market', ('preorder', 'isnew', 'recomended', 'gift'), 'credit_allowed', 'deshevle',
+            'fields': (('enabled', 'show_on_sw', 'firstpage'), ('preorder', 'isnew', 'recomended', 'gift'), 'credit_allowed', 'deshevle',
                        'sales_notes', 'present', 'delivery', 'sales_actions')
         }),
         ('Размеры', {

@@ -306,7 +306,7 @@ class ProductSerializer(NonNullModelSerializer):
     class Meta:
         model = Product
         exclude = ('sp_price', 'sp_cur_price', 'cur_price', 'max_discount', 'ws_max_discount',
-                   'forbid_price_import', 'forbid_ws_price_import', 'show_on_sw', 'market', 'firstpage',
+                   'forbid_price_import', 'forbid_ws_price_import', 'show_on_sw', 'firstpage',
                    'num', 'recalculate_price', 'ws_cur_price', 'cur_code', 'ws_cur_code', 'sp_cur_code',
                    'sites', 'sales_actions', 'stock', 'related', 'bid', 'cbid', 'fts_vector',
                    'image_width', 'image_height', 'big_image_width', 'big_image_height')  # in image and big_image

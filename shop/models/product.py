@@ -130,7 +130,6 @@ class Product(models.Model):
     show_on_sw = models.BooleanField('витрина', default=True, db_index=True)
     gift = models.BooleanField('Годится в подарок', default=False)
     merchant = models.BooleanField('мерчант', default=False, db_index=True)
-    market = models.BooleanField('маркет', default=False, db_index=True)
     wb_link = models.URLField('ссылка на WB', max_length=512, blank=True)
     ozon_link = models.URLField('ссылка на Озон', max_length=512, blank=True)
     manufacturer = models.ForeignKey(Manufacturer, verbose_name="Производитель", on_delete=models.PROTECT, default=49)
