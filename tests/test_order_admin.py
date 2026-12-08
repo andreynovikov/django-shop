@@ -6,6 +6,7 @@ import datetime
 import io
 import json
 from datetime import timedelta
+from urllib.parse import urlencode
 from html.parser import HTMLParser
 from types import SimpleNamespace
 from unittest import mock
@@ -20,10 +21,11 @@ from django.contrib.sessions.backends.db import SessionStore
 from django.contrib.sites.models import Site
 from django.core.exceptions import PermissionDenied
 from django.db.models.signals import post_save
-from django.http import Http404
+from django.http import Http404, QueryDict
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import path, resolve, reverse
 from django.utils import timezone
+from django.utils.html import escape
 
 from shop.admin.views import product_stock_view
 from shop.models import Act, ActOrder, Box, Contractor, Courier, Integration, Manager, Order, OrderItem, Product, ShopUser, \
@@ -179,6 +181,41 @@ class SupplyTests(Base):
         self.assertLess(html.index('Janome'), html.index('Иглы'))  # by article
         self.assertIn('Ур:&nbsp;2<br/>С3:&nbsp;1<br/>', html)  # stock without corrections
         self.assertIn('Ур:&nbsp;<span style="color: var(--error-fg)">0</span><br/>С3:&nbsp;2<br/>', html)
+        self.assertIn(f'href="?orders={query["orders"][:-2]}&amp;o=1"', html)  # the sort links keep the orders
+
+    def changelist(self, query, **data):
+        """ The list of orders with the query string, posted the data as the action chosen in it """
+        request = self.request(data)
+        request.GET = QueryDict(query)
+        return request, self.admin.changelist_view(request)
+
+    def test_select_all_takes_the_orders_the_filters_find(self):
+        """ The actions take the list's filters, rather than the ids of the orders the page has checked """
+        other = self.order((self.needles, 7))
+        query = f'status=all&id__in={self.orders[0].pk},{self.orders[1].pk}'
+        selection = {helpers.ACTION_CHECKBOX_NAME: [self.orders[0].pk], 'select_across': '1', 'index': '0'}
+        _, response = self.changelist(query, action='order_products_action', **selection)
+        self.assertEqual(sorted(sheets(response)['Products']), [('A1', 3), ('A2', 4), ('A3', 5)])
+        # the supplier's dialog posts back the selection, not the ids
+        _, response = self.changelist(query, action='order_stock_action', **selection)
+        html = response.render().content.decode()
+        self.assertIn('<input type="hidden" name="select_across" value="1" />', html)
+        self.assertNotIn(f'value="{self.orders[1].pk}"', html)
+        _, response = self.changelist(query, action='order_stock_action', select_across='1', show_stock='1', supplier=self.supplier.pk,
+                                      **{helpers.ACTION_CHECKBOX_NAME: '0'})
+        self.assertEqual(sheets(response)['Свой склад'], [('A1', 1), ('A2', 4)])
+        # the product list gets the filters, its sort links keep them
+        _, response = self.changelist(query, action='order_product_list_action', **selection)
+        path, passed = response['Location'].split('?')
+        self.assertEqual((path, QueryDict(QueryDict(passed)['filters'])), ('products/', QueryDict(query)))
+        html = self.admin.order_product_list(self.request(query={'filters': query})).content.decode()
+        self.assertIn('Иглы', html)
+        self.assertNotIn(f'№{other.pk}<', html)
+        self.assertIn(f'href="?{escape(urlencode({"filters": query}))}&amp;o=1"', html)
+
+    def test_product_list_of_wrong_filters_is_empty(self):
+        html = self.admin.order_product_list(self.request(query={'filters': 'status=all&nonsense=1'})).content.decode()
+        self.assertNotIn('Janome', html)
 
 
 class ShippingTests(Base):

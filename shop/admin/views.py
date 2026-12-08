@@ -48,6 +48,19 @@ def permitted_object(model_admin, request, object_id, change=False):
     return obj
 
 
+def action_selection(request, queryset):
+    """
+    Context of admin/shop/custom_action_form.html for the objects an action got, which its form posts back to the
+    action: their ids, or with "select all", the list's filters in the URL it posts to, as there could be more of
+    them than the fields a request may have
+    """
+    select_across = request.POST.get('select_across') == '1'
+    return {
+        'select_across': select_across,
+        'queryset': None if select_across else queryset.select_related(None).prefetch_related(None).only('pk'),
+    }
+
+
 def join_html(parts, separator=''):
     """ HTML of the parts one after another, escaping those that are not marked safe """
     return format_html_join(mark_safe(separator), '{}', ((part,) for part in parts))

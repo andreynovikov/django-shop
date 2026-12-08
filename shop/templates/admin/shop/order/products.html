@@ -21,27 +21,27 @@ table thead th.sorted .sortoptions { padding: 0 }
 <table class="table">
 <thead>
 <tr>
-<th{% if o == '1' %} class="sorted"{% endif %}><a href="?orders={{orders}}&o=1">ID</a>
-{% if o == '1' %}<div class="sortoptions"><a href="?orders={{orders}}&o=1" class="toggle ascending"></a></div>{% endif %}
+<th{% if o == '1' %} class="sorted"{% endif %}><a href="?{{ query }}&amp;o=1">ID</a>
+{% if o == '1' %}<div class="sortoptions"><a href="?{{ query }}&amp;o=1" class="toggle ascending"></a></div>{% endif %}
 </th>
-<th{% if o == '2' %} class="sorted"{% endif %}><a href="?orders={{orders}}&o=2">Артикул</a>
-{% if o == '2' %}<div class="sortoptions"><a href="?orders={{orders}}&o=2" class="toggle ascending"></a></div>{% endif %}
+<th{% if o == '2' %} class="sorted"{% endif %}><a href="?{{ query }}&amp;o=2">Артикул</a>
+{% if o == '2' %}<div class="sortoptions"><a href="?{{ query }}&amp;o=2" class="toggle ascending"></a></div>{% endif %}
 </th>
-<th{% if o == '3' %} class="sorted"{% endif %}><a href="?orders={{orders}}&o=3">Partnumber</a>
-{% if o == '3' %}<div class="sortoptions"><a href="?orders={{orders}}&o=3" class="toggle ascending"></a></div>{% endif %}
+<th{% if o == '3' %} class="sorted"{% endif %}><a href="?{{ query }}&amp;o=3">Partnumber</a>
+{% if o == '3' %}<div class="sortoptions"><a href="?{{ query }}&amp;o=3" class="toggle ascending"></a></div>{% endif %}
 </th>
-<th{% if o == '4' %} class="sorted"{% endif %}><a href="?orders={{orders}}&o=4">Название</a>
-{% if o == '4' %}<div class="sortoptions"><a href="?orders={{orders}}&o=4" class="toggle ascending"></a></div>{% endif %}
+<th{% if o == '4' %} class="sorted"{% endif %}><a href="?{{ query }}&amp;o=4">Название</a>
+{% if o == '4' %}<div class="sortoptions"><a href="?{{ query }}&amp;o=4" class="toggle ascending"></a></div>{% endif %}
 </th>
-<th{% if o == '7' %} class="sorted"{% endif %}><a href="?orders={{orders}}&o=7">Кол-во</a>
-{% if o == '7' %}<div class="sortoptions"><a href="?orders={{orders}}&o=7" class="toggle ascending"></a></div>{% endif %}
+<th{% if o == '7' %} class="sorted"{% endif %}><a href="?{{ query }}&amp;o=7">Кол-во</a>
+{% if o == '7' %}<div class="sortoptions"><a href="?{{ query }}&amp;o=7" class="toggle ascending"></a></div>{% endif %}
 </th>
 <th>Склад</th>
-<th{% if o == '5' %} class="sorted"{% endif %}><a href="?orders={{orders}}&o=5">Заказ</a>
-{% if o == '5' %}<div class="sortoptions"><a href="?orders={{orders}}&o=5" class="toggle ascending"></a></div>{% endif %}
+<th{% if o == '5' %} class="sorted"{% endif %}><a href="?{{ query }}&amp;o=5">Заказ</a>
+{% if o == '5' %}<div class="sortoptions"><a href="?{{ query }}&amp;o=5" class="toggle ascending"></a></div>{% endif %}
 </th>
-<th{% if o == '6' %} class="sorted"{% endif %}><a href="?orders={{orders}}&o=6">Статус</a>
-{% if o == '6' %}<div class="sortoptions"><a href="?orders={{orders}}&o=6" class="toggle ascending"></a></div>{% endif %}
+<th{% if o == '6' %} class="sorted"{% endif %}><a href="?{{ query }}&amp;o=6">Статус</a>
+{% if o == '6' %}<div class="sortoptions"><a href="?{{ query }}&amp;o=6" class="toggle ascending"></a></div>{% endif %}
 </th>
 </tr>
 </thead>

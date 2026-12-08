@@ -34,7 +34,11 @@
       </div>
     {% endif %}
 
-    {% if queryset %}
+    {% if select_across %}
+        {# every object the list's filters, in the URL the form posts to, select: their ids could outnumber the fields a request may have #}
+        <input type="hidden" name="select_across" value="1" />
+        <input type="hidden" name="_selected_action" value="0" />
+    {% elif queryset %}
         {% for instance in queryset %}
             <input type="hidden" name="_selected_action" value="{{ instance.pk }}" />
         {% endfor %}

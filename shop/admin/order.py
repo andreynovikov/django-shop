@@ -1,13 +1,15 @@
+import copy
 import logging
 import datetime
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from django import forms
 from django.db import transaction
 from django.db.models import TextField, PositiveSmallIntegerField, PositiveIntegerField, DecimalField
 from django.contrib import admin, messages
+from django.contrib.admin.options import IncorrectLookupParameters
 from django.contrib.admin.utils import display_for_value
-from django.http import HttpResponse, HttpResponseNotAllowed, HttpResponseRedirect, JsonResponse
+from django.http import HttpResponse, HttpResponseNotAllowed, HttpResponseRedirect, JsonResponse, QueryDict
 from django.template.loader import get_template
 from django.template.response import TemplateResponse
 from django.conf import settings
@@ -36,7 +38,7 @@ from .order_filters import OrderStatusListFilter, OrderDeliveryListFilter, Boole
 from .order_shipping import measure_boxes, fill_box, ym_order_labels, act_problems, make_act, missing_1c_data
 from .order_supply import OWN_WAREHOUSE, DEFAULT_SUPPLIER, order_products, allocate_stock, stock_workbook, \
     products_workbook
-from .views import check_permission, join_html, permitted_object, product_stock_view
+from .views import action_selection, check_permission, join_html, permitted_object, product_stock_view
 
 
 logger = logging.getLogger(__name__)
@@ -553,26 +555,48 @@ class OrderAdmin(admin.ModelAdmin):
 
     @admin.action(description="Показать товары для выбранных заказов", permissions=['view'])
     def order_product_list_action(self, request, queryset):
+        if request.POST.get('select_across') == '1':
+            # the list's filters rather than the ids, which could make a URL longer than a request may have
+            return HttpResponseRedirect(f"products/?{urlencode({'filters': request.GET.urlencode()})}")
         selected = request.POST.getlist(admin.helpers.ACTION_CHECKBOX_NAME)
         return HttpResponseRedirect("products/?orders=%s" % ",".join(selected))
 
     def order_product_list(self, request):
+        """
+        Products of the orders with the ids in 'orders', 0 for all orders, or of those the list of orders shows with
+        the query string in 'filters'
+        """
         check_permission(self, request)
-        ids = request.GET.get('orders', '0')
-        order_ids = None
-        if ids != '0':
-            order_ids = parse_ids(ids.split(','))
-            ids = ','.join(map(str, order_ids))
+        filters = request.GET.get('filters')
+        if filters is not None:
+            order_ids = self.listed_orders(request, filters).values('pk')
+            query = urlencode({'filters': filters})
+        else:
+            ids = request.GET.get('orders', '0')
+            order_ids = None
+            if ids != '0':
+                order_ids = parse_ids(ids.split(','))
+                ids = ','.join(map(str, order_ids))
+            query = f'orders={ids}'
         sort = request.GET.get('o')
         return render(request, 'admin/shop/order/products.html', {
             'title': 'Товары для заказов',
             'products': order_products(order_ids, sort),
-            'orders': ids,
+            'query': query,  # of the page, which its sort links keep
             'o': sort,
             'cl': self,
             'opts': self.model._meta,
             **self.admin_site.each_context(request)
         })
+
+    def listed_orders(self, request, query):
+        """ The orders the list shows the staff member with the query string: its filters and search; none if it's wrong """
+        list_request = copy.copy(request)
+        list_request.GET = QueryDict(query)
+        try:
+            return self.get_changelist_instance(list_request).queryset
+        except IncorrectLookupParameters:
+            return Order.objects.none()
 
     def print_warranty_card(self, request, order_id, item_id):
         order = permitted_object(self, request, order_id, change=True)
@@ -712,8 +736,7 @@ class OrderAdmin(admin.ModelAdmin):
                 aux_supplier = Supplier.objects.get(pk=request.POST.get('aux_supplier'))
             else:
                 aux_supplier = None
-            selected = parse_ids(request.POST.getlist(admin.helpers.ACTION_CHECKBOX_NAME))
-            products = allocate_stock(selected, own, supplier, aux_supplier)
+            products = allocate_stock(queryset.values('pk'), own, supplier, aux_supplier)
             if not products:
                 self.message_user(request, "Нет товаров для отгрузки у этого поставщика", level=messages.WARNING)
                 return
@@ -727,13 +750,12 @@ class OrderAdmin(admin.ModelAdmin):
                 return response
 
         form = SelectSupplierForm(initial={'supplier': Supplier.objects.get(code=DEFAULT_SUPPLIER).pk})
-        return self.action_form_page(request, form, "Выберите поставщика", "Сформировать выгрузку", queryset=queryset,
+        return self.action_form_page(request, form, "Выберите поставщика", "Сформировать выгрузку", **action_selection(request, queryset),
                                      is_popup=0, action='order_stock_action', action_name='show_stock')
 
     @admin.action(description="Выгрузка товаров", permissions=['view'])
     def order_products_action(self, request, queryset):
-        selected = parse_ids(request.POST.getlist(admin.helpers.ACTION_CHECKBOX_NAME))
-        response = HttpResponse(products_workbook(selected), content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        response = HttpResponse(products_workbook(queryset.values('pk')), content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
         response['Content-Disposition'] = 'attachment; filename=products-{}.xlsx'.format(datetime.date.today().isoformat())
         return response
 
