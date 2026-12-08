@@ -1,7 +1,6 @@
 .env*
 .venv/
 env/
-etc/
 logs/
 __pycache__/
 *~
@@ -20,3 +19,5 @@ deploy/ansible/group_vars/*/secrets.yml
 /PROBLEMS.md
 /TODO.md
 /server_inspection.txt
+# the Product fields audit, built from a copy of production data
+/PRODUCT_AUDIT.md
