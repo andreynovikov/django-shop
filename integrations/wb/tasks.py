@@ -8,7 +8,8 @@ orders, see WB_ORDER_STATUS.
 
 Stocks are sent by chrtID, the id of a size of a product card, looked up by the product's GTIN and kept in
 ProductIntegration.meta.
-A product that Wildberries doesn't know loses its integration, and the managers get an SMS about it.
+A product that Wildberries doesn't know loses its integration, and the managers get an SMS about it. A product taken
+out of the integration has its stock there zeroed by zero_out_stocks, see signals.py.
 """
 import json
 import logging
@@ -320,6 +321,25 @@ def notify_product_stocks(self, products, account, zero_out=False, target_site_i
         return _notify_product_stocks(integration, products, zero_out)
 
 
+@shared_task(bind=True, autoretry_for=(OSError, django.db.Error, json.decoder.JSONDecodeError), rate_limit='1/s', retry_backoff=300, retry_jitter=False)
+def zero_out_stocks(self, chrt_ids, account, target_site_id=None):
+    """
+    Zeroes the stock of the sizes (chrtID) at the integration's warehouse: those of products taken out of it, whose
+    links that kept their chrtID are gone. A size Wildberries doesn't know has none to zero.
+    """
+    integration = Integration.get_for_utm_source(account, target_site_id)
+    warehouse_id = integration.settings.get('warehouse_id')
+    with monitor(integration, self.name):
+        try:
+            _wb_request(integration, 'PUT', f'{WB_MARKETPLACE}/api/v3/stocks/{warehouse_id}',
+                        {'stocks': [{'chrtId': chrt_id, 'amount': 0} for chrt_id in chrt_ids]})
+        except TaskFailure as e:
+            if not (isinstance(e.reply, list) and e.reply and all(error.get('code') == 'NotFound' for error in e.reply)):
+                raise
+            logger.info('Wildberries knows none of the sizes %s of integration %s', chrt_ids, integration.pk)
+    return True
+
+
 def _notify_managers(integration, text):
     """ Texts the managers of the integration's site and of the integration, unless StaffNotification says otherwise """
     if StaffNotification.enabled(StaffNotification.MARKETPLACE, StaffNotification.SMS):
@@ -334,6 +354,8 @@ def _notify_product_stocks(integration, products, zero_out):
 
     for product in products:
         product_integration = ProductIntegration.objects.order_by().filter(product=product, integration=integration).first()
+        if product_integration is None:
+            continue  # taken out of the integration since; zero_out_stocks zeroes its stock there
         product_integrations[product.pk] = product_integration
         if product_integration.meta is None or product_integration.meta.get('chrtID', None) is None:
             if not product.gtin:

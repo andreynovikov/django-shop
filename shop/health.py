@@ -167,6 +167,7 @@ OPERATIONS = {
     'integrations.wb.tasks.get_integration_detached_orders': Operation('получение неучтённых заказов', timedelta(hours=1)),
     'integrations.wb.tasks.get_integration_order_statuses': Operation('получение статусов заказов'),
     'integrations.wb.tasks.notify_product_stocks': Operation('передача остатков'),
+    'integrations.wb.tasks.zero_out_stocks': Operation('обнуление остатков убранных товаров'),
     'integrations.ym.tasks.get_integration_orders': Operation('получение заказов', timedelta(minutes=30)),
     'integrations.ym.tasks.sync_integration_order': Operation('уведомления о заказах'),
     'integrations.ym.tasks.notify_order_status': Operation('передача готовности заказов к отгрузке'),

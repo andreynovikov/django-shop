@@ -1,12 +1,13 @@
 import logging
 
 from django.contrib.sites.models import Site
-from django.db.models.signals import post_save, m2m_changed
+from django.db import transaction
+from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 
 from shop.models import Product, ProductIntegration, Integration
 
-from .tasks import notify_product_stocks
+from .tasks import zero_out_stocks
 
 logger = logging.getLogger('wb')
 
@@ -27,12 +28,21 @@ def product_saved(sender, **kwargs):
                 pass
 
 
-@receiver(m2m_changed, sender=Product.integrations.through, dispatch_uid='product_integration_changed_wb_receiver')
-def product_integration_changed(sender, **kwargs):  # used to clean remote warehouse if product is removed from integration
-    product = kwargs.get('instance', None)
-    if product is None:
+@receiver(post_delete, sender=ProductIntegration, dispatch_uid='product_integration_deleted_wb_receiver')
+def product_integration_deleted(sender, instance, **kwargs):
+    """
+    A product taken out of an integration, whichever way (the list's checkboxes or actions, the product's page,
+    the product deleted), has its stock zeroed at the warehouse of Wildberries: once that commits, by the size that its
+    link kept, as the link is gone then. Not if it never had stock sent there, nor when the integration goes too.
+    """
+    chrt_id = (instance.meta or {}).get('chrtID')
+    if chrt_id is None:
         return
-    if kwargs.get('action', None) == 'post_remove':
-        for integration in Integration.objects.filter(pk__in=kwargs.get('pk_set', []), source_site__domain='wildberries.ru'):
-            if integration.settings.get('warehouse_id', '') != '':
-                notify_product_stocks.s([product.id], integration.utm_source, True, target_site_id=integration.target_site_id).apply_async()
+    integration_id = instance.integration_id
+
+    def zero_out():
+        integration = Integration.objects.filter(pk=integration_id, source_site__domain='wildberries.ru', enabled=True).first()
+        if integration is not None and integration.settings.get('warehouse_id'):
+            zero_out_stocks.s([chrt_id], integration.utm_source, target_site_id=integration.target_site_id).apply_async()
+
+    transaction.on_commit(zero_out)

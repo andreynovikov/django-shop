@@ -224,3 +224,63 @@ class WildberriesTests(TestCase):
         self.product_link.refresh_from_db()
         self.assertTrue(self.product_link.notify_stock)
         self.assertIsNone(self.product_link.meta)
+
+    def test_zeroes_the_stock_of_sizes_by_their_ids(self):
+        self.expect_stock(amount=0)
+        self.assertTrue(self.run_task(tasks.zero_out_stocks, [42]))
+        self.assertEqual(HealthCheck.objects.get(operation='integrations.wb.tasks.zero_out_stocks').failures, 0)
+
+    def test_a_size_wildberries_does_not_know_has_no_stock_to_zero(self):
+        self.market.expect(ITEMS, STOCKS, 'PUT', [{'code': 'NotFound', 'message': 'Not found', 'data': [{'sku': '', 'chrtId': 42, 'amount': 0}]}],
+                           status=409, path_params={'warehouseId': 101}, body={'stocks': [{'chrtId': 42, 'amount': 0}]})
+        with self.assertLogs('wb', 'INFO'):
+            self.assertTrue(self.run_task(tasks.zero_out_stocks, [42]))
+        self.assertEqual(HealthCheck.objects.get(operation='integrations.wb.tasks.zero_out_stocks').failures, 0)
+
+    def test_stock_zeroing_queued_before_the_link_went_finds_nothing(self):
+        """ What the former receiver queued, the size's id to be read from the link, which the removal deleted """
+        self.product_link.delete()
+        self.assertFalse(self.run_task(tasks.notify_product_stocks, [self.product.pk], zero_out=True))
+
+
+class ProductRemovalTests(TestCase):
+    """ A product taken out of a Wildberries integration has its stock there zeroed, by the size its link kept """
+
+    def setUp(self):
+        add_marketplace_sites()
+        self.integration = Integration.objects.create(
+            name='Wildberries', utm_source='wb', source_site=Site.objects.get(domain='wildberries.ru'),
+            target_site=Site.objects.get_current(), enabled=True, settings={'warehouse_id': 101})
+        self.product = add_product(1, gtin='4603743187500')
+        self.link = ProductIntegration.objects.create(product=self.product, integration=self.integration, meta={'chrtID': 42})
+        self.zero_out = self.enterContext(patch('integrations.wb.signals.zero_out_stocks'))
+
+    def removed(self, remove):
+        """ The sizes whose stock was zeroed once remove() committed, none before """
+        with self.captureOnCommitCallbacks(execute=True):
+            remove()
+            self.zero_out.s.assert_not_called()
+        return [call.args[0] for call in self.zero_out.s.call_args_list]
+
+    def test_every_way_of_taking_it_out(self):
+        # deleting the product too, which the tests can't: it reaches the legacy forum tables
+        for name, remove in (
+            ('list', lambda: self.product.integrations.set([])),
+            ('action', lambda: self.integration.products.remove(self.product)),
+            ('page', lambda: ProductIntegration.objects.get(pk=self.link.pk).delete()),
+        ):
+            with self.subTest(name):
+                self.zero_out.reset_mock()
+                self.assertEqual(self.removed(remove), [[42]])
+                self.zero_out.s.assert_called_once_with([42], 'wb', target_site_id=self.integration.target_site_id)
+                self.link = ProductIntegration.objects.create(product=self.product, integration=self.integration, meta={'chrtID': 42})
+
+    def test_not_without_stock_sent_or_a_warehouse(self):
+        ProductIntegration.objects.filter(pk=self.link.pk).update(meta=None)
+        self.assertEqual(self.removed(lambda: self.product.integrations.clear()), [])
+        self.link = ProductIntegration.objects.create(product=self.product, integration=self.integration, meta={'chrtID': 42})
+        Integration.objects.filter(pk=self.integration.pk).update(settings={})
+        self.assertEqual(self.removed(lambda: self.product.integrations.clear()), [])
+
+    def test_not_when_the_integration_goes_too(self):
+        self.assertEqual(self.removed(lambda: Integration.objects.filter(pk=self.integration.pk).delete()), [])
