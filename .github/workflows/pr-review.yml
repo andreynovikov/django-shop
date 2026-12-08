@@ -132,7 +132,8 @@ jobs:
           pathlib.Path(os.environ["VERDICT_FILE"]).write_text(verdict, encoding="utf-8")
           '
           verdict=$(cat "$VERDICT_FILE")
-          cat "$BODY_FILE" >> "$GITHUB_STEP_SUMMARY"
+          # run-gemini-cli puts the prompt and the response in the summary itself; only the verdict as read here is added
+          echo "**Verdict:** $verdict" >> "$GITHUB_STEP_SUMMARY"
           if [ "$verdict" = "BLOCK" ]; then
             gh pr review "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --request-changes --body-file "$BODY_FILE"
             echo "::error::Gemini code review found Critical issues."
