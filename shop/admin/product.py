@@ -257,8 +257,8 @@ class ProductAdmin(ImportExportMixin, SortableAdminBase, admin.ModelAdmin, Dynam
     @admin.display(description='скидка')
     def combined_discount(self, obj):
         def color(discount):
-            return 'var(--body-fg)' if discount > 0 else 'var(--border-color)'
-        return format_html('<span style="color: {}">{}&nbsp;руб<br/><span style="color: {}">{}%</span>',
+            return 'var(--body-fg)' if discount > 0 else 'var(--sw-quiet-fg)'
+        return format_html('<span style="color: {}">{}&nbsp;руб</span><br/><span style="color: {}">{}%</span>',
                            color(obj.val_discount), obj.val_discount, color(obj.pct_discount), obj.pct_discount)
 
     @admin.display(description='склад')

@@ -2,13 +2,13 @@
 {% load i18n admin_urls %}
 
 {% block breadcrumbs %}
-<div class="breadcrumbs">
-<a href="{% url 'admin:index' %}">{% trans 'Home' %}</a>
-&rsaquo; <a href="{% url 'admin:app_list' app_label=cl.opts.app_label %}">{{ cl.opts.app_config.verbose_name }}</a>
-&rsaquo; <a href="{% url cl.opts|admin_urlname:'changelist' %}">{{ cl.opts.verbose_name_plural|capfirst }}</a>
-&rsaquo; <a href="{% url cl.opts|admin_urlname:'change' product.pk|admin_urlquote %}">{{ product|truncatewords:"18" }}</a>
-&rsaquo; Запасы
-</div>
+<ol class="breadcrumbs">
+<li><a href="{% url 'admin:index' %}">{% trans 'Home' %}</a></li>
+<li><a href="{% url 'admin:app_list' app_label=cl.opts.app_label %}">{{ cl.opts.app_config.verbose_name }}</a></li>
+<li><a href="{% url cl.opts|admin_urlname:'changelist' %}">{{ cl.opts.verbose_name_plural|capfirst }}</a></li>
+<li><a href="{% url cl.opts|admin_urlname:'change' product.pk|admin_urlquote %}">{{ product|truncatewords:"18" }}</a></li>
+<li aria-current="page">Запасы</li>
+</ol>
 {% endblock %}
 
 {% block extrastyle %}
