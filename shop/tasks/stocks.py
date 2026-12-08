@@ -11,7 +11,6 @@ import tempfile
 
 from collections import defaultdict
 from datetime import datetime
-from itertools import batched
 from decimal import Decimal, ROUND_HALF_EVEN, ROUND_HALF_UP
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -143,7 +142,6 @@ class fragile(object):
         return error
 
 
-STOCK_BATCH = 500  # products that count_stocks() counts at once
 TELEGRAM_ERRORS = 20  # import errors posted to the staff channel; the mail lists them all
 
 
@@ -154,16 +152,10 @@ def count_stocks(stock=None):
     the API counts it in the first requests that show the products, and writes them, which made these requests slow.
     A task of its own, as import1c() runs under a lock that expires.
 
-    A batch of products is counted in a few queries and then saved one by one, for the receivers of post_save; small
-    batches keep the time short between counting a product and saving it, when an order may reset its stock again.
-
     stock is [product id, stock] of the products before the import: the storefronts render again the pages of those
     whose stock shows otherwise now, in the background, as few do on each import.
     """
-    for products in batched(Product.objects.filter(num__lt=0).only('num'), STOCK_BATCH):
-        stocks = Product.get_stocks(product.pk for product in products)
-        for product in products:
-            product.save_stock(stocks[product.pk])
+    Product.count_reset_stocks(Product.objects.all())
     if stock:
         revalidate_stock(dict(stock))
 

@@ -3,6 +3,7 @@ The product admin beyond what Django does: saving a product, the list of product
 the stock page and copying a product. See settings.py on how to run.
 """
 import json
+import re
 import shutil
 import tempfile
 from unittest import mock
@@ -20,8 +21,8 @@ from django.test import RequestFactory, TestCase, override_settings
 from django.urls import path
 
 from shop.admin.forms import ProductAdminForm
-from shop.models import Category, Currency, ImportRun, Integration, Order, OrderItem, Product, ProductImage, ProductSet, ShopUser, \
-    Stock, Supplier
+from shop.models import Category, Currency, ImportRun, Integration, Order, OrderItem, Product, ProductImage, ProductIntegration, ProductSet, \
+    ShopUser, Stock, Supplier
 from shop.tasks.workflow import post_update_product
 
 from .clients import add_storefront_key, count_queries
@@ -331,6 +332,108 @@ class StockPageTests(AdminPageTests):
         request, response = self.post(data, user=self.manager, **{'stock-0-correction': '1'})
         self.assertEqual(response.status_code, 302)
         self.assertEqual(self.stock()['С1'], (5, 1, ''))
+
+
+@override_settings(ROOT_URLCONF=__name__)
+class InStockFilterTests(AdminPageTests):
+    """ The list's filter by stock, which counts the stock of products whose stock is reset first """
+
+    def test_products_in_stock_and_out_of_it(self):
+        supplier = Supplier.objects.create(code='С1', code1c='s1', name='Склад', order=1, count_in_stock=Supplier.COUNT_STOCK)
+        add_product(2, num=0)
+        Stock.objects.create(product=add_product(3, num=-1), supplier=supplier, quantity=2)
+        add_product(4, num=-1)
+        for value, ids in (('1', [1, 3]), ('0', [2, 4]), ('', [1, 2, 3, 4])):
+            with self.subTest(instock=value):
+                response = self.admin.changelist_view(self.request(path=f'/?instock={value}' if value else '/'))
+                self.assertEqual(sorted(product.pk for product in response.context_data['cl'].result_list), ids)
+        self.assertEqual(dict(Product.objects.filter(pk__in=(3, 4)).values_list('pk', 'num')), {3: 2, 4: 0})
+
+
+@override_settings(ROOT_URLCONF=__name__)
+class AddIntegrationsActionTests(AdminPageTests):
+    """ The list's actions that put the selected products in the integrations checked in their dialog, or take them out """
+
+    def setUp(self):
+        super().setUp()
+        site = Site.objects.get_current()
+        ozon = Site.objects.get(domain='ozon.ru')
+        self.feed = Integration.objects.create(name='Фид', utm_source='feed', source_site=site, target_site=site, enabled=True)
+        self.ozon = Integration.objects.create(name='Озон', utm_source='ozon', source_site=ozon, target_site=site, enabled=True)
+        # not in the dialog, as not in the list's checkboxes
+        Integration.objects.create(name='Выключена', utm_source='off', source_site=site, target_site=site)
+        Integration.objects.create(name='Все товары', utm_source='all', source_site=site, target_site=site, enabled=True, output_all=True)
+        add_product(2, num=0)
+        add_product(3)
+        self.product.integrations.add(self.feed, through_defaults={'price': 500})
+
+    def dialog(self, path='/', action='add_integrations_action', **data):
+        """ The dialog that the action chosen in the list opens, and what it posts back with the integrations checked """
+        response = self.admin.changelist_view(self.request({'action': action, 'index': '0', **data}, path=path))
+        self.assertEqual(response.status_code, 200)
+        return response, self.form_data(response, 'product_form')
+
+    def apply(self, data, integrations, path='/'):
+        request = self.request({**data, 'integrations': [str(integration.pk) for integration in integrations], 'apply': 'Добавить'}, path=path)
+        response = self.admin.changelist_view(request)
+        return response, [str(message) for message in request._messages]
+
+    def links(self):
+        return {(link.product_id, link.integration.name): (link.price, link.notify_stock)
+                for link in ProductIntegration.objects.select_related('integration')}
+
+    def test_selected_products_are_added(self):
+        response, data = self.dialog(_selected_action=['1', '2'], select_across='0')
+        html = response.render().content.decode()
+        self.assertIn('товаров: 2', html)
+        self.assertEqual(sorted(data['_selected_action']), ['1', '2'])
+        self.assertEqual(sorted(re.findall(r'name="integrations" value="\d+"[^>]*>\s*([^<]+)</label>', html)), ['Озон', 'Фид'])
+        response, notices = self.apply(data, [self.feed, self.ozon])
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(notices, ['Добавлено в интеграции (Озон, Фид) товаров: 2.'])  # by name
+        # the price there kept, the stock of a product new on Ozon to send
+        self.assertEqual(self.links(), {(1, 'Фид'): (500, False), (1, 'Озон'): (0, True), (2, 'Фид'): (0, False), (2, 'Озон'): (0, True)})
+        self.assertEqual(dict(Product.objects.values_list('pk', 'num')), {1: -1, 2: -1, 3: 5})
+        self.assertEqual(sorted((entry.object_id, entry.get_change_message()) for entry in LogEntry.objects.all()),
+                         [('1', 'Добавлен внешняя интеграция “Озон“.'),
+                          ('2', 'Добавлен внешняя интеграция “Озон“. Добавлен внешняя интеграция “Фид“.')])
+
+    def test_no_integration_checked(self):
+        response, data = self.dialog(_selected_action=['2'], select_across='0')
+        response, notices = self.apply(data, [])
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('Обязательное поле', response.render().content.decode())
+        self.assertEqual(len(self.links()), 1)
+
+    def test_all_products_the_filter_selects(self):
+        """ They are found by the filter again, rather than posted one by one """
+        response, data = self.dialog(path='/?instock=1', _selected_action=['1'], select_across='1')
+        self.assertEqual((data['select_across'], data['_selected_action']), (['1'], ['0']))
+        self.assertIn('товаров: 2', response.render().content.decode())
+        response, notices = self.apply(data, [self.feed], path='/?instock=1')
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(notices, ['Добавлено в интеграции (Фид) товаров: 1.'])  # the first one is there already
+        self.assertEqual(set(self.links()), {(1, 'Фид'), (3, 'Фид')})
+
+    def test_selected_products_are_removed(self):
+        wb = Integration.objects.create(name='WB', utm_source='wb', source_site=Site.objects.get(domain='wildberries.ru'),
+                                        target_site=Site.objects.get_current(), enabled=True, settings={'warehouse_id': 7})
+        self.product.integrations.add(self.ozon, through_defaults={'price': 0})
+        self.product.integrations.add(wb, through_defaults={'price': 0, 'meta': {'chrtID': 42}})  # its stock sent there
+        Product.objects.get(pk=2).integrations.add(self.ozon, through_defaults={'price': 0})
+        Product.objects.get(pk=3).integrations.add(self.feed, through_defaults={'price': 0})
+        response, data = self.dialog(action='remove_integrations_action', _selected_action=['1', '2'], select_across='0')
+        self.assertIn('Убрать из интеграций товаров: 2', response.render().content.decode())
+        with mock.patch('integrations.wb.signals.zero_out_stocks') as zero_out, self.captureOnCommitCallbacks(execute=True):
+            response, notices = self.apply(data, [self.feed, wb])
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(notices, ['Убрано из интеграций (WB, Фид) товаров: 1.'])  # the second one is in neither
+        self.assertEqual(set(self.links()), {(1, 'Озон'), (2, 'Озон'), (3, 'Фид')})
+        # its stock zeroed at the warehouse of Wildberries
+        zero_out.s.assert_called_once_with([42], 'wb', target_site_id=wb.target_site_id)
+        self.assertEqual([entry.get_change_message() for entry in LogEntry.objects.filter(object_id='1')],
+                         ['Удален внешняя интеграция “WB“. Удален внешняя интеграция “Фид“.'])
+        self.assertEqual(Product.objects.get(pk=1).num, 5)  # its stock left as it is
 
 
 @override_settings(ROOT_URLCONF=__name__)

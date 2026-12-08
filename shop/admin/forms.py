@@ -291,6 +291,15 @@ class ProductListAdminForm(ChangedFieldsFormMixin, forms.ModelForm):
         fields = '__all__'
 
 
+class ProductIntegrationsForm(forms.Form):
+    """ The integrations an action puts the selected products in, those whose checkboxes each row of the list has """
+    integrations = forms.ModelMultipleChoiceField(
+        label='Интеграции',
+        queryset=ProductListAdminForm.base_fields['integrations'].queryset,
+        widget=forms.CheckboxSelectMultiple,
+    )
+
+
 class StockCorrectionForm(forms.Form):
     """ The correction of the product's stock at a supplier it has stock at, see ProductAdmin.stock_view() """
     supplier = forms.IntegerField(widget=forms.HiddenInput)

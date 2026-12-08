@@ -1,6 +1,8 @@
 import logging
 import os
 
+from collections import defaultdict
+
 from urllib.parse import quote
 
 from django.forms import TextInput
@@ -9,6 +11,7 @@ from django.db.models import PositiveSmallIntegerField, PositiveIntegerField, \
     DecimalField, FloatField, ImageField, Prefetch, Q
 from django.conf import settings
 from django.contrib import admin, messages
+from django.contrib.admin.models import CHANGE, LogEntry
 from django.contrib.admin.views.main import ChangeList
 from django.contrib.sites.models import Site
 from django.core.exceptions import PermissionDenied
@@ -29,14 +32,14 @@ from import_export.admin import ImportExportMixin
 
 
 from shop.models import Category, Product, ProductImage, ProductPrice, ProductRelation, ProductSet, ProductKind, \
-    ProductReview, Stock, Integration, Order, ImportRun
+    ProductReview, Stock, Integration, ProductIntegration, Order, ImportRun
 from shop.revalidation import product_tag, revalidate_products
 from shop.tasks.workflow import post_update_product
 from .forms import ProductImportForm, ProductConfirmImportForm, ProductExportForm, \
     ProductAdminForm, ProductListAdminForm, ProductKindForm, IntegrationInlineForm, \
-    ProductCloneForm, OneSImportForm, StockCorrectionFormSet, NewStockForm
+    ProductCloneForm, OneSImportForm, StockCorrectionFormSet, NewStockForm, ProductIntegrationsForm
 from .decorators import admin_changelist_link
-from .views import STOCK_PREFETCH, check_permission, join_html, permitted_object, product_stock_view
+from .views import STOCK_PREFETCH, action_selection, check_permission, join_html, permitted_object, product_stock_view
 from .widgets import ImageWidget
 
 SHOP_INFO = getattr(settings, 'SHOP_INFO', {})
@@ -158,6 +161,25 @@ class IntegrationsFilter(SimpleDropdownFilter):
             return queryset
 
 
+class InStockFilter(admin.SimpleListFilter):
+    """ Products by the stock the list shows, as the API's instock filter finds them """
+    title = 'наличие'
+    parameter_name = 'instock'
+
+    def lookups(self, request, model_admin):
+        return (
+            ('1', 'в наличии'),
+            ('0', 'нет в наличии'),
+        )
+
+    def queryset(self, request, queryset):
+        if self.value() not in ('0', '1'):
+            return queryset
+        # those whose stock is reset are counted first, or they would be in neither
+        Product.count_reset_stocks(queryset)
+        return queryset.filter(num__gt=0) if self.value() == '1' else queryset.filter(num=0)
+
+
 class CategoryDropdownFilter(RelatedDropdownFilter):
     """ Categories by their full paths, which tell those of the same name apart """
     def field_choices(self, field, request, model_admin):
@@ -265,11 +287,12 @@ class ProductAdmin(ImportExportMixin, SortableAdminBase, admin.ModelAdmin, Dynam
                     'integrations', 'product_stock', 'orders_link', 'product_link']
     list_display_links = ['title']
     list_editable = ['enabled', 'show_on_sw']
-    list_filter = ['enabled', 'preorder', 'show_on_sw', OzonLinkFilter, WBLinkFilter, IntegrationsFilter,
+    list_filter = ['enabled', InStockFilter, 'preorder', 'show_on_sw', OzonLinkFilter, WBLinkFilter, IntegrationsFilter,
                    'isnew', 'recomended',
                    'forbid_price_import', 'cur_code', ('pct_discount', DropdownFilter), ('val_discount', DropdownFilter),
                    ('categories', CategoryDropdownFilter), ('manufacturer', RelatedDropdownFilter)]
     list_per_page = 50
+    actions = ['add_integrations_action', 'remove_integrations_action']
     list_select_related = ['cur_code']
     search_fields = ['code', 'article', 'partnumber', 'title', 'gtin', 'gtins']
     search_help_text = 'Ид, код 1С, PN, название или GTIN товара'
@@ -444,6 +467,94 @@ class ProductAdmin(ImportExportMixin, SortableAdminBase, admin.ModelAdmin, Dynam
                 self.fields['integrations'].choices = choices
 
         return ProductListForm
+
+    @admin.action(description='Добавить в интеграции', permissions=['change'])
+    def add_integrations_action(self, request, queryset):
+        """ A dialog with the integrations of the list's checkboxes, which puts the selected products in those checked """
+        return self.integrations_dialog(request, queryset, 'add_integrations_action', 'Добавить в интеграции', 'Добавить',
+                                        self.add_integrations, 'Добавлено в интеграции')
+
+    @admin.action(description='Убрать из интеграций', permissions=['change'])
+    def remove_integrations_action(self, request, queryset):
+        """ The same dialog, which takes the selected products out of the integrations checked """
+        return self.integrations_dialog(request, queryset, 'remove_integrations_action', 'Убрать из интеграций', 'Убрать',
+                                        self.remove_integrations, 'Убрано из интеграций')
+
+    def integrations_dialog(self, request, queryset, action, title, action_title, apply, done):
+        """
+        The dialog of an action on the selected products with the integrations of the list's checkboxes. Its button
+        has apply(request, products, integrations) change the products, which returns how many it changed.
+        """
+        form = ProductIntegrationsForm(request.POST if 'apply' in request.POST else None)
+        if form.is_valid():
+            integrations = form.cleaned_data['integrations']
+            count = apply(request, queryset, integrations)
+            names = ', '.join(integration.name for integration in integrations)
+            self.message_user(request, f'{done} ({names}) товаров: {count}.', messages.SUCCESS)
+            return None  # back to the list
+        return TemplateResponse(request, 'admin/shop/custom_action_form.html', {
+            **self.admin_site.each_context(request),
+            'cl': self,
+            'opts': self.model._meta,
+            'form': form,
+            'title': f'{title} товаров: {queryset.count()}',
+            'action_title': action_title,
+            'action': action,
+            'action_name': 'apply',
+            **action_selection(request, queryset),
+        })
+
+    def add_integrations(self, request, products, integrations):
+        """
+        Puts the products in the integrations they aren't in yet at price 0, as the list's checkboxes do, logs that
+        and resets their stock: as the save of a row does, so that the marketplaces' receivers mark the stock to send.
+        Returns how many products were added to any of them.
+        """
+        ids = set(products.values_list('pk', flat=True))
+        linked = set(ProductIntegration.objects.filter(product__in=ids, integration__in=integrations).values_list('product', 'integration'))
+        added = defaultdict(list)  # product id: the integrations it was added to
+        with transaction.atomic():
+            for integration in integrations:
+                new = [pk for pk in ids if (pk, integration.pk) not in linked]
+                if new:
+                    # from the integration's side, a single change of the relation for all the products
+                    integration.products.add(*new, through_defaults={'price': 0})
+                    for pk in new:
+                        added[pk].append(integration)
+            self.log_integration_changes(request, 'added', added)
+        # after the commit: saving the stock gives up a product whose row is locked, which would abort a transaction
+        for product in Product.objects.filter(pk__in=added).only('num'):
+            product.save_stock(-1)
+        return len(added)
+
+    def remove_integrations(self, request, products, integrations):
+        """
+        Takes the products out of the integrations they are in, with their prices there, and logs that; Wildberries'
+        receiver zeroes their stock there. Returns how many products were taken out of any of them.
+        """
+        linked = defaultdict(list)  # integration id: the products in it
+        links = ProductIntegration.objects.filter(product__in=products.values('pk'), integration__in=integrations)
+        for integration_id, product_id in links.values_list('integration', 'product'):
+            linked[integration_id].append(product_id)
+        removed = defaultdict(list)  # product id: the integrations it was taken out of
+        with transaction.atomic():
+            for integration in integrations:
+                pks = linked.get(integration.pk)
+                if pks:
+                    integration.products.remove(*pks)
+                    for pk in pks:
+                        removed[pk].append(integration)
+            self.log_integration_changes(request, 'deleted', removed)
+        return len(removed)
+
+    def log_integration_changes(self, request, kind, changes):
+        """ Logs {product id: integrations} that the products were 'added' to or 'deleted' from, once for each change """
+        by_change = defaultdict(list)
+        for pk, product_integrations in changes.items():
+            by_change[tuple(product_integrations)].append(pk)
+        for product_integrations, pks in by_change.items():
+            LogEntry.objects.log_actions(request.user.pk, Product.objects.filter(pk__in=pks).only('title'), CHANGE, [
+                {kind: {'name': IntegrationInline.verbose_name, 'object': str(integration)}} for integration in product_integrations])
 
     def get_import_form(self):
         return ProductImportForm

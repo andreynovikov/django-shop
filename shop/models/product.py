@@ -2,6 +2,7 @@ import logging
 import os
 
 from collections import defaultdict
+from itertools import batched
 from decimal import Decimal, ROUND_UP, ROUND_HALF_EVEN
 
 from django.conf import settings
@@ -495,6 +496,19 @@ class Product(models.Model):
             super().save(update_fields=['num'])
         except DatabaseError:
             pass  # ignore lock timeout, TODO: refactor 1C import? Or the product is gone, there is nothing to update.
+
+    @classmethod
+    def count_reset_stocks(cls, products, batch=500):
+        """
+        Counts and saves the stock of those of the products (a queryset) whose stock is reset (num < 0), so that
+        filters by stock find them. A batch is counted in a few queries, then saved one by one for the receivers of
+        post_save; small batches keep the time short between counting a product and saving it, when an order may
+        reset its stock again.
+        """
+        for chunk in batched(products.filter(num__lt=0).order_by().select_related(None).only('num'), batch):
+            stocks = cls.get_stocks(product.pk for product in chunk)
+            for product in chunk:
+                product.save_stock(stocks[product.pk])
 
     def get_stock(self, integration=None, express=False):
         """ The product's stock, see get_stocks() """

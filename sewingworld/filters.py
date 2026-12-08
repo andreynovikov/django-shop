@@ -130,13 +130,9 @@ class ProductFilterSet(filters.FilterSet):
         return queryset.annotate(rank=rank).filter(fts_vector=query, rank__gte=0.001).order_by('-enabled', '-rank')
 
     def filter_instock(self, queryset, name, value):
-        # products whose stock is reset (num < 0, after an order or an import) are counted first, as count_stocks()
-        # does, or they would match neither value
-        reset = {product.pk: product for product in queryset.filter(num__lt=0).order_by().only('num')}
-        if reset:
-            stocks = Product.get_stocks(reset)
-            for product in reset.values():
-                product.save_stock(stocks[product.pk])
+        # products whose stock is reset (num < 0, after an order or an import) are counted first, or they would match
+        # neither value
+        Product.count_reset_stocks(queryset)
         return queryset.filter(num__gt=0) if value > 0 else queryset.filter(num=0)
 
     def filter_in_categories(self, queryset, name, value):
