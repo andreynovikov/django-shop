@@ -123,6 +123,8 @@ class ProductListTests(TestCase):
                       f'<a href="/admin/shop/order/?id__in={reservation.pk}&amp;status=all" class="sw-c" style="--c: magenta" title="резерв">&minus;1</a><br/>', html)
         self.assertIn('Каталог/Машины/Машины</option>', html)
         self.assertIn('&nbsp;USD', html)  # the price in its currency
+        # a discount of zero dimmed, in a colour of the theme
+        self.assertIn('<span style="color: var(--sw-quiet-fg)">0.00&nbsp;руб</span><br/><span style="color: var(--sw-quiet-fg)">0%</span>', html)
         # each row's form has the product's integrations checked: the newest first, the set has none
         self.assertRegex(html, r'<input type="checkbox" name="form-1-integrations" value="%d"[^>]*checked' % self.integrations[1].pk)
         self.assertNotRegex(html, r'name="form-0-integrations"[^>]*checked')
