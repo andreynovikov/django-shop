@@ -57,11 +57,18 @@ class CategoryTests(Base):
         self.assertEqual(self.get('categories/machines/janome/').json()['id'], self.janome.id)
         self.assertEqual([child['slug'] for child in self.get('categories/machines/').json()['children']], ['janome'])
 
-    def test_seo_description(self):
-        """ The storefronts put it in the page's meta description, else one made of the breadcrumbs """
-        self.assertNotIn('seodescr', self.get('categories/machines/janome/').json())  # empty values are left out
-        Category.objects.filter(pk=self.janome.pk).update(seodescr='Швейные машины Janome с доставкой')
-        self.assertEqual(self.get('categories/machines/janome/').json()['seodescr'], 'Швейные машины Janome с доставкой')
+    def test_seo_title_and_description(self):
+        """
+        The storefronts put them in the page's metadata: the title, else the category's name, and the description,
+        else one made of the breadcrumbs
+        """
+        data = self.get('categories/machines/janome/').json()
+        self.assertNotIn('seotitle', data)  # empty values are left out
+        self.assertNotIn('seodescr', data)
+        Category.objects.filter(pk=self.janome.pk).update(seotitle='Швейные машины Janome', seodescr='Швейные машины Janome с доставкой')
+        data = self.get('categories/machines/janome/').json()
+        self.assertEqual(data['seotitle'], 'Швейные машины Janome')
+        self.assertEqual(data['seodescr'], 'Швейные машины Janome с доставкой')
 
     def test_inactive_is_not_found(self):
         self.assertEqual(self.get(f'categories/{self.off.id}/').status_code, 404)
