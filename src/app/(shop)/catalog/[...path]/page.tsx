@@ -36,7 +36,9 @@ export async function generateMetadata({ params }: PageProps<'/catalog/[...path]
 
   return {
     title: category.name,
-    description: [...category.path.breadcrumbs].reverse().map(({ name }) => name).concat(site.title).join(' - '),
+    description: category.seodescr ?
+      category.seodescr :
+      [...category.path.breadcrumbs].reverse().map(({ name }) => name).concat(site.title).join(' - '),
   }
 }
 
