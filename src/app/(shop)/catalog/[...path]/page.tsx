@@ -115,8 +115,10 @@ export async function generateMetadata({ params }: PageProps<'/catalog/[...path]
   const { path, currentPage } = parsePath(segments)
   const [category, site] = await Promise.all([getCategory(path.join('/')), getSite()])
 
+  const title = category.seotitle ? category.seotitle : categoryTitle(category)
+
   return {
-    title: currentPage > 1 ? `${categoryTitle(category)}, страница ${currentPage}` : categoryTitle(category),
+    title: currentPage > 1 ? `${title}, страница ${currentPage}` : title,
     description: category.seodescr ?
       category.seodescr :
       [...category.path.breadcrumbs].reverse().map(({ name }) => name).concat(site.title).join(' - '),
