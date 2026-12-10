@@ -16,6 +16,7 @@ class Category(MPTTModel):
     # Comma-separated names of the filters its page shows, see category_filters() in sewingworld/filters.py
     filters = models.CharField('фильтры', max_length=255, blank=True)
     brief = models.TextField('описание', blank=True)
+    seodescr = models.TextField('описание (SEO)', blank=True)
     description = models.TextField('статья', blank=True)
     svg_icon = models.TextField('SVG иконка', blank=True)
     image = models.ImageField('изображение', upload_to='categories', blank=True,
