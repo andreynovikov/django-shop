@@ -1,0 +1,5 @@
+{% autoescape off %}Ozon не принял остатки этих товаров, и они отключены от интеграции «{{ integration.name }}»:
+{% for code, title, name, error in rows %}
+{{ code }} {{ title }}
+Интеграция: {{ name }}, ошибка Ozon: {{ error }}
+{% endfor %}{% endautoescape %}

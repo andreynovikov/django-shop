@@ -6,7 +6,8 @@ An integration with a push_token in its settings also takes Ozon's push notifica
 of which syncs one posting. For such an integration polling and pushes also "reconcile": they apply cancellations,
 delivery statuses and the shipment date to the orders already registered.
 
-Stocks go to Ozon for the products whose ProductIntegration.notify_stock is set, see notify_marked_stocks.
+Stocks go to Ozon for the products whose ProductIntegration.notify_stock is set, see notify_marked_stocks. A product
+that Ozon has archived or doesn't know is taken out of the integration, and the managers get the list by mail.
 """
 import json
 import logging
@@ -18,15 +19,20 @@ from urllib.request import Request, urlopen
 
 from django.conf import settings
 from django.contrib import auth
+from django.core.mail import send_mail
 from django.db import Error as DatabaseError, transaction
+from django.template.loader import render_to_string
 from django.utils import timezone
 from django.utils.functional import SimpleLazyObject
 from django.views.decorators.debug import sensitive_variables
 
 from celery import shared_task
 
+from constance import config
+
 from shop.health import IntegrationFailure, monitor, read_body
 from shop.models import Integration, Basket, Order, Product, ProductIntegration, ShopUser
+from shop.tasks.common import get_default_site
 
 logger = logging.getLogger('ozon')
 
@@ -53,6 +59,9 @@ FULFILLMENT_STATUSES = (
     Order.STATUS_COLLECTED, Order.STATUS_DELIVERED_STORE, Order.STATUS_SENT,
 )
 RETRYABLE_ERRORS = (OSError, DatabaseError, json.JSONDecodeError)
+# The stock errors of an offer that Ozon has archived or doesn't know: no failure of the integration, the product is
+# taken out of it instead
+DETACHING_ERRORS = {'PRODUCT_IS_ARCHIVED', 'NOT_FOUND_ERROR'}
 
 
 @sensitive_variables()
@@ -309,9 +318,11 @@ def notify_product_stocks(self, products, account, target_site_id=None):
         # A row per product and warehouse, such as
         # {'warehouse_id': 22936068942000, 'product_id': 0, 'offer_id': 'в92086', 'updated': False,
         #  'errors': [{'code': 'TOO_MANY_REQUESTS', 'message': 'too many requests'}]}
-        # A product limited by the rate keeps notify_stock for the next run. Other errors are the integration's
-        # failure, and the product waits for its stock to change again.
+        # A product limited by the rate keeps notify_stock for the next run. One archived or unknown on Ozon is taken
+        # out of the integration (DETACHING_ERRORS). Other errors are the integration's failure, and the product waits
+        # for its stock to change again.
         pending = set()
+        detached = {}
         errors = []
         for row in result.get('result', []):
             if row.get('updated', True):
@@ -320,18 +331,56 @@ def notify_product_stocks(self, products, account, target_site_id=None):
             codes = {error.get('code') for error in row_errors}
             if codes and codes <= {'TOO_MANY_REQUESTS'}:
                 pending.add(row.get('offer_id'))
+            elif codes and codes <= DETACHING_ERRORS:
+                detached.setdefault(row.get('offer_id'), set()).update(codes)
             else:
                 described = '; '.join(f"{error.get('code')}: {error.get('message')}" for error in row_errors) or 'не обновлён'
                 errors.append(f"{row.get('offer_id')}, склад {row.get('warehouse_id')}: {described}")
 
+        rows = []
         for product in sent:
-            if product.article not in pending:
-                ProductIntegration.objects.filter(product=product, integration=integration).update(notify_stock=False)
+            links = ProductIntegration.objects.filter(product=product, integration=integration)
+            if product.article in detached:
+                if links.delete()[0]:
+                    rows.append([product.article, product.title, integration.name, ', '.join(sorted(detached[product.article]))])
+            elif product.article not in pending:
+                links.update(notify_stock=False)
+        if rows:
+            logger.info('Ozon products taken out of integration %s: %s', integration.pk, rows)
+            transaction.on_commit(lambda: mail_detached_products.delay(integration.pk, rows))
 
         if errors:
             logger.error('Ozon rejected stocks of integration %s: %s', integration.pk, errors)
             outcome.fail('Ozon не принял остатки:\n' + '\n'.join(errors))
     return None
+
+
+def _manager_emails(site):
+    profile = getattr(site, 'profile', None)
+    return profile.manager_emails if profile is not None else ''
+
+
+@shared_task(autoretry_for=(Exception,), default_retry_delay=60, retry_backoff=True)
+def mail_detached_products(integration_id, rows):
+    """
+    Mails the managers of the integration's site (of the main site when it has none) the products that
+    notify_product_stocks took out of the integration: rows of their code, name, the integration's name and Ozon's
+    errors. By mail only, never to Telegram.
+    """
+    integration = Integration.objects.select_related('source_site__profile').get(pk=integration_id)
+    emails = _manager_emails(integration.source_site) or _manager_emails(get_default_site())
+    recipients = [email.strip() for email in emails.split(',') if email.strip()]
+    if not recipients:
+        logger.warning('No managers to mail the Ozon products taken out of integration %s', integration_id)
+        return 0
+    context = {'integration': integration, 'rows': rows}
+    return send_mail(
+        f'{integration.name}: товары отключены от интеграции',
+        render_to_string('mail/ozon/detached_products.txt', context),
+        config.sw_email_from,
+        recipients,
+        html_message=render_to_string('mail/ozon/detached_products.html', context),
+    )
 
 
 @shared_task(bind=True, autoretry_for=(OSError, DatabaseError, json.decoder.JSONDecodeError), retry_backoff=300, retry_jitter=False)

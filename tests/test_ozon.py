@@ -2,12 +2,14 @@
 Ozon: FBS postings polled and pushed by notifications, and stock updates. urlopen is mocked with the operations of
 the bundled API schema in tests/data/marketplaces, so nothing reaches the marketplace. See settings.py on how to run.
 """
+import re
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from unittest.mock import call, patch
+from unittest.mock import Mock, call, patch
 from urllib.error import HTTPError
 
 from django.contrib.sites.models import Site
+from django.core import mail as django_mail
 from django.test import Client, TestCase
 from django.urls import reverse
 from kombu.exceptions import OperationalError
@@ -331,6 +333,76 @@ class OzonTests(TestCase):
         check = HealthCheck.objects.get(integration=self.integration, operation='integrations.ozon.tasks.notify_product_stocks')
         self.assertEqual(check.failures, 1)
         self.assertEqual(check.error, 'Ozon не принял остатки:\nmachine, склад 101: WAREHOUSE_NOT_FOUND: Unknown warehouse')
+
+    def expect_rejected_stocks(self, products, errors):
+        """ Stock of the products at both warehouses, with the errors of their rows, {(offer_id, warehouse_id): code} """
+        products = Product.objects.filter(pk__in=[product.pk for product in products])  # in the task's order
+        body = {'stocks': [{'offer_id': product.article, 'stock': stock, 'warehouse_id': warehouse}
+                           for product in products for warehouse, stock in ((101, 20), (102, 0))]}
+        response = {'result': [
+            {'offer_id': row['offer_id'], 'warehouse_id': row['warehouse_id'],
+             'updated': (row['offer_id'], row['warehouse_id']) not in errors,
+             'errors': [{'code': code, 'message': code.lower()} for code in [errors.get((row['offer_id'], row['warehouse_id']))] if code]}
+            for row in body['stocks']
+        ]}
+        self.market.expect(SPEC, STOCKS, 'POST', response, body=body)
+
+    def send_stocks(self, products):
+        stock = {product.pk: 24 for product in products}
+        express = {product.pk: -3 for product in products}
+        with patch.object(Product, 'get_stocks', side_effect=[stock, express]), \
+                patch.object(tasks.mail_detached_products, 'delay') as mail, \
+                self.captureOnCommitCallbacks(execute=True):
+            tasks.notify_product_stocks.run([product.pk for product in products], self.integration.utm_source,
+                                            target_site_id=self.integration.target_site_id)
+        return mail
+
+    def test_takes_archived_and_unknown_products_out_of_the_integration_and_mails_them(self):
+        archived = add_product(2, article='archived', title='Архивная машина')
+        unknown = add_product(3, article='unknown', title='Неизвестная машина')
+        for product in (self.product, archived, unknown):
+            ProductIntegration.objects.create(product=product, integration=self.integration, notify_stock=True)
+        self.expect_rejected_stocks([self.product, archived, unknown], {
+            ('archived', 101): 'PRODUCT_IS_ARCHIVED', ('archived', 102): 'PRODUCT_IS_ARCHIVED',
+            ('unknown', 102): 'NOT_FOUND_ERROR',
+        })
+        with self.assertLogs('ozon', 'INFO'):
+            mail = self.send_stocks([self.product, archived, unknown])
+
+        self.assertEqual(list(ProductIntegration.objects.filter(integration=self.integration).values_list('product', 'notify_stock')),
+                         [(self.product.pk, False)])
+        check = HealthCheck.objects.get(integration=self.integration, operation='integrations.ozon.tasks.notify_product_stocks')
+        self.assertEqual((check.failures, check.error), (0, ''))
+        rows = [
+            ['archived', 'Архивная машина', 'Ozon', 'PRODUCT_IS_ARCHIVED'],
+            ['unknown', 'Неизвестная машина', 'Ozon', 'NOT_FOUND_ERROR'],
+        ]
+        mail.assert_called_once_with(self.integration.pk, rows)
+
+        site = self.integration.source_site
+        site.profile.manager_emails = 'ozon@shop.test, boss@shop.test'
+        site.profile.save()
+        with patch('integrations.ozon.tasks.config', new=Mock(sw_email_from='robot@shop.test')):
+            self.assertEqual(tasks.mail_detached_products.run(self.integration.pk, rows), 1)
+        [message] = django_mail.outbox
+        self.assertEqual((message.subject, message.from_email, message.to),
+                         ('Ozon: товары отключены от интеграции', 'robot@shop.test', ['ozon@shop.test', 'boss@shop.test']))
+        self.assertIn('archived Архивная машина\nИнтеграция: Ozon, ошибка Ozon: PRODUCT_IS_ARCHIVED', message.body)
+        [(html, mimetype)] = message.alternatives
+        self.assertEqual(mimetype, 'text/html')
+        self.assertInHTML('<tr><td>unknown</td><td>Неизвестная машина</td><td>Ozon</td><td>NOT_FOUND_ERROR</td></tr>',
+                          re.sub(r' style="[^"]*"', '', html))
+
+    def test_other_errors_of_a_detached_product_stay_the_integrations_failure(self):
+        ProductIntegration.objects.create(product=self.product, integration=self.integration, notify_stock=True)
+        self.expect_rejected_stocks([self.product], {('machine', 101): 'PRODUCT_IS_ARCHIVED', ('machine', 102): 'WAREHOUSE_NOT_FOUND'})
+        with self.assertLogs('ozon', 'INFO'):
+            mail = self.send_stocks([self.product])
+        self.assertFalse(ProductIntegration.objects.exists())
+        mail.assert_called_once_with(self.integration.pk, [['machine', 'Товар 1', 'Ozon', 'PRODUCT_IS_ARCHIVED']])
+        check = HealthCheck.objects.get(integration=self.integration, operation='integrations.ozon.tasks.notify_product_stocks')
+        self.assertEqual(check.failures, 1)
+        self.assertEqual(check.error, 'Ozon не принял остатки:\nmachine, склад 102: WAREHOUSE_NOT_FOUND: warehouse_not_found')
 
 
 class OzonNotificationTests(TestCase):

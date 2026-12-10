@@ -1,0 +1,17 @@
+<p>Ozon не принял остатки этих товаров, и они отключены от интеграции «{{ integration.name }}»:</p>
+<table style="border:1px solid gray; border-collapse:collapse;">
+<tr>
+<th style="border:1px solid lightgray; font-size: 10pt; padding:3px; text-align:left;">Код товара</th>
+<th style="border:1px solid lightgray; font-size: 10pt; padding:3px; text-align:left;">Наименование</th>
+<th style="border:1px solid lightgray; font-size: 10pt; padding:3px; text-align:left;">Интеграция</th>
+<th style="border:1px solid lightgray; font-size: 10pt; padding:3px; text-align:left;">Ошибка Ozon</th>
+</tr>
+{% for code, title, name, error in rows %}
+<tr>
+<td style="border:1px solid lightgray; font-size: 10pt; padding:3px;">{{ code }}</td>
+<td style="border:1px solid lightgray; font-size: 10pt; padding:3px;">{{ title }}</td>
+<td style="border:1px solid lightgray; font-size: 10pt; padding:3px;">{{ name }}</td>
+<td style="border:1px solid lightgray; font-size: 10pt; padding:3px;">{{ error }}</td>
+</tr>
+{% endfor %}
+</table>
