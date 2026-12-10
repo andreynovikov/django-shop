@@ -157,11 +157,12 @@ test('category loads no page for robots, they follow the links', async ({ page, 
   await nextPage
 })
 
-test('category description lists reverse breadcrumbs', async ({ page, request }) => {
+test('category description is its SEO description, else lists reverse breadcrumbs', async ({ page, request }) => {
   const response = await request.get(largeCategory.replace('/catalog/', '/api/v0/categories/'))
   expect(response.ok()).toBeTruthy()
   const category = await response.json() as Category
-  const description = [...category.path.breadcrumbs].reverse().map(({ name }) => name).concat('Швейный Мир').join(' - ')
+  const description = category.seodescr ||
+    [...category.path.breadcrumbs].reverse().map(({ name }) => name).concat('Швейный Мир').join(' - ')
 
   await page.goto(largeCategory)
   await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', description)
