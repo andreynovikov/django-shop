@@ -67,6 +67,7 @@ export interface Category {
   id: number
   name: string
   subname?: string
+  seotitle?: string
   slug: string
   seodescr?: string
   description?: string
