@@ -393,6 +393,7 @@ export interface OrderInfo {
   status_text: string
   payment: number
   paid: boolean
+  payable: boolean // whether the buyer can pay the order online now: the backend decides, see orders/{id}/pay/
   receipt_url: string | null // the receipt at the fiscal data operator, once the paid order has it
 }
 
@@ -415,6 +416,7 @@ export interface Order {
   payment: number
   payment_text: string
   paid: boolean
+  payable: boolean // as OrderInfo's
   total: number
   delivery: number
   delivery_price: number
