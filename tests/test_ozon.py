@@ -2,6 +2,7 @@
 Ozon: FBS postings polled and pushed by notifications, and stock updates. urlopen is mocked with the operations of
 the bundled API schema in tests/data/marketplaces, so nothing reaches the marketplace. See settings.py on how to run.
 """
+import json
 import re
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -10,12 +11,14 @@ from urllib.error import HTTPError
 
 from django.contrib.sites.models import Site
 from django.core import mail as django_mail
+from django.forms import modelform_factory
 from django.test import Client, TestCase
 from django.urls import reverse
 from kombu.exceptions import OperationalError
 
 from integrations.ozon import tasks
 from sewingworld.models import SiteProfile
+from shop.admin.forms import IntegrationAdminForm
 from shop.models import Basket, Contractor, Integration, HealthCheck, Order, Product, ProductIntegration, ShopUser
 
 from .fixtures import add_marketplace_sites, add_product, mock_constance
@@ -403,6 +406,56 @@ class OzonTests(TestCase):
         check = HealthCheck.objects.get(integration=self.integration, operation='integrations.ozon.tasks.notify_product_stocks')
         self.assertEqual(check.failures, 1)
         self.assertEqual(check.error, 'Ozon не принял остатки:\nmachine, склад 102: WAREHOUSE_NOT_FOUND: warehouse_not_found')
+
+    def set_warehouses(self, *warehouses):
+        self.integration.settings['warehouses'] = list(warehouses)
+        self.integration.save(update_fields=['settings'])
+
+    def test_sends_a_repeated_pair_of_offer_and_warehouse_once(self):
+        # Ozon would answer the repeated rows not updated, with no error
+        twin = add_product(2, article='machine')
+        links = [ProductIntegration.objects.create(product=product, integration=self.integration, notify_stock=True)
+                 for product in (self.product, twin)]
+        self.set_warehouses({'id': 101}, {'id': 102, 'is_express': True}, {'id': 101})
+        self.expect_stock_update()
+        self.send_stocks([self.product, twin])
+        for link in links:
+            link.refresh_from_db()
+            self.assertFalse(link.notify_stock)
+        check = HealthCheck.objects.get(integration=self.integration, operation='integrations.ozon.tasks.notify_product_stocks')
+        self.assertEqual((check.failures, check.error), (0, ''))
+
+    def test_sends_no_conflicting_stocks_of_a_warehouse_and_records_them_as_the_integrations_failure(self):
+        link = ProductIntegration.objects.create(product=self.product, integration=self.integration, notify_stock=True)
+        self.set_warehouses({'id': 101}, {'id': 102, 'is_express': True}, {'id': 102})
+        body = {'stocks': [{'offer_id': 'machine', 'stock': 20, 'warehouse_id': 101}]}
+        response = {'result': [{'offer_id': 'machine', 'warehouse_id': 101, 'updated': True, 'errors': []}]}
+        self.market.expect(SPEC, STOCKS, 'POST', response, body=body)
+        with self.assertLogs('ozon', 'ERROR'):
+            self.send_stock(self.product)
+        link.refresh_from_db()
+        self.assertFalse(link.notify_stock)  # until its stock changes again
+        check = HealthCheck.objects.get(integration=self.integration, operation='integrations.ozon.tasks.notify_product_stocks')
+        self.assertEqual(check.failures, 1)
+        self.assertEqual(check.error, 'Остатки не отправлены, склад повторяется в настройках или код у нескольких товаров:\n'
+                                      'machine, склад 102: разные остатки 0, 20')
+
+        # With every pair in conflict nothing goes to Ozon
+        self.set_warehouses({'id': 102, 'is_express': True}, {'id': 102})
+        with self.assertLogs('ozon', 'ERROR'):
+            self.send_stock(self.product)
+        check.refresh_from_db()
+        self.assertEqual(check.failures, 2)
+
+    def test_admin_refuses_a_warehouse_listed_twice(self):
+        form_class = modelform_factory(Integration, form=IntegrationAdminForm, exclude=['products'])
+        data = {'name': 'Ozon', 'utm_source': 'ozon', 'source_site': self.integration.source_site_id,
+                'target_site': self.integration.target_site_id, 'admin_user_fields': 'null'}
+        repeated = {'warehouses': [{'id': 101, 'is_express': True}, {'id': 102}, {'id': 101}]}
+        form = form_class({**data, 'settings': json.dumps(repeated)}, instance=self.integration)
+        self.assertEqual(form.errors, {'settings': ['Склад указан несколько раз: 101']})
+        form = form_class({**data, 'settings': json.dumps(self.integration.settings)}, instance=self.integration)
+        self.assertTrue(form.is_valid(), form.errors)
 
 
 class OzonNotificationTests(TestCase):
