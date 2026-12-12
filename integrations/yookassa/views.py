@@ -1,28 +1,24 @@
 import logging
 import json
+import re
 
-import requests
-
-from decimal import Decimal, ROUND_HALF_EVEN
+from decimal import Decimal
 
 from django.contrib.admin.models import LogEntry, CHANGE
 from django.contrib.auth.decorators import login_required
-from django.http import HttpResponse, JsonResponse, HttpResponseRedirect, HttpResponseForbidden
+from django.http import HttpResponse, HttpResponseBadRequest, HttpResponseForbidden, JsonResponse
 from django.views.decorators.http import require_POST
 from django.views.decorators.csrf import csrf_exempt
 from django.shortcuts import get_object_or_404
 
 from yookassa import Payment
-from yookassa.domain.exceptions.api_error import ApiError
 from yookassa.domain.notification import WebhookNotification
-
-import uuid
 
 from shop.models import Order, ShopUser
 from shop.tasks.workflow import update_order
 
-from . import configure_yookassa
-from .tasks import find_receipt, get_receipt
+from . import exchange
+from .tasks import find_receipt, record_payment
 
 
 logger = logging.getLogger('yookassa')
@@ -53,131 +49,85 @@ CANCELLATION_REASONS = {
     'unsupported_mobile_operator': 'нельзя заплатить с номера телефона этого мобильного оператора'
 }
 
+# YooKassa's payment ids are UUIDs. Nothing else goes to the SDK, which puts the id into the path of its request.
+PAYMENT_ID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
 
-@login_required
-def payment(request, order_id, return_url=None):
-    order = get_object_or_404(Order, pk=order_id)
-    if order.user.id != request.user.id:
-        """ This is not the user's order, someone tries to hack us """
-        return HttpResponseForbidden()
 
-    configure_yookassa(order)
+def log_payment(order, message):
+    """ Records what YooKassa told in the order's history under the system user, as update_order() does """
+    LogEntry.objects.log_actions(
+        user_id=ShopUser.objects.system_user().pk,
+        queryset=Order.objects.filter(id=order.id),
+        action_flag=CHANGE,
+        change_message=message
+    )
 
-    items = []
-    for item in order.items.all():
-        items.append({
-            'description': str(item.product)[:128],
-            'quantity': item.quantity,
-            'amount': {
-                'value': str(item.cost.quantize(Decimal('1'), rounding=ROUND_HALF_EVEN)),
-                'currency': 'RUB'
-            },
-            'vat_code': order.seller.vat_rate
-        })
-    if order.delivery_price > 0:
-        items.append({
-            'description': "Доставка",
-            'quantity': 1,
-            'amount': {
-                'value': str(order.delivery_price.quantize(Decimal('1'), rounding=ROUND_HALF_EVEN)),
-                'currency': 'RUB'
-            },
-            'vat_code': order.seller.vat_rate
-        })
 
-    if return_url is None:
-        return_url = f'https://{order.storefront.domain}/user/orders/{order.id}/'
-
-    payment_details = {
-        'amount': {
-            'value': str(order.total.quantize(Decimal('1'), rounding=ROUND_HALF_EVEN)),
-            'currency': 'RUB'
-        },
-        'receipt': {
-            'customer': {
-                'phone': order.phone,
-                'full_name': order.name
-            },
-            'tax_system_code': order.seller.tax_system,
-            'items': items
-        },
-        'confirmation': {
-            'type': 'redirect',
-            'return_url': return_url
-        },
-        'metadata': {
-            'order_id': order.id,
-            'user_id': order.user.id
-        },
-        'capture': True,
-        'description': 'Заказ №{}'.format(order.id)
-    }
-    if order.email:
-        payment_details['receipt']['customer']['email'] = order.email
-    if order.payment == order.PAYMENT_CREDIT:
-        payment_details['payment_method_data'] = {'type': 'installments'}
-
-    try:
-        payment = Payment.create(payment_details, str(uuid.uuid4()))
-    except ApiError as e:
-        return HttpResponse(content=e.error.description, status=e.HTTP_CODE)
-    except requests.exceptions.HTTPError as e:
-        return HttpResponse(content=e.response.text, status=e.response.status_code)
-    return HttpResponseRedirect(payment.confirmation.confirmation_url)
+def roubles(amount):
+    return f'{amount:.2f} руб.'
 
 
 @require_POST
 @csrf_exempt
 def callback(request):
-    if request.body:
-        data = json.loads(request.body.decode('utf-8'))
-    else:
-        return HttpResponseForbidden()
-    logger.debug(data)
+    """
+    YooKassa's notice of a payment. It isn't signed, so the order gets what YooKassa answers about the payment, asked
+    with the order's shop account. Only a payment that covers the order makes it paid, and nothing makes a paid order
+    unpaid again, whatever order the notices and the updates they queue come in.
+    """
     try:
-        notification_object = WebhookNotification(data)
-        if notification_object.event == 'refund.succeeded':
+        notification = WebhookNotification(json.loads(request.body))
+        if notification.event == 'refund.succeeded':
             return HttpResponse('')
-        notification_payment = notification_object.object
-        order = Order.objects.get(pk=int(notification_payment.metadata.get('order_id', notification_payment.metadata.get('orderNumber', '-1'))))
+        payment_id = notification.object.id
+        metadata = notification.object.metadata or {}
+        order_id = int(metadata.get('order_id', metadata.get('orderNumber', '-1')))
+    except Exception as e:
+        logger.warning('Malformed notice: %r %r', e, request.body[:1000])
+        return HttpResponseBadRequest()
+    if not isinstance(payment_id, str) or not PAYMENT_ID.fullmatch(payment_id):
+        logger.warning('Malformed payment id: %r', payment_id)
+        return HttpResponseBadRequest()
+    try:
+        order = Order.objects.get(pk=order_id)
         # Notification is not signed, so fetch actual payment status from YooKassa
-        configure_yookassa(order)
-        payment = Payment.find_one(notification_payment.id)
+        payment = exchange(order, Payment.find_one, payment_id)
         if str(payment.metadata.get('order_id', payment.metadata.get('orderNumber', '-1'))) != str(order.id):
-            raise Exception("Payment {} does not belong to order {}".format(payment.id, order.id))
+            raise Exception(f'Payment {payment.id} does not belong to order {order.id}')
         user = ShopUser.objects.get(pk=int(payment.metadata.get('user_id', payment.metadata.get('CustomerNumber', '-1'))))
         if order.user.id != user.id:
-            raise Exception()
-        update = {'paid': order.paid or payment.paid}
-        # A paid order keeps the id of the payment that paid it, as its receipt is found by it: another attempt,
-        # declined or abandoned, doesn't replace it
-        if payment.paid or not order.paid:
-            update['meta'] = {'yookassa': payment.id}
-        change_message = None
-        if not order.paid:
-            if payment.paid:
-                change_message = "Получено уведомление об оплате"
-            if payment.status == 'canceled':
-                if payment.cancellation_details:
-                    change_message = "Оплата отклонена: {}".format(CANCELLATION_REASONS.get(payment.cancellation_details.reason, "неизвестная причина"))
-                else:
-                    change_message = "Оплата отклонена: неизвестная причина"
-        update_order.delay(order.pk, update)
-        # Only a payment that went through has a receipt to wait for
-        if payment.status == 'succeeded':
-            get_receipt.delay(order.pk, payment.id)
-        if change_message:
-            # the notice comes from YooKassa: the history has it under the system user, as update_order() does
-            LogEntry.objects.log_actions(
-                user_id=ShopUser.objects.system_user().pk,
-                queryset=Order.objects.filter(id=order.id),
-                action_flag=CHANGE,
-                change_message=change_message
-            )
+            raise Exception(f'Payment {payment.id} is not of the customer of order {order.id}')
+        if payment.paid:
+            accept_payment(order, payment)
+        elif payment.status == 'canceled' and not order.paid:
+            # a declined attempt changes nothing: the customer can try again, and it can't undo a payment that went
+            # through, whose notice may come later or be applied later
+            if payment.cancellation_details:
+                reason = CANCELLATION_REASONS.get(payment.cancellation_details.reason, "неизвестная причина")
+            else:
+                reason = "неизвестная причина"
+            log_payment(order, f"Оплата отклонена: {reason}")
     except Exception:
         logger.exception("Failed to process payment status")
         return HttpResponseForbidden()
     return HttpResponse('')
+
+
+def accept_payment(order, payment):
+    """
+    Queues the payment that went through to be applied to the order (tasks.apply_payment(), which decides on the order
+    as it is then), unless it is the notice of the payment that paid it once more, or the payment was refunded since
+    """
+    if order.paid and (order.meta or {}).get('yookassa') == payment.id:
+        return
+    amount = Decimal(str(payment.amount.value))
+    refunded = Decimal(str(payment.refunded_amount.value)) if payment.refunded_amount is not None else Decimal(0)
+    if refunded > 0:
+        # its notice delivered late or once more: what was returned pays for nothing
+        log_payment(order, f"Получено уведомление об оплате {roubles(amount)}, возвращённой на {roubles(refunded)}, платёж {payment.id}")
+        return
+    log_payment(order, f"Получено уведомление об оплате {roubles(amount)}, платёж {payment.id}")
+    record_payment.delay(order.pk, payment.id, str(amount))
 
 
 @login_required

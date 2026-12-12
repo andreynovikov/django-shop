@@ -55,7 +55,6 @@ PATH_VARIABLES = {
     ('/users/{id}/', 'id'): 'userId',
     ('/users/{id}/check/', 'id'): 'phone',
     ('/warrantycard/{code}/', 'code'): 'serialNumber',
-    ('/integrations/yookassa/payment/{order_id}/', 'order_id'): 'orderId',
     ('/integrations/yookassa/receipt/{order_id}/', 'order_id'): 'orderId',
 }
 
@@ -88,7 +87,6 @@ SIDE_EFFECTS = {
     ('put', '/reviews/{model}/{identifier}/{id}/'): 'changes a review.',
     ('patch', '/reviews/{model}/{identifier}/{id}/'): 'changes a review.',
     ('delete', '/reviews/{model}/{identifier}/{id}/'): 'deletes a review.',
-    ('get', '/integrations/yookassa/payment/{order_id}/'): 'creates a YooKassa payment for the order and redirects to its page.',
     ('post', '/integrations/yookassa/callback/'): 'YooKassa notification: fetches the payment from YooKassa and updates the order.',
     ('post', '/integrations/sber/order/new'): 'SberMegaMarket notification: registers a marketplace order.',
     ('post', '/integrations/sber/order/cancel'): 'SberMegaMarket notification: cancels marketplace order items.',
@@ -231,14 +229,6 @@ def extra_paths():
     """ The endpoints outside /api/v0/ """
     login_required = {'302': text('Not signed in: redirects to the login page')}
     paths = {
-        '/integrations/yookassa/payment/{order_id}/': {'get': {
-            'operationId': 'kassa_payment', 'tags': ['payments'],
-            'description': 'Creates a YooKassa payment for an order of the signed-in user and redirects to it. '
-                           'The API has the same as `orders/{id}/pay/`.',
-            'parameters': [{'name': 'order_id', 'in': 'path', 'required': True, 'schema': {'type': 'integer'}},
-                           {'name': 'return_url', 'in': 'query', 'schema': {'type': 'string'}}],
-            'responses': {'302': text('To the YooKassa payment page'), '403': text('Not your order')},
-        }},
         '/integrations/yookassa/receipt/{order_id}/': {'get': {
             'operationId': 'kassa_receipt', 'tags': ['payments'],
             'description': 'The YooKassa receipt of a paid order of the signed-in user.',
@@ -253,7 +243,8 @@ def extra_paths():
                            'from YooKassa before it changes the order.',
             'requestBody': {'content': {'application/json': {'schema': {'type': 'object'}, 'example': {
                 'type': 'notification', 'event': 'payment.succeeded', 'object': {'id': '', 'status': 'succeeded'}}}}},
-            'responses': {'200': text('Accepted')},
+            'responses': {'200': text('Accepted'), '400': text('Not a notification of YooKassa\'s'),
+                          '403': text('YooKassa does not confirm the payment of the order')},
         }},
         '/integrations/sber/order/new': {'post': {
             'operationId': 'sber_order_new', 'tags': ['webhooks'],

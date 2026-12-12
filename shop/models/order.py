@@ -15,6 +15,8 @@ from colorfield.fields import ColorField
 
 from . import Product, ProductSet, Store, ShopUser, Integration, Contractor, PosTerminal, Supplier
 
+KOPECK = Decimal('0.01')
+
 __all__ = [
     'Manager', 'Courier', 'Order', 'OrderItem', 'Box'
 ]
@@ -229,7 +231,8 @@ class Order(models.Model):
     lock_token = models.UUIDField(null=True, blank=True, editable=False)
     locked_until = models.DateTimeField(null=True, blank=True, editable=False)
 
-    tracker = FieldTracker(fields=['status'])
+    # status for the signals, and what decides whether a collected order can be paid online (shop/signals.py)
+    tracker = FieldTracker(fields=['status', 'payment', 'seller_id', 'delivery_price'])
 
     @property
     def lock_holder(self):
@@ -392,16 +395,27 @@ class Order(models.Model):
                             charged.append(full_price - sum(charged))
                             unit_price = charged[-1] / itm.quantity
                         unit_prices.append(unit_price)
-                charged_sum = sum(charged)
-                discount_remainder = val_discount
+                # a part's own share, rounded, can leave the last one less than nothing in a set with a price of
+                # its own: it gets no share of the discount
+                charged_sum = sum(max(amount, Decimal(0)) for amount in charged)
+                # each part's discount in one set, rounded down, the last one's the rest
+                set_discounts = []
+                for idx in range(last):
+                    share = charged[idx] / charged_sum if charged_sum else Decimal(0)
+                    set_discounts.append((val_discount * share).quantize(qnt, rounding=ROUND_DOWN))
+                set_discounts.append(val_discount - sum(set_discounts))
+                # The rest can be more than the last part is charged, as for a part given away: a receipt has no line
+                # below zero, so the excess goes to the parts with the most room, and stays only when the set's
+                # discount is more than the set costs
+                excess = max(set_discounts[last] - max(charged[last], Decimal(0)), Decimal(0))
+                set_discounts[last] -= excess
+                for idx in sorted(range(last), key=lambda idx: charged[idx] - set_discounts[idx], reverse=True):
+                    moved = min(max(charged[idx] - set_discounts[idx], Decimal(0)), excess)
+                    set_discounts[idx] += moved
+                    excess -= moved
+                set_discounts[last] += excess
                 for idx, itm in enumerate(constituents):
-                    # the part's discount in one set, rounded down so that the last one's never goes below zero
-                    if idx < last:
-                        share = charged[idx] / charged_sum if charged_sum else Decimal(0)
-                        set_discount = (val_discount * share).quantize(qnt, rounding=ROUND_DOWN)
-                        discount_remainder -= set_discount
-                    else:
-                        set_discount = discount_remainder
+                    set_discount = set_discounts[idx]
                     if itm.quantity > 1:
                         # the line's sum is in total, and its discount is for the whole line
                         item_price = unit_prices[idx]
@@ -520,7 +534,26 @@ class OrderItem(models.Model):
 
     @property
     def cost(self):
+        """
+        The unit price less the discount. A line with a total has its discount for the whole line, and its price may not
+        divide evenly by the quantity: its unit price is rounded to the kopeck, receipt_positions() add up exactly.
+        """
+        if self.total > 0 and self.quantity > 0:
+            return (self.price / self.quantity).quantize(KOPECK, rounding=ROUND_HALF_EVEN)
         return self.product_price - self.discount
+
+    def receipt_positions(self):
+        """
+        The line as positions of a fiscal receipt, [(quantity, unit price)], which add up to its price to the kopeck:
+        one position, or two when the price doesn't divide evenly by the quantity, the second one a kopeck dearer
+        """
+        if self.quantity <= 0:
+            return []
+        unit, rest = divmod(int(self.price.quantize(KOPECK) * 100), self.quantity)
+        positions = [(self.quantity - rest, Decimal(unit) / 100)]
+        if rest:
+            positions.append((rest, Decimal(unit + 1) / 100))
+        return [(quantity, price.quantize(KOPECK)) for quantity, price in positions]
 
     @property
     def discount(self):

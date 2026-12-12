@@ -5,6 +5,7 @@ cleanup_modulpos_orders command for those left there. See settings.py on how to 
 import base64
 import io
 import json
+from decimal import Decimal
 from unittest import mock
 from urllib.error import HTTPError, URLError
 
@@ -13,7 +14,9 @@ from django.core.management import call_command
 from django.test import TestCase
 
 from shop.models import Contractor, Courier, Order, PosTerminal, ShopUser
-from shop.tasks.integrations import ModulPOSError, delete_modulpos_order
+from shop.tasks.integrations import ModulPOSError, create_modulpos_order, delete_modulpos_order
+
+from .fixtures import add_marketplace_sites, add_product
 
 # The fiscal data of a cash document as ModulPOS gives it (the values are made up): order.meta['fiscalInfo'] keeps it as
 # it is, see test_receipt_url.py for what receipt links need of it
@@ -56,6 +59,22 @@ class Base(TestCase):
 
 
 class TaskTests(Base):
+    def test_positions_add_up_to_the_order(self):
+        """
+        A line whose price doesn't divide evenly by its quantity, a set's part, becomes two positions a kopeck apart, and
+        the delivery keeps its kopecks
+        """
+        add_marketplace_sites()
+        order = self.order(status=Order.STATUS_COLLECTED, document='')
+        Order.objects.filter(pk=order.pk).update(delivery_price=Decimal('345.50'))
+        order.items.create(product=add_product(1, title='Машина'), product_price=600, quantity=2, val_discount=60)
+        order.items.create(product=add_product(2, title='Нитки'), product_price=Decimal('333.33'), quantity=3, total=1000)
+        self.urlopen.return_value = answer({'id': 'doc2'})
+        self.assertEqual(create_modulpos_order.run(order.pk), 'doc2')
+        positions = json.loads(self.urlopen.call_args.args[0].data)['inventPositions']
+        self.assertEqual([(position['name'], position['quantity'], position['price']) for position in positions],
+                         [('Машина', 2, '540.00'), ('Нитки', 2, '333.33'), ('Нитки', 1, '333.34'), ('Доставка', 1, '345.50')])
+
     def test_sale_receipt_is_kept(self):
         order = self.order()
         self.urlopen.side_effect = [cashdocs(sold=True), io.BytesIO()]

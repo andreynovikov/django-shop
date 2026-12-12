@@ -393,6 +393,8 @@ class SetOrderTests(Base):
         # the part that comes two to a set has a total, and its discount is for the whole line
         self.assertEqual(lines, [(11, 600, 2, 0, 60), (12, 200, 4, 800, 80)])
         self.assertEqual(order.total, 2 * (1000 - 100))
+        # the unit prices that bills, mails and receipts show add up to the total
+        self.assertEqual([(item.cost, item.price) for item in order.items.all()], [(540, 1080), (180, 720)])
 
     def test_part_given_away_with_the_set_keeps_its_zero_price(self):
         bundle = add_product(10, title='Набор', price=600, recalculate_price=True)
@@ -404,6 +406,37 @@ class SetOrderTests(Base):
         order = Order.objects.get()
         self.assertEqual([(item.product_id, item.product_price) for item in order.items.all()], [(11, 600), (12, 0)])
         self.assertEqual(order.total, 600)
+
+    def test_set_discount_takes_no_part_below_zero(self):
+        """
+        The rest of the rounding that the last part takes would make the part given away cost less than nothing, and a
+        receipt can't have such a line: the parts with room take it
+        """
+        bundle = add_product(10, title='Набор', price=2000, val_discount=501, recalculate_price=True)
+        ProductSet.objects.create(declaration=bundle, constituent=add_product(11, price=1000), quantity=1)
+        ProductSet.objects.create(declaration=bundle, constituent=add_product(12, price=1000), quantity=1)
+        ProductSet.objects.create(declaration=bundle, constituent=add_product(13, price=200), quantity=1, discount=100)
+        basket = self.client.post('/api/v0/baskets/').json()['id']
+        self.client.post(f'/api/v0/baskets/{basket}/add/', {'product': bundle.pk, 'quantity': 1}, format='json')
+        self.assertEqual(self.client.post('/api/v0/orders/').status_code, 200)
+        order = Order.objects.get()
+        self.assertEqual([(item.product_id, item.product_price, item.val_discount) for item in order.items.all()],
+                         [(11, 1000, 251), (12, 1000, 250), (13, 0, 0)])
+        self.assertEqual(order.total, 1499)
+        positions = [position for item in order.items.all() for position in item.receipt_positions()]
+        self.assertTrue(all(price >= 0 for _, price in positions), positions)
+        self.assertEqual(sum(quantity * price for quantity, price in positions), 1499)
+
+    def test_set_discount_skips_a_part_charged_below_zero(self):
+        """
+        A set with a price of its own whose parts' shares, rounded up, leave the last part, given away, less than
+        nothing: that part takes no share of the discount, and the set still costs its price less the discount
+        """
+        parts = [(add_product(11, price=1000), 1), (add_product(12, price=1000), 1), (add_product(13, price=1000), 1),
+                 (add_product(14, price=0), 1)]
+        order, lines = self.order_set(parts, price=3002, val_discount=100, recalculate_price=False)
+        self.assertEqual([line[4] for line in lines], [34, 33, 33, 0])
+        self.assertEqual(order.total, 2902)
 
     def test_set_with_its_own_price_is_split_by_the_parts_prices(self):
         parts = [(add_product(11, price=900), 1), (add_product(12, price=900), 1), (add_product(13, price=100), 1)]
@@ -827,26 +860,26 @@ class PayTests(Base):
     def setUp(self):
         super().setUp()
         SiteProfile.objects.filter(site=self.site).update(yookassa_id='shop-account', yookassa_key='shop-key')
-        patcher = mock.patch('integrations.yookassa.views.Payment')
+        patcher = mock.patch('integrations.yookassa.payments.Payment')
         self.payment = patcher.start()
         self.addCleanup(patcher.stop)
         self.payment.create.return_value.confirmation.confirmation_url = 'https://yookassa.test/pay'
         patcher = mock.patch.multiple(Configuration, account_id=None, secret_key=None)  # set by the view
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.unpaid = self.order(payment=Order.PAYMENT_CARD, delivery_price=500)
+        self.unpaid = self.order(payment=Order.PAYMENT_CARD, status=Order.STATUS_COLLECTED, delivery_price=500)
         self.unpaid.items.create(product=self.machine, product_price=20000)
 
     def pay(self, order, **body):
         return self.client.post(f'/api/v0/orders/{order.id}/pay/', body, format='json')
 
     def test_payment_link(self):
-        response = self.pay(self.unpaid, return_url='https://shop.test/thanks/')
+        response = self.pay(self.unpaid, return_url=f'https://{self.site.domain}/thanks/')
         self.assertEqual(response.json(), {'location': 'https://yookassa.test/pay'})
         details = self.payment.create.call_args.args[0]
-        self.assertEqual(details['amount'], {'value': '20500', 'currency': 'RUB'})
-        self.assertEqual([item['amount']['value'] for item in details['receipt']['items']], ['20000', '500'])
-        self.assertEqual(details['confirmation']['return_url'], 'https://shop.test/thanks/')
+        self.assertEqual(details['amount'], {'value': '20500.00', 'currency': 'RUB'})
+        self.assertEqual([item['amount']['value'] for item in details['receipt']['items']], ['20000.00', '500.00'])
+        self.assertEqual(details['confirmation']['return_url'], f'https://{self.site.domain}/thanks/')
         self.assertEqual(details['metadata'], {'order_id': self.unpaid.id, 'user_id': self.user.id})
         self.assertEqual((Configuration.account_id, Configuration.secret_key), ('shop-account', 'shop-key'))
 
@@ -864,10 +897,78 @@ class PayTests(Base):
         # YooKassa's description is for developers, the buyer is told the payment failed
         self.payment.create.side_effect = BadRequestError({
             'type': 'error', 'code': 'invalid_request', 'description': 'Receipt is missing or illegal'})
-        with self.assertLogs('django', 'WARNING') as logs:
+        with self.assertLogs('yookassa', 'WARNING') as logs:
             response = self.pay(self.unpaid)
         self.assertEqual((response.status_code, response.json()), (502, {'detail': PAYMENT_FAILED}))
         self.assertIn('Receipt is missing or illegal', logs.output[0])
+
+
+class PayableTests(Base):
+    """ The storefronts show the pay button by `payable` and orders/unpaid/, pay/ answers by the same rule """
+
+    def setUp(self):
+        super().setUp()
+        SiteProfile.objects.filter(site=self.site).update(yookassa_id='shop-account', yookassa_key='shop-key')
+        self.payment = self.enterContext(mock.patch('integrations.yookassa.payments.Payment'))
+        self.payment.create.return_value.confirmation.confirmation_url = 'https://yookassa.test/pay'
+        self.enterContext(mock.patch.multiple(Configuration, account_id=None, secret_key=None))
+
+    def collected(self, **fields):
+        order = self.order(**{'payment': Order.PAYMENT_CARD, 'status': Order.STATUS_COLLECTED, **fields})
+        order.items.create(product=self.machine, product_price=20000)
+        return order
+
+    def faulty(self, **line):
+        """ A collected order with another line whose receipt YooKassa wouldn't take """
+        order = self.collected()
+        order.items.create(product=self.needles, **line)
+        return order
+
+    def unpaid(self):
+        return self.client.post('/api/v0/orders/unpaid/').json()['id']
+
+    def test_one_rule(self):
+        cases = {
+            'card': (self.collected(), True),
+            'credit': (self.collected(payment=Order.PAYMENT_CREDIT), True),
+            'bank transfer': (self.collected(payment=Order.PAYMENT_TRANSFER), True),  # the bill, or by card
+            'paid': (self.collected(paid=True), False),
+            'cash on delivery': (self.collected(payment=Order.PAYMENT_COD), False),
+            'not collected': (self.collected(status=Order.STATUS_NEW), False),
+            'without a seller': (self.collected(seller=None), False),
+            'nothing to pay': (self.order(payment=Order.PAYMENT_CARD, status=Order.STATUS_COLLECTED), False),
+            # staff correct these first: YooKassa takes no position below zero, nor positions that don't add up
+            'line below zero': (self.faulty(product_price=-1), False),
+            'line without a quantity': (self.faulty(product_price=300, quantity=0, total=300), False),
+            'delivery below zero': (self.collected(delivery_price=-100), False),
+        }
+        logged = {'without a seller', 'line below zero', 'line without a quantity', 'delivery below zero'}
+        listed = {order['id']: order['payable'] for order in self.client.get('/api/v0/orders/').json()['results']}
+        for name, (order, payable) in cases.items():
+            with self.subTest(name):
+                self.assertIs(listed[order.id], payable)
+                self.assertIs(self.client.get(f'/api/v0/orders/{order.id}/').json()['payable'], payable)
+                if name in logged:
+                    with self.assertLogs('yookassa', 'ERROR'):
+                        status = self.client.post(f'/api/v0/orders/{order.id}/pay/', {}, format='json').status_code
+                else:
+                    status = self.client.post(f'/api/v0/orders/{order.id}/pay/', {}, format='json').status_code
+                self.assertEqual(status, 200 if payable else 409)
+
+    def test_unpaid_is_the_latest_payable_order(self):
+        self.assertIsNone(self.unpaid())
+        transfer = self.collected(payment=Order.PAYMENT_TRANSFER)
+        self.assertEqual(self.unpaid(), transfer.id)
+        card = self.collected()
+        self.collected(paid=True)
+        self.collected(status=Order.STATUS_NEW)
+        self.collected(payment=Order.PAYMENT_COD)
+        self.collected(seller=None)
+        self.order(payment=Order.PAYMENT_CARD, status=Order.STATUS_COLLECTED)  # nothing to pay
+        self.faulty(product_price=-1)
+        self.collected(delivery_price=-100)
+        self.collected(user=ShopUser.objects.create(phone='+79160000000'))
+        self.assertEqual(self.unpaid(), card.id)
 
 
 class BillTests(Base):
@@ -908,8 +1009,11 @@ class LastAndUnpaidTests(Base):
         self.assertEqual(self.post('last'), {'id': in_work.id})
 
     def test_unpaid_collected_order(self):
+        """ The latest order that can be paid online, see PayableTests """
+        SiteProfile.objects.filter(site=self.site).update(yookassa_id='shop-account', yookassa_key='shop-key')
         self.assertEqual(self.post('unpaid'), {'id': None})
         unpaid = self.order(status=Order.STATUS_COLLECTED, payment=Order.PAYMENT_CARD)
+        unpaid.items.create(product=self.machine, product_price=20000)
         self.order(status=Order.STATUS_COLLECTED, payment=Order.PAYMENT_CARD, paid=True)
         self.order(status=Order.STATUS_COLLECTED, payment=Order.PAYMENT_CASH)
         self.order(status=Order.STATUS_ACCEPTED, payment=Order.PAYMENT_TRANSFER)

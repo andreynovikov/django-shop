@@ -43,16 +43,25 @@ def update_order(self, order_id, data, append=None):
     except Retry:
         raise
     except Exception as e:
-        if not isinstance(e, DatabaseError) or self.request.retries >= self.max_retries:
-            mail_admins(
-                f'Order update failed: {order_id}',
-                f'Order: {order_id}\n'
-                f'Attempt: {self.request.retries + 1}\n'
-                f'Error: {e!r}\n\n'
-                f'Data:\n{json.dumps(data, ensure_ascii=False, indent=2, default=str)}\n\n'
-                f'Append:\n{json.dumps(append, ensure_ascii=False, indent=2, default=str)}\n',
-                fail_silently=True)
+        report_failed_update(self, order_id, e, Data=data, Append=append)
         raise
+
+
+def report_failed_update(task, order_id, error, **details):
+    """
+    Mails the admins the error of a task that changes the order, and what it was to write, {title: JSON}, unless it is
+    a database error that will be retried
+    """
+    if isinstance(error, DatabaseError) and task.request.retries < task.max_retries:
+        return
+    written = '\n'.join(f'{title}:\n{json.dumps(value, ensure_ascii=False, indent=2, default=str)}\n' for title, value in details.items())
+    mail_admins(
+        f'Order update failed: {order_id}',
+        f'Order: {order_id}\n'
+        f'Attempt: {task.request.retries + 1}\n'
+        f'Error: {error!r}\n\n'
+        f'{written}',
+        fail_silently=True)
 
 
 def describe_change(field, value, appended=False):
@@ -67,6 +76,15 @@ def describe_change(field, value, appended=False):
 
 
 def save_order_update(task, order_id, data, append):
+    return change_locked_order(task, order_id, lambda order: write_order(order, data, append, ShopUser.objects.system_user(), 'автоматически'))
+
+
+def change_locked_order(task, order_id, change):
+    """
+    Returns change(order) on the order locked in a transaction (order_lock.locked_order()), which writes it with
+    write_order(). While a staff member's page holds the lock, the task retries in 10 minutes, and the last attempt
+    takes the lock, as update_order() describes.
+    """
     with transaction.atomic():
         order = order_lock.locked_order(order_id)
         if order is None:
@@ -75,7 +93,7 @@ def save_order_update(task, order_id, data, append):
         if holder is not None and task.request.retries < task.max_retries - 1:
             log.info('Locked by %s, retrying', holder)
             raise task.retry(countdown=600)  # 10 minutes
-        return write_order(order, data, append, ShopUser.objects.system_user(), 'автоматически')
+        return change(order)
 
 
 def write_order(order, data, append, user, by):
@@ -92,10 +110,11 @@ def write_order(order, data, append, user, by):
         if field.primary_key or isinstance(field, (ForeignObjectRel, RelatedField)):
             continue
         old_val = getattr(order, attr)
+        # Keep keys omitted by a partial marketplace update; a merge that changes nothing, such as a repeated
+        # notice, is no change
+        if isinstance(field, JSONField) and isinstance(old_val, dict) and old_val and isinstance(new_val, dict):
+            new_val = {**old_val, **new_val}
         if old_val != new_val:
-            if isinstance(field, JSONField):  # Keep keys omitted by a partial marketplace update.
-                if old_val:
-                    new_val = {**old_val, **new_val}
             setattr(order, attr, new_val)
             changed[attr] = new_val
             changes.append(describe_change(field, data[attr]))

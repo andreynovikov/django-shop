@@ -195,6 +195,16 @@ class UpdateOrderTests(Base):
         self.assertEqual(self.order.owner, self.anna)  # the page goes on, nothing changed under it
         self.assertFalse(LogEntry.objects.exists())
 
+    def test_json_keys_merged(self):
+        """ A JSON field takes the keys given over those it has; a merge that changes nothing, such as a repeated
+        notice, is no change and leaves no history """
+        Order.objects.filter(pk=self.order.pk).update(meta={'yookassa': 'p1', 'fiscalInfo': {'sum': 701}})
+        self.assertEqual(self.update({'meta': {'yookassa': 'p1'}}), 'unchanged')
+        self.assertFalse(LogEntry.objects.exists())
+        self.assertEqual(self.update({'meta': {'yookassa': 'p2'}}), 'meta: yookassa')
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.meta, {'yookassa': 'p2', 'fiscalInfo': {'sum': 701}})
+
     def test_failed_save_leaves_the_order_as_it_was(self):
         self.lock()
         with self.assertRaises(ValueError), self.assertLogs('shop', 'WARNING'):
@@ -261,14 +271,16 @@ class CallerTests(Base):
 
     def test_payment_notice_is_under_the_system_user(self):
         metadata = {'order_id': str(self.order.pk), 'user_id': str(self.order.user_id)}
-        payment = SimpleNamespace(id='p1', paid=True, status='succeeded', metadata=metadata, cancellation_details=None)
-        notification = SimpleNamespace(event='payment.succeeded', object=SimpleNamespace(id='p1', metadata=metadata))
+        payment_id = '2f1a3c44-000f-5000-9000-1b2c3d4e5f60'
+        payment = SimpleNamespace(id=payment_id, paid=True, status='succeeded', metadata=metadata, cancellation_details=None,
+                                  amount=SimpleNamespace(value='0.00'), refunded_amount=None)  # the order has no items
+        notification = SimpleNamespace(event='payment.succeeded', object=SimpleNamespace(id=payment_id, metadata=metadata))
         with mock.patch('integrations.yookassa.views.WebhookNotification', return_value=notification), \
-                mock.patch('integrations.yookassa.views.Payment') as payments, mock.patch('integrations.yookassa.views.configure_yookassa'), \
-                mock.patch('integrations.yookassa.views.update_order'), mock.patch('integrations.yookassa.views.get_receipt'):
-            payments.find_one.return_value = payment
+                mock.patch('integrations.yookassa.views.exchange', return_value=payment), \
+                mock.patch('integrations.yookassa.views.record_payment') as record:
             response = callback(RequestFactory().post('/integrations/yookassa/callback/', '{"event": "payment.succeeded"}',
                                                       content_type='application/json'))
         self.assertEqual(response.status_code, 200)
+        record.delay.assert_called_once_with(self.order.pk, payment_id, '0.00')
         entry = LogEntry.objects.get()
-        self.assertEqual((entry.user, entry.change_message), (self.system, 'Получено уведомление об оплате'))
+        self.assertEqual((entry.user, entry.change_message), (self.system, f'Получено уведомление об оплате 0.00 руб., платёж {payment_id}'))

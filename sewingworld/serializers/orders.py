@@ -2,6 +2,7 @@ from django.utils import timezone
 
 from rest_framework import serializers
 
+from integrations.yookassa.payments import payable
 from shop.models import Order, OrderItem, PosTerminal, Product, ProductSet, Serial, ShopUserManager
 
 from .common import NonNullModelSerializer, NumberReadOnlyField
@@ -30,19 +31,28 @@ class OrderReceiptMixin(serializers.Serializer):
         return PosTerminal.order_receipt_url(obj)
 
 
-class OrderListSerializer(OrderReceiptMixin, serializers.ModelSerializer):
+class OrderPaymentMixin(serializers.Serializer):
+    """ Whether the order can be paid online now: the storefronts show the pay button by it """
+    payable = serializers.SerializerMethodField(help_text='Whether the customer can pay the order online now, '
+                                                          'see orders/{id}/pay/')
+
+    def get_payable(self, obj) -> bool:
+        return payable(obj)
+
+
+class OrderListSerializer(OrderReceiptMixin, OrderPaymentMixin, serializers.ModelSerializer):
     total = NumberReadOnlyField()
     status_text = serializers.SerializerMethodField()
 
     class Meta:
         model = Order
-        fields = ('id', 'total', 'created', 'status', 'status_text', 'payment', 'paid', 'receipt_url')
+        fields = ('id', 'total', 'created', 'status', 'status_text', 'payment', 'paid', 'payable', 'receipt_url')
 
     def get_status_text(self, obj) -> str:
         return obj.get_status_display()
 
 
-class OrderSerializer(OrderReceiptMixin, serializers.ModelSerializer):
+class OrderSerializer(OrderReceiptMixin, OrderPaymentMixin, serializers.ModelSerializer):
     items = OrderItemSerializer(many=True, read_only=True)
     total = NumberReadOnlyField()
     status_text = serializers.SerializerMethodField()
@@ -51,7 +61,7 @@ class OrderSerializer(OrderReceiptMixin, serializers.ModelSerializer):
 
     class Meta:
         model = Order
-        fields = ('id', 'created', 'status', 'status_text', 'payment', 'payment_text', 'paid', 'total',
+        fields = ('id', 'created', 'status', 'status_text', 'payment', 'payment_text', 'paid', 'payable', 'total',
                   'delivery', 'delivery_price', 'delivery_tracking_number', 'delivery_info',
                   'delivery_dispatch_date', 'delivery_handing_date', 'delivery_time_from', 'delivery_time_till',
                   'store', 'name', 'phone', 'email', 'address', 'is_firm', 'firm_name', 'firm_address', 'firm_details',

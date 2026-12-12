@@ -10,7 +10,6 @@ from django.contrib.staticfiles import finders
 from django.core.mail import mail_admins
 from django.db import transaction
 from django.db.models import Prefetch
-from django.http import HttpResponseRedirect
 from django.template.loader import render_to_string
 
 from rest_framework import views, viewsets, serializers, status
@@ -25,7 +24,7 @@ from drf_spectacular.utils import extend_schema, extend_schema_view, inline_seri
     PolymorphicProxySerializer
 
 from integrations.yookassa.tasks import find_receipt
-from integrations.yookassa.views import payment as yookassa_payment
+from integrations.yookassa.payments import PaymentFailed, PaymentRefused, awaiting_payment, create_payment, payable, return_url
 
 from constance import config
 
@@ -480,22 +479,29 @@ class OrderViewSet(viewsets.ModelViewSet):
             ),
             403: FORBIDDEN,
             404: NOT_FOUND,
+            409: OpenApiResponse(ErrorDetailSerializer, description='The order can\'t be paid online now: it is paid, '
+                                                                    'not collected yet, to be paid otherwise, or staff '
+                                                                    'have to correct it first'),
             502: OpenApiResponse(ErrorDetailSerializer, description='The payment service refused the payment'),
         },
         methods=['POST']
     )
     @action(detail=True, methods=['post'])
     def pay(self, request, pk=None):
-        order = self.get_object()  # this looks redundant but we keep it for framework internal checks
-        return_url = request.data.get('return_url', None)
-        response = yookassa_payment(request, order.id, return_url)
-        if isinstance(response, HttpResponseRedirect):
-            return Response({'location': response.url})
-        if response.status_code == status.HTTP_403_FORBIDDEN:
-            return response
-        # YooKassa's refusal is in English and meant for developers
-        logger.warning('Payment of order %s failed: %s %s', order.id, response.status_code, response.content[:1000])
-        return Response({'detail': PAYMENT_FAILED}, status=status.HTTP_502_BAD_GATEWAY)
+        """ A new YooKassa payment of the caller's order, the address of its page to send the customer to """
+        order = self.get_object()
+        # get_queryset() gives pay only the caller's orders; should reads_all() take it in, staff still pay only their own
+        if order.user_id != request.user.pk:
+            raise PermissionDenied()
+        requested = request.data.get('return_url') if hasattr(request.data, 'get') else None
+        try:
+            location = create_payment(order, return_url(order, requested, request.site))
+        except PaymentRefused as e:
+            return Response({'detail': str(e)}, status=status.HTTP_409_CONFLICT)
+        except PaymentFailed:
+            # YooKassa's refusal is in English and meant for developers, payments.py logs it
+            return Response({'detail': PAYMENT_FAILED}, status=status.HTTP_502_BAD_GATEWAY)
+        return Response({'location': location})
 
     @extend_schema(
         description='The bill of a bank-transfer order of the caller\'s, an HTML page to print, with its images inside.',
@@ -573,6 +579,7 @@ class OrderViewSet(viewsets.ModelViewSet):
         })
 
     @extend_schema(
+        description='The latest order of the caller\'s that can be paid online now, as its `payable` tells, or null.',
         request=None,
         responses={
             200: OpenApiResponse(
@@ -590,9 +597,9 @@ class OrderViewSet(viewsets.ModelViewSet):
     )
     @action(detail=False, methods=['post'])
     def unpaid(self, request):
-        # The latest order that is collected and waits for an online payment
-        queryset = self.get_queryset().order_by('-id').values_list('id', flat=True)
-        unpaid = queryset.filter(status=Order.STATUS_COLLECTED, paid=False, payment__in=[Order.PAYMENT_CARD, Order.PAYMENT_TRANSFER, Order.PAYMENT_CREDIT]).first()
+        # The latest order that the customer can pay online now, as its `payable` tells
+        candidates = awaiting_payment(self.get_queryset()).order_by('-id').select_related('site__profile', 'seller')
+        unpaid = next((order.id for order in candidates.prefetch_related('items') if payable(order)), None)
         return Response({
             'id': unpaid
         })
