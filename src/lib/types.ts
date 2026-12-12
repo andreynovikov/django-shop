@@ -138,12 +138,9 @@ export interface Product {
   title: string
   cost: number
   price: number
-  ws_price: number
   ws_pack_only: boolean
   pct_discount: number
   val_discount: number
-  ws_pct_discount: number
-  max_val_discount: number
   discount: number
   image?: ProductImage
   big_image?: ProductImage
@@ -162,7 +159,6 @@ export interface Product {
   sales?: Array<SalesAction>
   instock: number
 
-  swcode: string
   runame: string
   sales_notes: string
   gift: boolean
@@ -209,7 +205,6 @@ export interface Product {
   whatis: string
   whatisit: string
   variations: string
-  comment_packer: string
 
   constituents?: Array<ProductInfo>
   hide_contents: boolean
