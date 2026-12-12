@@ -122,22 +122,17 @@ test('checkout reuses the basket key when the order response is lost', async ({ 
   await expect(page.getByRole('heading', { name: `№${order?.id}` })).toBeVisible()
 })
 
+// The basket answers the pack size with its items: the site's being wholesale decides it
 for (const wholesale of [false, true]) {
   test(`${wholesale ? 'wholesale site orders products sold in packs in whole packs' : 'retail site ignores packs'}`, async ({ page, request, backend }) => {
     const [product] = await findSewingMachines(request, { instock: '1' })
     backend.addProducts({ ...product, ws_pack_only: true, pack_factor: 6 })
-    // the backend tells the storefront whether its site is wholesale
-    await page.route('**/api/v0/sites/current/', async route => {
-      const response = await route.fetch()
-      await route.fulfill({ response, json: { ...await response.json(), wholesale } })
-    })
+    backend.wholesale = wholesale
 
     await buy(page, product)
-    // the fake backend answers the basket at once, the site comes later from the real one: type once the cart
-    // knows the packs (the next test types before it)
-    const siteLoaded = page.waitForResponse('**/api/v0/sites/current/')
+    // the basket takes a whole pack of it
+    expect(backend.basketItems).toEqual([{ product: product.id, quantity: wholesale ? 6 : 1 }])
     await page.goto('/cart/')
-    await siteLoaded
     const quantity = cartItem(page, product).getByRole('spinbutton')
     await expect(quantity).toHaveAttribute('step', wholesale ? '6' : '1')
     await quantity.fill('7')
@@ -146,34 +141,22 @@ for (const wholesale of [false, true]) {
     await expect(quantity).toHaveValue(wholesale ? '12' : '7')
     await expect(cartItem(page, product).getByText('кратно 6')).toHaveCount(wholesale ? 1 : 0)
     await expect.poll(() => backend.basketItems).toEqual([{ product: product.id, quantity: wholesale ? 12 : 7 }])
+    // the cart sent the quantity the basket keeps, so it has nothing to send after the pause in typing
+    await page.waitForTimeout(1500)
+    expect(backend.requestsTo('POST', /^baskets\/\d+\/update\/$/).map(({ body }) => body)).toEqual([{ product: product.id, quantity: wholesale ? 12 : 7 }])
   })
 }
 
-test('wholesale site rounds a quantity typed before it loaded up to whole packs', async ({ page, request, backend }) => {
+test('cart puts a quantity of a product sold in packs that is not whole packs in whole packs', async ({ page, request, backend }) => {
   const [product] = await findSewingMachines(request, { instock: '1' })
-  backend.addProducts({ ...product, ws_pack_only: true, pack_factor: 6 })
-  // on the cart page the site answers once the quantity is typed
-  const typed = Promise.withResolvers<void>()
-  let holdSite = false
-  await page.route('**/api/v0/sites/current/', async route => {
-    const response = await route.fetch()
-    const json = { ...await response.json(), wholesale: true }
-    if (holdSite)
-      await typed.promise
-    await route.fulfill({ response, json })
-  })
+  backend.wholesale = true
+  // put in the basket before the product was sold in packs
+  backend.addBasket({ product: { ...product, ws_pack_only: true, pack_factor: 6 }, quantity: 7 })
 
-  await buy(page, product)
-  holdSite = true
   await page.goto('/cart/')
   const quantity = cartItem(page, product).getByRole('spinbutton')
-  await quantity.fill('7')
-  await quantity.press('Enter')
-  // without the site the cart knows no packs
-  await expect.poll(() => backend.basketItems).toEqual([{ product: product.id, quantity: 7 }])
-  typed.resolve()
-
-  await expect(cartItem(page, product).getByText('кратно 6')).toBeVisible()
   await expect(quantity).toHaveValue('12')
   await expect.poll(() => backend.basketItems).toEqual([{ product: product.id, quantity: 12 }])
+  await page.waitForTimeout(1500)
+  expect(backend.requestsTo('POST', /^baskets\/\d+\/update\/$/).map(({ body }) => body)).toEqual([{ product: product.id, quantity: 12 }])
 })

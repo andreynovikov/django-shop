@@ -60,6 +60,7 @@ const PAYMENT_TEXTS: Record<number, string> = {
 }
 
 const PAGE_SIZE = 20
+const MAX_QUANTITY = 32767  // the range of BasketItem.quantity
 const CODE_MAX_ATTEMPTS = 5
 const CODE_RESEND_DELAY = 240
 const CODES_PER_PHONE = 5 // check_phone throttle, smsLog holds what it counts, login and phone codes alike
@@ -136,9 +137,12 @@ export function normalizePhone(phone: string) {
   return '+7' + (digits.length === 11 ? digits.slice(1) : digits)
 }
 
+// A basket product as the fake keeps it: its pack depends on the site, see FakeBackend.withPack()
+type FakeProduct = Omit<BasketItemProduct, 'pack'>
+
 // The backend serializes basket products with NonNullModelSerializer, which leaves out empty values,
 // and caps instock at 10 (BasketItemProductSerializer.get_instock)
-function toBasketProduct(product: ProductInfo | BasketItemProduct): BasketItemProduct {
+function toBasketProduct(product: ProductInfo | FakeProduct): FakeProduct {
   const optional = { whatis: product.whatis, partnumber: product.partnumber, article: product.article, image: product.image }
   return {
     id: product.id,
@@ -154,7 +158,7 @@ function toBasketProduct(product: ProductInfo | BasketItemProduct): BasketItemPr
 }
 
 // The product discount is the only discount the fake applies
-function itemPrices(product: BasketItemProduct, quantity: number) {
+function itemPrices(product: FakeProduct, quantity: number) {
   const discount = product.price - product.cost
   return {
     discount,
@@ -177,10 +181,12 @@ export class FakeBackend {
   readonly emailLog: { user: number, email: string, token: string }[] = []
   // requests and answers that differ from the API schema, see contract.ts
   readonly violations: string[] = []
+  // whether the site is wholesale (SiteProfile.wholesale): its basket takes a product sold in packs only in whole packs
+  wholesale = false
 
   private users: FakeUser[] = []
   private sessionUserId: number | null = null
-  private basket: { id: number, items: { id: number, product: BasketItemProduct, quantity: number }[], utm_source: string } | null = null
+  private basket: { id: number, items: { id: number, product: FakeProduct, quantity: number }[], utm_source: string } | null = null
   private favorites = new Map<number, number[]>()
   // an anonymous visitor's favorites, which signing in adds to the account's, see sign_in()
   private sessionFavorites: number[] = []
@@ -194,7 +200,7 @@ export class FakeBackend {
   private heldResponses: { method: string, path: string, released: Promise<void> }[] = []
   // requests that fail, see failNext()
   private failures: { method: string, path: string | RegExp, response: FakeResponse | 'abort', times: number }[] = []
-  private products = new Map<number, BasketItemProduct>()
+  private products = new Map<number, FakeProduct>()
   private nextId = { user: 1, basket: 1, item: 1, order: 100001 }
   // codes that prove a new phone, by phone and the user moving to it ('' when registering), see PhoneCode
   private phoneCodes = new Map<string, LoginCode>()
@@ -269,7 +275,7 @@ export class FakeBackend {
     this.sessionFavorites = []
   }
 
-  addProducts(...products: (ProductInfo | BasketItemProduct)[]) {
+  addProducts(...products: (ProductInfo | FakeProduct)[]) {
     for (const product of products)
       this.products.set(product.id, toBasketProduct(product))
   }
@@ -312,7 +318,7 @@ export class FakeBackend {
   }
 
   // Seeds an order of the given user, the signed in one by default
-  addOrder(order: Partial<Omit<Order, 'items' | 'payable'>> & { items?: { product: ProductInfo | BasketItemProduct, quantity?: number }[], unpayable?: boolean } = {}, user = this.user) {
+  addOrder(order: Partial<Omit<Order, 'items' | 'payable'>> & { items?: { product: ProductInfo | FakeProduct, quantity?: number }[], unpayable?: boolean } = {}, user = this.user) {
     if (user === undefined)
       throw new Error('addOrder needs a user')
     const { items = [], ...fields } = order
@@ -366,7 +372,7 @@ export class FakeBackend {
   }
 
   // Seeds the basket of the session
-  addBasket(...items: { product: ProductInfo | BasketItemProduct, quantity?: number }[]) {
+  addBasket(...items: { product: ProductInfo | FakeProduct, quantity?: number }[]) {
     this.basket = {
       id: this.nextId.basket++,
       items: items.map(({ product, quantity = 1 }) => ({ id: this.nextId.item++, product: toBasketProduct(product), quantity })),
@@ -783,17 +789,18 @@ export class FakeBackend {
 
     if (action === 'add') {
       if (item)
-        item.quantity += quantity ?? 1
+        item.quantity = this.wholePacks(item.product, item.quantity + (quantity ?? 1))
       else
-        basket.items.push({ id: this.nextId.item++, product, quantity: quantity ?? 1 })
+        basket.items.push({ id: this.nextId.item++, product, quantity: this.wholePacks(product, quantity ?? 1) })
     } else if (action === 'update') {
+      // without a quantity, a product in the basket keeps its own
       const updated = Math.max(quantity ?? item?.quantity ?? 1, 0)
       if (updated === 0)
         basket.items = basket.items.filter(other => other !== item)
-      else if (item)
-        item.quantity = updated
-      else
-        basket.items.push({ id: this.nextId.item++, product, quantity: updated })
+      else if (!item)
+        basket.items.push({ id: this.nextId.item++, product, quantity: this.wholePacks(product, updated) })
+      else if (quantity !== undefined)
+        item.quantity = this.wholePacks(item.product, updated)
     } else {
       basket.items = basket.items.filter(other => other !== item)
     }
@@ -810,9 +817,9 @@ export class FakeBackend {
     for (const part of String(body.contents ?? '').split(',')) {
       const match = /^(\d{1,9})\*(\d{1,5})$/.exec(part.trim())
       const quantity = Number(match?.[2])
-      const product = match && quantity > 0 && quantity <= 32767 ? await this.product(Number(match[1])) : undefined
+      const product = match && quantity > 0 && quantity <= MAX_QUANTITY ? await this.product(Number(match[1])) : undefined
       if (product !== undefined)
-        items.push({ id: this.nextId.item++, product, quantity })
+        items.push({ id: this.nextId.item++, product, quantity: this.wholePacks(product, quantity) })
     }
     if (items.length > 0)
       this.basket = { id: this.nextId.basket++, items, utm_source: String(body.utm_source ?? '').replaceAll(/\W/g, '_').slice(0, 20) }
@@ -1084,14 +1091,29 @@ export class FakeBackend {
     return this.products.get(id)
   }
 
-  private orderItem(product: BasketItemProduct, quantity: number): OrderItem {
+  // Product.pack
+  private pack(product: FakeProduct) {
+    return this.wholesale && product.ws_pack_only ? Math.max(1, product.pack_factor) : 1
+  }
+
+  private withPack(product: FakeProduct): BasketItemProduct {
+    return { ...product, pack: this.pack(product) }
+  }
+
+  // Product.whole_packs: the quantity rounded up to whole packs, none more than the basket takes
+  private wholePacks(product: FakeProduct, quantity: number) {
+    const pack = this.pack(product)
+    return Math.min(Math.ceil(quantity / pack), Math.floor(MAX_QUANTITY / pack)) * pack
+  }
+
+  private orderItem(product: FakeProduct, quantity: number): OrderItem {
     const prices = itemPrices(product, quantity)
-    return { product, product_price: product.price, quantity, total: prices.price, ...prices }
+    return { product: this.withPack(product), product_price: product.price, quantity, total: prices.price, ...prices }
   }
 
   private basketJson(): Basket {
     const items: BasketItem[] = this.basket!.items.map(({ id, product, quantity }) =>
-      ({ id, product, quantity, ...itemPrices(product, quantity) }))
+      ({ id, product: this.withPack(product), quantity, ...itemPrices(product, quantity) }))
     return {
       id: this.basket!.id,
       items,

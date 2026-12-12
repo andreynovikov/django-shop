@@ -9,7 +9,6 @@ import SizedImage from '@/components/product/sized-image'
 import ProductLink from '@/components/product/product-link'
 
 import { useDebounce } from '@/lib/debounce'
-import { useSite } from '@/lib/site'
 import { BasketItem, BasketItemProduct } from '@/lib/types'
 import { productImageAlt } from '@/lib/product-image'
 
@@ -32,14 +31,13 @@ interface CartItemProps {
 // The basket gets the typed quantity after a pause in typing, or right away when the field loses focus,
 // e.g. to a click on the order button: basket changes run one at a time, and the order waits for it
 export default function CartItem({ item, first, last, removeItem, setQuantity, isChanging }: CartItemProps) {
-  const { site } = useSite()
-  // a wholesale site sells the products sold in packs only in whole packs
-  const pack = site.wholesale && item.product.ws_pack_only ? Math.max(1, item.product.pack_factor) : 1
+  // the backend tells it: a wholesale site sells the products sold in packs only in whole packs
+  const pack = item.product.pack ?? 1
   const [inputValue, setInputValue] = useState(String(item.quantity))
   const [isEditing, setIsEditing] = useState(false)
   const debouncedInput = useDebounce(inputValue, 500)
-  // Out of the field it shows the quantity the basket gets, in whole packs. The site loads after the basket,
-  // so the pack can become known after the quantity was typed, or with a basket quantity that isn't whole packs.
+  // Out of the field it shows the quantity the basket gets, in whole packs, also when the basket's quantity
+  // isn't, e.g. after the product began to be sold in packs: the effect below then sends it.
   const fieldValue = isEditing ? inputValue : String(getUpdatedQuantity(inputValue, item.quantity, pack))
   // A failed change shows the basket's quantity again, so it isn't sent again after the next pause (the toast tells why)
   const showBasketQuantity = () => setInputValue(String(item.quantity))
@@ -66,11 +64,14 @@ export default function CartItem({ item, first, last, removeItem, setQuantity, i
 
   // After a pause in typing. It skips a value the field has moved on from, waits for the change on its way
   // and runs again when that is done, with the basket up to date, so the same quantity isn't sent twice.
+  // It sends once the render is done: a run that React repeats, as in development, or that the next render
+  // replaces is cancelled.
   useEffect(() => {
     if (debouncedInput === '' || debouncedInput !== inputValue || isChanging)
       return
     const quantity = getUpdatedQuantity(debouncedInput, item.quantity, pack)
-    setQuantity(item.product, quantity, () => setInputValue(String(item.quantity)))
+    const timer = setTimeout(() => setQuantity(item.product, quantity, () => setInputValue(String(item.quantity))))
+    return () => clearTimeout(timer)
   }, [debouncedInput, inputValue, isChanging, item.product, item.quantity, pack, setQuantity])
 
   return (
