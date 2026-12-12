@@ -274,6 +274,11 @@ class SchemaTests(Base):
         self.assertFalse({'stock', 'categories'} & set(product['required']))
         self.assertTrue(product['properties']['image']['nullable'])
         self.assertNotIn('ws_price', schema['components']['schemas']['Product']['properties'])
+        # a new basket takes nothing from the visitor, and a customer changes only a new order
+        self.assertNotIn('requestBody', schema['paths']['/api/v0/baskets/']['post'])
+        self.assertEqual(schema['components']['schemas']['BasketItemProduct']['properties']['pack']['type'], 'integer')
+        for method in ('put', 'patch'):
+            self.assertIn('409', schema['paths']['/api/v0/orders/{id}/'][method]['responses'])
 
     def test_others_do_not(self):
         for client in (StorefrontClient(), signed_in(ShopUser.objects.create(phone='+79161234567'))):

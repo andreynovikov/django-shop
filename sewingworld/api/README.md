@@ -28,6 +28,25 @@ tests check this API's schema.
   `MultipleChoiceField`, `ShopRangeWidget` and `ShopSliderWidget`, though the Django widgets are gone. Facets reflect
   the other active filters.
 
+## Baskets and orders
+
+- What a customer may order on a storefront is `Product.orderable()`: enabled, among the site's products (`sites`), with
+  a site price and cost above 0. A set is judged by itself, not by its parts. Basket add, update of a product new to
+  the basket, preorder and checkout apply it, and restore leaves such products out. An item already in a basket can
+  still change or go, so that a cart never gets stuck on it; checkout names the items to remove. Marketplace imports
+  build their baskets directly, without it.
+- On a wholesale site a pack-only product goes into baskets in whole packs (`Product.whole_packs()`), and a basket
+  item's product tells its `pack` (`Product.pack()`), which the storefronts' cart steps by. A cart that rounds by
+  another rule resends its own quantity after every refetch.
+- Checkout also refuses parts of packs, which an item holds from before its product was sold in packs or its pack
+  grew. It returns its refusals as responses: an exception inside its `try` becomes `ORDER_FAILED`, a 500 with an
+  idempotency key, which the storefront retries.
+- No visitor input picks an order's integration or a discount. `POST baskets/` takes neither `phone`, which used to
+  give the discount of its account, nor `utm_source`. `restore` keeps the link's `utm_source` only when it names
+  none of the site's integrations. `Order.register()` looks the basket's `utm_source` up among the site's enabled
+  integrations that don't use the API; marketplaces pass theirs.
+- Customers change only their NEW orders, under the order lock and through `write_order()`, which records the change.
+
 ## Serializers
 
 - `NonNullModelSerializer` omits null, empty-string and empty-list fields; account for it in types and consumers.

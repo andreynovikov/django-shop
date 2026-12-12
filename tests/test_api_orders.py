@@ -20,7 +20,9 @@ from rest_framework.authtoken.models import Token
 from yookassa import Configuration
 from yookassa.domain.exceptions.bad_request_error import BadRequestError
 
-from sewingworld.api.orders import BASKET_EMPTY, BASKET_GONE, ORDER_FAILED, PAYMENT_FAILED, RESERVATION_CLOSED, RESERVATION_OUTCOME
+from sewingworld.api.orders import BASKET_EMPTY, BASKET_GONE, NOT_ORDERABLE_MANY, NOT_ORDERABLE_ONE, NOT_WHOLE_PACKS_MANY, \
+    NOT_WHOLE_PACKS_ONE, ORDER_FAILED, ORDER_IN_WORK, PAYMENT_FAILED, RESERVATION_CLOSED, RESERVATION_OUTCOME
+from sewingworld.api.shopping import PRODUCT_NOT_ORDERABLE
 from sewingworld.models import SiteProfile
 from shop.models import Basket, Contractor, Courier, Integration, Manufacturer, Order, PosTerminal, Product, ProductSet, Serial, ShopUser, \
     Stock, Store, Supplier
@@ -51,8 +53,8 @@ class Shop:
             self.addCleanup(patcher.stop)
         self.user = ShopUser.objects.create(phone=PHONE, name='Покупатель', phone_verified=True)
         self.client = signed_in(self.user)
-        self.machine = add_product(1, title='Janome 1225s', price=20000)
-        self.needles = add_product(2, title='Иглы', price=300)
+        self.machine = add_product(1, title='Janome 1225s', price=20000, sites=[self.site], enabled=True)
+        self.needles = add_product(2, title='Иглы', price=300, sites=[self.site], enabled=True)
 
     def order(self, **fields):
         fields.setdefault('user', self.user)
@@ -272,17 +274,76 @@ class CreateTests(Base):
             notice.apply_async.assert_called_once_with((order.id,), countdown=300)
 
     def test_checkout_uses_the_storefronts_integration(self):
-        source_site = Site.objects.get(domain='ozon.ru')
+        source_site = Site.objects.create(domain='aggregator.test', name='Aggregator')
         other_site = Site.objects.create(domain='other.test', name='Other storefront')
-        Integration.objects.create(name='A different integration', utm_source='ozon', source_site=source_site, target_site=other_site)
-        integration = Integration.objects.create(name='Ozon', utm_source='ozon', source_site=source_site, target_site=self.site)
-        Basket.objects.filter(pk=self.fill_basket()).update(utm_source='ozon')
+        Integration.objects.create(name='A different integration', utm_source='agg', source_site=source_site, target_site=other_site, enabled=True)
+        integration = Integration.objects.create(name='Aggregator', utm_source='agg', source_site=source_site, target_site=self.site, enabled=True)
+        Basket.objects.filter(pk=self.fill_basket()).update(utm_source='agg')
 
         response = self.client.post('/api/v0/orders/')
 
         self.assertEqual(response.status_code, 200, response.content)
         order = Order.objects.get(pk=response.json()['id'])
-        self.assertEqual((order.integration, order.site), (integration, self.site))
+        self.assertEqual((order.integration, order.site, order.utm_source), (integration, self.site, 'agg'))
+
+    def test_no_marketplace_or_disabled_integration_for_a_storefront_order(self):
+        """ A marketplace's order would go to its site, prices and 1C contractors, and stop the buyer's notices """
+        ozon = Integration.objects.create(name='Ozon', utm_source='ozon', source_site=Site.objects.get(domain='ozon.ru'),
+                                          target_site=self.site, enabled=True, uses_api=True, seller=self.seller)
+        Integration.objects.create(name='Disabled', utm_source='off', source_site=self.site, target_site=self.site)
+        for utm_source in (ozon.utm_source, 'off'):
+            with self.subTest(utm_source):
+                Basket.objects.filter(pk=self.fill_basket()).update(utm_source=utm_source)
+                response = self.client.post('/api/v0/orders/')
+                self.assertEqual(response.status_code, 200, response.content)
+                order = Order.objects.get(pk=response.json()['id'])
+                self.assertEqual((order.integration, order.site, order.payment, order.utm_source), (None, self.site, Order.PAYMENT_UNKNOWN, utm_source))
+                self.assertEqual(order.total, 40300)
+
+    def test_products_that_cannot_be_ordered_are_named(self):
+        basket = self.fill_basket()
+        Product.objects.filter(pk=1).update(enabled=False)
+        response = self.client.post('/api/v0/orders/', headers={'Idempotency-Key': str(basket)})
+        self.assertEqual((response.status_code, response.json()), (400, {'detail': NOT_ORDERABLE_ONE.format('«Janome 1225s»')}))
+        self.needles.sites.clear()
+        response = self.client.post('/api/v0/orders/')
+        self.assertEqual((response.status_code, response.json()), (400, {'detail': NOT_ORDERABLE_MANY.format('«Janome 1225s», «Иглы»')}))
+        self.assertFalse(Order.objects.exists())
+        self.assertTrue(Basket.objects.filter(pk=basket).exists())
+        for notice in self.notices.values():
+            notice.apply_async.assert_not_called()
+
+        # what the basket has left can be ordered
+        self.client.post(f'/api/v0/baskets/{basket}/remove/', {'product': 1}, format='json')
+        self.needles.sites.set([self.site])
+        self.assertEqual(self.client.post('/api/v0/orders/').status_code, 200)
+        self.assertEqual([item.product_id for item in Order.objects.get().items.all()], [2])
+
+    def test_parts_of_packs_on_a_wholesale_site(self):
+        """ The basket holds them from before the products were sold in packs """
+        SiteProfile.objects.filter(site=self.site).update(wholesale=True)
+        Product.objects.filter(pk__in=[1, 2]).update(ws_price=100)
+        basket = self.fill_basket()
+        Product.objects.filter(pk=1).update(ws_pack_only=True, pack_factor=5)
+        response = self.client.post('/api/v0/orders/')
+        self.assertEqual((response.status_code, response.json()), (400, {'detail': NOT_WHOLE_PACKS_ONE.format('«Janome 1225s», в упаковке 5 шт.')}))
+        Product.objects.filter(pk=2).update(ws_pack_only=True, pack_factor=10)
+        response = self.client.post('/api/v0/orders/')
+        self.assertEqual((response.status_code, response.json()), (400, {
+            'detail': NOT_WHOLE_PACKS_MANY.format('«Janome 1225s», в упаковке 5 шт.; «Иглы», в упаковке 10 шт.')}))
+        self.assertFalse(Order.objects.exists())
+
+        # the cart rounds them up to whole packs
+        self.client.post(f'/api/v0/baskets/{basket}/update/', {'product': 1, 'quantity': 2}, format='json')
+        self.client.post(f'/api/v0/baskets/{basket}/update/', {'product': 2, 'quantity': 1}, format='json')
+        self.assertEqual(self.client.post('/api/v0/orders/').status_code, 200)
+        self.assertEqual([(item.product_id, item.quantity) for item in Order.objects.get().items.all()], [(1, 5), (2, 10)])
+
+    def test_free_products_cannot_be_ordered(self):
+        self.fill_basket()
+        Product.objects.filter(pk=2).update(price=0)
+        response = self.client.post('/api/v0/orders/')
+        self.assertEqual((response.status_code, response.json()), (400, {'detail': NOT_ORDERABLE_ONE.format('«Иглы»')}))
 
     def test_retry_returns_original_order_and_leaves_new_basket_alone(self):
         key = str(self.fill_basket())
@@ -376,7 +437,7 @@ class SetOrderTests(Base):
 
     def order_set(self, parts, quantity=1, **fields):
         """ Orders the set of (product, quantity in a set) parts, returns (product, price, quantity, total, val_discount) of each line """
-        bundle = add_product(10, title='Набор', **fields)
+        bundle = add_product(10, title='Набор', sites=[self.site], enabled=True, **fields)
         for product, count in parts:
             ProductSet.objects.create(declaration=bundle, constituent=product, quantity=count)
         Product.objects.filter(pk=bundle.pk).update(**{name: fields[name] for name in ('price', 'ws_price') if name in fields})
@@ -397,7 +458,7 @@ class SetOrderTests(Base):
         self.assertEqual([(item.cost, item.price) for item in order.items.all()], [(540, 1080), (180, 720)])
 
     def test_part_given_away_with_the_set_keeps_its_zero_price(self):
-        bundle = add_product(10, title='Набор', price=600, recalculate_price=True)
+        bundle = add_product(10, title='Набор', price=600, recalculate_price=True, sites=[self.site], enabled=True)
         ProductSet.objects.create(declaration=bundle, constituent=add_product(11, price=600), quantity=1)
         ProductSet.objects.create(declaration=bundle, constituent=add_product(12, price=200), quantity=1, discount=100)
         basket = self.client.post('/api/v0/baskets/').json()['id']
@@ -412,7 +473,7 @@ class SetOrderTests(Base):
         The rest of the rounding that the last part takes would make the part given away cost less than nothing, and a
         receipt can't have such a line: the parts with room take it
         """
-        bundle = add_product(10, title='Набор', price=2000, val_discount=501, recalculate_price=True)
+        bundle = add_product(10, title='Набор', price=2000, val_discount=501, recalculate_price=True, sites=[self.site], enabled=True)
         ProductSet.objects.create(declaration=bundle, constituent=add_product(11, price=1000), quantity=1)
         ProductSet.objects.create(declaration=bundle, constituent=add_product(12, price=1000), quantity=1)
         ProductSet.objects.create(declaration=bundle, constituent=add_product(13, price=200), quantity=1, discount=100)
@@ -519,6 +580,116 @@ class PreorderTests(Base):
                 self.assertIn('product', response.json())
         self.assertFalse(Order.objects.exists())
         self.assertFalse(Basket.objects.exists())
+
+    def test_product_that_cannot_be_ordered(self):
+        add_product(3, sites=[self.site])  # disabled
+        add_product(4, enabled=True)  # on sale elsewhere
+        add_product(5, price=0, sites=[self.site], enabled=True)
+        for product in (3, 4, 5):
+            with self.subTest(product):
+                response = self.preorder({'product': product})
+                self.assertEqual((response.status_code, response.json()), (400, {'product': [PRODUCT_NOT_ORDERABLE]}))
+        self.assertFalse(Order.objects.exists())
+        self.assertFalse(Basket.objects.exists())
+
+    def test_wholesale_site_tells_no_dealer_price_of_another_sites_product(self):
+        SiteProfile.objects.filter(site=self.site).update(wholesale=True)
+        Product.objects.filter(pk__in=[1, 2]).update(ws_price=700)
+        self.needles.sites.clear()
+        self.assertEqual(self.preorder({'product': 2}).status_code, 400)
+        response = self.preorder({'product': 1})
+        self.assertEqual((response.status_code, response.json()['total']), (200, 700))
+
+    def test_failure_leaves_no_order_or_basket(self):
+        with mock.patch.object(Basket, 'delete', side_effect=RuntimeError('Delete failed')):
+            self.client.raise_request_exception = False
+            response = self.preorder({'product': 1})
+        self.assertEqual(response.status_code, 500)
+        self.assertFalse(Order.objects.exists())
+        self.assertFalse(Basket.objects.exists())
+        # nor does it leave the session two baskets, one of which checkout couldn't tell from the other
+        basket = self.client.post('/api/v0/baskets/').json()['id']
+        self.client.post(f'/api/v0/baskets/{basket}/add/', {'product': 2}, format='json')
+        self.assertEqual(self.client.post('/api/v0/orders/').status_code, 200)
+
+
+class UpdateTests(Base):
+    """ The buyer adds their details to an order just placed, see the storefronts' order confirmation page """
+    DETAILS = {'name': 'Иван', 'email': 'ivan@example.com', 'address': 'Москва, Тверская, 1', 'comment': 'Позвоните заранее'}
+
+    def setUp(self):
+        super().setUp()
+        self.publish = mock.patch('sewingworld.notifications.publish').start()
+        self.link = mock.patch('sewingworld.api.users.send_email_confirmation').start()
+        self.addCleanup(mock.patch.stopall)
+
+    def update(self, order, method='put', **body):
+        return getattr(self.client, method)(f'/api/v0/orders/{order.pk}/', body or self.DETAILS, format='json')
+
+    def test_new_order_takes_the_details(self):
+        order = self.order()
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.update(order)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual({name: response.json()[name] for name in self.DETAILS}, self.DETAILS)
+        order.refresh_from_db()
+        self.assertEqual({name: getattr(order, name) for name in self.DETAILS}, self.DETAILS)
+        # the change is in the order's history, by the buyer
+        entry = LogEntry.objects.get(object_id=str(order.pk))
+        self.assertEqual(entry.user, self.user)
+        self.assertIn('Позвоните заранее', entry.change_message)
+        # the typed address is the buyer's to confirm, as before
+        self.user.refresh_from_db()
+        self.assertEqual((self.user.email, self.user.email_verified), ('ivan@example.com', False))
+        self.link.delay.assert_called_once()
+
+    def test_only_the_fields_given(self):
+        order = self.order(name='Пётр', comment='Было')
+        Order.objects.filter(pk=order.pk).update(manager_comment='Менеджер')
+        self.assertEqual(self.update(order, 'patch', comment='Стало').status_code, 200)
+        order.refresh_from_db()
+        self.assertEqual((order.name, order.comment, order.manager_comment), ('Пётр', 'Стало', 'Менеджер'))
+
+    def test_order_in_work_is_kept(self):
+        for status in (Order.STATUS_ACCEPTED, Order.STATUS_COLLECTING, Order.STATUS_DONE, Order.STATUS_CANCELED):
+            with self.subTest(status):
+                order = self.order(status=status, comment='Было')
+                response = self.update(order)
+                self.assertEqual((response.status_code, response.json()), (409, {'detail': ORDER_IN_WORK}))
+                order.refresh_from_db()
+                self.assertEqual((order.name, order.comment), ('', 'Было'))
+        self.assertFalse(LogEntry.objects.exists())
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.email, '')
+        self.link.delay.assert_not_called()
+
+    def test_invalid_details(self):
+        order = self.order()
+        response = self.update(order, email='not an address')
+        self.assertEqual((response.status_code, list(response.json())), (400, ['email']))
+        order.refresh_from_db()
+        self.assertEqual(order.email, '')
+
+    def test_order_of_another_user(self):
+        order = self.order(user=ShopUser.objects.create(phone='+79160000000'))
+        for target in (order, SimpleNamespace(pk=999), SimpleNamespace(pk='x'), SimpleNamespace(pk='²')):
+            with self.subTest(target.pk):
+                self.assertEqual(self.update(target).status_code, 404)
+        order.refresh_from_db()
+        self.assertEqual(order.comment, '')
+
+    def test_takes_the_lock_of_a_staff_page(self):
+        order = self.order()
+        manager = ShopUser.objects.create(phone='+79990000001', name='Анна', is_staff=True)
+        token = uuid.uuid4()
+        Order.objects.filter(pk=order.pk).update(owner=manager, lock_token=token, locked_until=timezone.now() + timezone.timedelta(minutes=3))
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(self.update(order).status_code, 200)
+        order.refresh_from_db()
+        self.assertEqual((order.comment, order.owner, order.lock_token), ('Позвоните заранее', None, None))
+        notices = [call.args for call in self.publish.call_args_list]
+        self.assertTrue(any(data.get('token') == str(token) and 'покупателем' in data.get('message', '')
+                            for _, data in notices), notices)
 
 
 class Assistant(Base):
@@ -805,7 +976,7 @@ class ReservationsTests(Assistant):
 
     def test_only_reservations_of_own_stores(self):
         stranger = self.add_store('Мира, 4', self.supplier)
-        for order in (self.reserved(store=stranger), self.order(status=Order.STATUS_RESERVED), 999, 'x'):
+        for order in (self.reserved(store=stranger), self.order(status=Order.STATUS_RESERVED), 999, 'x', '²'):
             with self.subTest(order):
                 self.assertEqual(self.close(order).status_code, 404)
         self.assertFalse(Order.objects.exclude(status=Order.STATUS_RESERVED).exists())

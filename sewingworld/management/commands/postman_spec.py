@@ -69,8 +69,8 @@ SIDE_EFFECTS = {
     ('post', '/users/confirm-email/'): "marks the account's email as confirmed.",
     ('post', '/orders/'): 'registers a real order from the session basket: managers are notified, '
                           'and the customer gets SMS and mail in 5 minutes.',
-    ('put', '/orders/{id}/'): 'changes a real order.',
-    ('patch', '/orders/{id}/'): 'changes a real order.',
+    ('put', '/orders/{id}/'): "changes a real order, the tester's own while it is new (others answer 409 or 404).",
+    ('patch', '/orders/{id}/'): "changes a real order, the tester's own while it is new (others answer 409 or 404).",
     ('post', '/orders/preorder/'): 'registers a real order (a stock arrival request) for the product.',
     ('post', '/orders/reserve/'): "reserves the product of the store assistant's store in a real order of the customer's "
                                   'account, created for a new phone; managers are notified, and the customer gets an SMS.',
@@ -108,7 +108,6 @@ BODY_EXAMPLES = {
     ('post', '/users/'): {'phone': '{{phone}}', 'name': '', 'email': ''},
     ('patch', '/users/{id}/'): {'name': ''},
     ('post', '/users/confirm-email/'): {'token': ''},
-    ('post', '/baskets/'): {},
     ('post', '/baskets/{id}/add/'): {'product': '{{productId}}', 'quantity': 1},
     ('post', '/baskets/{id}/remove/'): {'product': '{{productId}}'},
     ('post', '/baskets/{id}/update/'): {'product': '{{productId}}', 'quantity': 2},

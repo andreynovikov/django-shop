@@ -11,7 +11,7 @@ from django.db import models
 from django.utils import timezone
 from django.utils.functional import cached_property
 
-from . import Product, ShopUser, ShopUserManager
+from . import Product, ShopUser
 
 __all__ = [
     'Basket', 'BasketItem', 'Favorites'
@@ -22,9 +22,11 @@ class Basket(models.Model):
     session = models.ForeignKey(Session, null=True, on_delete=models.SET_NULL)
     site = models.ForeignKey(Site, on_delete=models.PROTECT)
     created = models.DateTimeField(auto_now_add=True)
-    # For the discount of the account with this phone (see user_discount) and for the abandoned basket notice
+    # The customer's phone for the abandoned basket notice. The API no longer takes it: it gave the discount of the
+    # account with that phone.
     phone = models.CharField(max_length=30, blank=True)
-    # Where the customer came from: the order takes the integration of the site with this utm_source
+    # Where the customer came from, from the link in an abandoned basket notice or an integration's order: a storefront
+    # order takes the site's enabled integration with this utm_source that doesn't use the API, see Order.register()
     utm_source = models.CharField(max_length=20, blank=True)
     # Made for the customer rather than by them: by an integration, a preorder or the link in an abandoned basket
     # notice. It gets no abandoned basket notice.
@@ -148,26 +150,14 @@ class Basket(models.Model):
     @cached_property
     def user_discount(self):
         """
-        The bigger of the session's promo discount and the personal discount of the session's user or, failing that,
-        of the account with the basket's phone
+        The bigger of the session's promo discount and the personal discount of the session's user. Only a signed-in
+        customer gets their own: a phone given with the basket proves nothing.
         """
-        # if session contains valid user, get his discount
         session_data = self.session.get_decoded()
         discount = session_data.get('discount', 0)
         uid = session_data.get('_auth_user_id')
         try:
             user = ShopUser.objects.get(id=uid)
-            if user.discount > discount:
-                return user.discount
-        except ShopUser.DoesNotExist:
-            pass
-        # if no user data available return session discount
-        if not self.phone:
-            return discount
-        norm_phone = ShopUserManager.normalize_phone(self.phone)
-        # if there is a user with such phone get his discount
-        try:
-            user = ShopUser.objects.get(phone=norm_phone)
             if user.discount > discount:
                 return user.discount
         except ShopUser.DoesNotExist:

@@ -9,6 +9,8 @@ from django.core.cache import cache
 from django.db import connection
 from django.test import TestCase, TransactionTestCase, override_settings
 
+from sewingworld.api.shopping import PRODUCT_NOT_ORDERABLE
+from sewingworld.models import SiteProfile
 from sewingworld.serializers.shopping import PRODUCT_NOT_FOUND
 from shop.models import Basket, BasketItem, Favorites, Product, ProductKind, ProductPrice, ShopUser
 
@@ -20,8 +22,8 @@ class Base(TestCase):
     def setUp(self):
         add_storefront_key()
         self.site = Site.objects.get_current()
-        add_product(1, price=1000)
-        add_product(2, price=300)
+        add_product(1, price=1000, sites=[self.site], enabled=True)
+        add_product(2, price=300, sites=[self.site], enabled=True)
         self.client = StorefrontClient()
 
 
@@ -47,11 +49,26 @@ class BasketTests(Base):
         self.assertEqual([basket['id'] for basket in self.client.get('/api/v0/baskets/').json()], [self.basket])
         self.assertNotEqual(StorefrontClient().post('/api/v0/baskets/').json()['id'], self.basket)
 
-    def test_created_with_data(self):
-        response = self.client.post('/api/v0/baskets/', {'phone': '+79161234567', 'utm_source': 'email'}, format='json')
-        self.assertEqual(response.status_code, 201)
+    def test_phone_and_source_are_not_the_visitors(self):
+        """ The phone gave the discount of its account, and utm_source can name an integration """
+        response = self.client.post('/api/v0/baskets/', {'phone': '+79161234567', 'utm_source': 'ozon'}, format='json')
+        self.assertEqual((response.status_code, response.json()['phone'], response.json()['utm_source']), (201, '', ''))
         basket = Basket.objects.get()
-        self.assertEqual((basket.id, basket.phone, basket.utm_source), (self.basket, '+79161234567', 'email'))
+        self.assertEqual((basket.id, basket.phone, basket.utm_source), (self.basket, '', ''))
+
+    def test_no_discount_of_the_account_with_the_baskets_phone(self):
+        ShopUser.objects.create(phone='+79161234567', discount=10)
+        Basket.objects.filter(pk=self.basket).update(phone='+79161234567')
+        self.post('add', product=1)
+        [item] = self.client.get(f'/api/v0/baskets/{self.basket}/').json()['items']
+        self.assertEqual((item['discount'], item['cost']), (0, 1000))
+
+    def test_discount_of_the_signed_in_customer(self):
+        client = signed_in(ShopUser.objects.create(phone='+79161234567', discount=10))
+        basket = client.post('/api/v0/baskets/').json()['id']
+        client.post(f'/api/v0/baskets/{basket}/add/', {'product': 1}, format='json')
+        [item] = client.get(f'/api/v0/baskets/{basket}/').json()['items']
+        self.assertEqual((item['discount'], item['cost']), (100, 900))
 
     def test_add(self):
         self.assertEqual(self.post('add', product=1, quantity=2).status_code, 204)
@@ -95,7 +112,7 @@ class BasketTests(Base):
         self.post('add', product=1)
         few = queries()
         for pk in range(10, 15):
-            add_product(pk)
+            add_product(pk, sites=[self.site], enabled=True)
             self.post('add', product=pk)
         ProductPrice.objects.bulk_create(ProductPrice(product_id=pk, site=self.site, price=900, cur_price=900) for pk in (1, 10))
         self.assertEqual(queries(), few)
@@ -124,6 +141,76 @@ class BasketTests(Base):
             with self.subTest(action):
                 response = self.post(action, product=999)
                 self.assertEqual((response.status_code, response.json()), (400, {'product': [PRODUCT_NOT_FOUND]}))
+
+    def test_products_that_cannot_be_ordered(self):
+        add_product(3, sites=[self.site])  # disabled
+        add_product(4, enabled=True)  # on sale elsewhere
+        add_product(5, price=0, sites=[self.site], enabled=True)
+        add_product(6, sites=[self.site], enabled=True, pct_discount=100, max_discount=100)
+        add_product(7, sites=[self.site], enabled=True)
+        ProductPrice.objects.bulk_create([ProductPrice(product_id=7, site=self.site, price=500, cur_price=500, val_discount=500)])
+        for product in range(3, 8):
+            for action, body in (('add', {}), ('add', {'quantity': 2}), ('update', {'quantity': 2}), ('update', {})):
+                with self.subTest(product=product, action=action, body=body):
+                    response = self.post(action, product=product, **body)
+                    self.assertEqual((response.status_code, response.json()), (400, {'product': [PRODUCT_NOT_ORDERABLE]}))
+        self.assertEqual(self.items(), {})
+
+    def test_wholesale_product_without_a_dealer_price(self):
+        """ The site's price record without a price of its own: the site's cost falls back to the retail price """
+        SiteProfile.objects.filter(site=self.site).update(wholesale=True)
+        Product.objects.filter(pk=2).update(ws_price=100)
+        ProductPrice.objects.bulk_create([ProductPrice(product_id=1, site=self.site, price=0, cur_price=0)])
+        response = self.post('add', product=1)
+        self.assertEqual((response.status_code, response.json()), (400, {'product': [PRODUCT_NOT_ORDERABLE]}))
+        self.assertEqual(self.post('add', product=2).status_code, 204)
+
+    def test_item_taken_off_sale_can_still_change_and_go(self):
+        """ Checkout names it; the cart must not get stuck on it meanwhile """
+        self.post('add', product=1, quantity=2)
+        self.post('add', product=2)
+        Product.objects.filter(pk__in=[1, 2]).update(enabled=False)
+        self.assertEqual(self.post('add', product=1).status_code, 400)
+        self.assertEqual(self.post('update', product=1, quantity=5).status_code, 204)
+        self.assertEqual(self.post('update', product=1).status_code, 204)
+        self.assertEqual(self.items(), {1: 5, 2: 1})
+        self.assertEqual(self.post('update', product=1, quantity=0).status_code, 204)
+        self.assertEqual(self.post('remove', product=2).status_code, 204)
+        self.assertIsNone(self.items())
+
+    def test_whole_packs_on_a_wholesale_site(self):
+        SiteProfile.objects.filter(site=self.site).update(wholesale=True)
+        Product.objects.filter(pk=1).update(ws_price=500, ws_pack_only=True, pack_factor=6)
+        Product.objects.filter(pk=2).update(ws_price=100)
+        add_product(3, sites=[self.site], enabled=True, ws_price=100, ws_pack_only=True, pack_factor=4)
+        add_product(4, sites=[self.site], enabled=True, ws_price=100, ws_pack_only=True, pack_factor=0)
+        add_product(5, sites=[self.site], enabled=True, ws_price=100, ws_pack_only=True, pack_factor=-2)
+        self.post('add', product=1)
+        self.post('add', product=2, quantity=3)
+        self.post('update', product=3)
+        self.post('add', product=4, quantity=3)
+        self.post('add', product=5, quantity=3)
+        self.assertEqual(self.items(), {1: 6, 2: 3, 3: 4, 4: 3, 5: 3})
+        self.post('add', product=1)
+        self.post('update', product=3, quantity=5)
+        self.assertEqual(self.items(), {1: 12, 2: 3, 3: 8, 4: 3, 5: 3})
+        self.post('update', product=1, quantity=13)
+        self.assertEqual(self.items()[1], 18)
+        self.post('add', product=1, quantity=32767)
+        self.assertEqual(self.items()[1], 32766)  # the largest whole number of packs
+        # the cart steps by the pack it is told
+        packs = {item['product']['id']: item['product']['pack'] for item in self.client.get(f'/api/v0/baskets/{self.basket}/').json()['items']}
+        self.assertEqual(packs, {1: 6, 2: 1, 3: 4, 4: 1, 5: 1})
+        self.post('update', product=1, quantity=0)
+        self.assertNotIn(1, self.items())
+
+    def test_packs_only_on_a_wholesale_site(self):
+        Product.objects.filter(pk=1).update(ws_price=500, ws_pack_only=True, pack_factor=6)
+        self.post('add', product=1)
+        self.post('update', product=1, quantity=7)
+        self.assertEqual(self.items(), {1: 7})
+        [item] = self.client.get(f'/api/v0/baskets/{self.basket}/').json()['items']
+        self.assertEqual(item['product']['pack'], 1)
 
     def test_basket_of_another_session(self):
         other = StorefrontClient()
@@ -157,7 +244,7 @@ class BasketRaceTests(TransactionTestCase):
 
     def setUp(self):
         add_storefront_key()
-        add_product(1)
+        add_product(1, sites=[Site.objects.get_current()], enabled=True)
         self.client = StorefrontClient()
         self.client.post('/api/v0/baskets/', format='json')  # starts the session
 

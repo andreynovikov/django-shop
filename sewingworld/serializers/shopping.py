@@ -19,11 +19,12 @@ class BasketItemProductSerializer(NonNullModelSerializer):
     price = serializers.SerializerMethodField()
     cost = serializers.SerializerMethodField()
     instock = serializers.SerializerMethodField()
+    pack = serializers.SerializerMethodField(help_text='How many the basket takes at a time: its quantity is whole packs of it')
 
     class Meta:
         model = Product
         fields = ('id', 'code', 'title', 'whatis', 'partnumber', 'article',
-                  'ws_pack_only', 'pack_factor', 'price', 'cost', 'instock', 'image')
+                  'ws_pack_only', 'pack_factor', 'pack', 'price', 'cost', 'instock', 'image')
 
     def get_price(self, obj) -> float:
         request = self.context.get('request')
@@ -35,6 +36,9 @@ class BasketItemProductSerializer(NonNullModelSerializer):
 
     def get_instock(self, obj) -> int:
         return public_stock(obj.instock)
+
+    def get_pack(self, obj) -> int:
+        return obj.pack(self.context.get('request').site)
 
 
 class BasketItemSerializer(serializers.ModelSerializer):
@@ -57,6 +61,9 @@ class BasketSerializer(serializers.ModelSerializer):
     class Meta:
         model = Basket
         exclude = ('created', 'secondary', 'session', 'site')
+        # The phone gave the discount of its account, and utm_source can name an integration: the visitor sets neither,
+        # see BasketViewSet.restore() for utm_source
+        read_only_fields = ('phone', 'utm_source')
 
     def create(self, validated_data):
         request = self.context.get('request')
@@ -64,9 +71,6 @@ class BasketSerializer(serializers.ModelSerializer):
         request.session.modified = True
         with transaction.atomic():
             basket, created = Basket.get_or_create_for_session(request.site, request.session.session_key)
-            for name, value in validated_data.items():
-                setattr(basket, name, value)
-            basket.save()
         return basket
 
 

@@ -6,13 +6,13 @@ from django.db.models import Prefetch
 
 from rest_framework import viewsets, serializers, status
 from rest_framework.decorators import action
-from rest_framework.exceptions import MethodNotAllowed
+from rest_framework.exceptions import MethodNotAllowed, ValidationError
 from rest_framework.response import Response
 
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema, extend_schema_view, inline_serializer, OpenApiParameter, OpenApiResponse
 
-from shop.models import Product, Basket, BasketItem, Favorites
+from shop.models import Product, Basket, BasketItem, Favorites, Integration
 
 from sewingworld.serializers.common import validation_error_serializer
 from sewingworld.serializers.shopping import BasketSerializer, BasketItemActionSerializer, FavoritesSerializer, \
@@ -26,6 +26,8 @@ COMPARISON_ERRORS = validation_error_serializer(ComparisonSerializer)
 FAVORITE_ERRORS = validation_error_serializer(FavoritesSerializer)
 
 BAD_BASKET_LINK = 'Ссылка недействительна'
+# A product that is disabled, not on sale on the site or free, see Product.orderable(); checkout names them
+PRODUCT_NOT_ORDERABLE = 'Товар снят с продажи'
 
 BASKET_ITEM_ACTIONS = ('add_item', 'remove_item', 'update_item')
 MAX_QUANTITY = 32767  # the range of BasketItem.quantity, a PositiveSmallIntegerField
@@ -70,19 +72,22 @@ class BasketViewSet(viewsets.ModelViewSet):
         """
         Fills a basket for the session from the link in the abandoned basket notice, which the storefront's page
         at the link's path sends here. A session that has a basket keeps it. The new basket is marked secondary,
-        so it gets no notice of its own.
+        so it gets no notice of its own. Products that can no longer be ordered on the site are left out, and so is a
+        utm_source that names one of the site's integrations: the visitor's link chooses none for the order.
         """
         data = request.data if isinstance(request.data, dict) else {}
         contents = Basket.parse_link_contents(str(data.get('contents', '')))
-        products = list(Product.objects.filter(pk__in=contents))
+        products = Product.orderable(Product.objects.filter(pk__in=contents), request.site)
         if products:
             ensure_session(request)
             with transaction.atomic():
                 basket, created = Basket.get_or_create_for_session(request.site, request.session.session_key)
                 if created:
                     for product in products:
-                        basket.items.create(product=product, quantity=contents[product.id])
-                    basket.utm_source = re.sub(r'(?a)[^\w]', '_', str(data.get('utm_source', '')))[:20]  # ASCII only
+                        basket.items.create(product=product, quantity=product.whole_packs(contents[product.id], request.site, MAX_QUANTITY))
+                    utm_source = re.sub(r'(?a)[^\w]', '_', str(data.get('utm_source', '')))[:20]  # ASCII only
+                    if not Integration.objects.filter(target_site=request.site, utm_source=utm_source).exists():
+                        basket.utm_source = utm_source
                     basket.secondary = True
                     basket.save()
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -123,14 +128,22 @@ class BasketViewSet(viewsets.ModelViewSet):
     )
     @action(detail=True, methods=['post'], url_path='add')
     def add_item(self, request, pk=None):
+        """
+        Adds the quantity, 1 by default, of a product that can be ordered on the site. On a wholesale site a
+        pack-only product comes in whole packs.
+        """
         with transaction.atomic():
             basket = self.get_object()
             serializer = BasketItemActionSerializer(data=request.data)
             serializer.is_valid(raise_exception=True)
+            product = serializer.validated_data['product']
+            if not Product.orderable(Product.objects.filter(pk=product.pk), request.site):
+                raise ValidationError({'product': [PRODUCT_NOT_ORDERABLE]})
             quantity = serializer.validated_data.get('quantity', 1)
-            item, created = basket.items.get_or_create(product=serializer.validated_data['product'], defaults={'quantity': quantity})
+            item, created = basket.items.get_or_create(product=product, defaults={
+                'quantity': product.whole_packs(quantity, request.site, MAX_QUANTITY)})
             if not created:
-                item.quantity = min(item.quantity + quantity, MAX_QUANTITY)
+                item.quantity = product.whole_packs(item.quantity + quantity, request.site, MAX_QUANTITY)
                 item.save()
             basket.save()
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -167,16 +180,26 @@ class BasketViewSet(viewsets.ModelViewSet):
     )
     @action(detail=True, methods=['post'], url_path='update')
     def update_item(self, request, pk=None):
+        """
+        Sets the quantity of a product, which 0 takes out; without one, a product not in the basket comes in once. A
+        product new to the basket must be one that can be ordered on the site; one already there can still be changed,
+        and checkout tells which have to go. On a wholesale site a pack-only product comes in whole packs.
+        """
         with transaction.atomic():
             basket = self.get_object()
             serializer = BasketItemActionSerializer(data=request.data)
             serializer.is_valid(raise_exception=True)
             product = serializer.validated_data['product']
             quantity = serializer.validated_data.get('quantity')
-            if quantity is None:
-                basket.items.get_or_create(product=product)
-            elif quantity > 0:
-                basket.items.update_or_create(product=product, defaults={'quantity': quantity})
+            if quantity is None or quantity > 0:
+                item = basket.items.filter(product=product).first()
+                if item is None and not Product.orderable(Product.objects.filter(pk=product.pk), request.site):
+                    raise ValidationError({'product': [PRODUCT_NOT_ORDERABLE]})
+                if item is None:
+                    basket.items.create(product=product, quantity=product.whole_packs(quantity or 1, request.site, MAX_QUANTITY))
+                elif quantity is not None:
+                    item.quantity = product.whole_packs(quantity, request.site, MAX_QUANTITY)
+                    item.save()
             else:
                 basket.items.filter(product=product).delete()
             if not basket.items.exists():

@@ -29,7 +29,7 @@ from integrations.yookassa.payments import PaymentFailed, PaymentRefused, awaiti
 from constance import config
 
 from shop import order_lock
-from shop.models import Basket, Contractor, Order, OrderItem, PosTerminal, ShopUser, Serial, Stock
+from shop.models import Basket, Contractor, Order, OrderItem, PosTerminal, Product, ShopUser, Serial, Stock
 from shop.tasks import metrika
 from shop.tasks.user_interaction import notify_user_order_new_sms, notify_user_order_new_mail
 from shop.tasks.workflow import RESERVATION_EXPIRED_ALERT, update_order, without_alert, write_order
@@ -41,6 +41,7 @@ from sewingworld.serializers.orders import OrderListSerializer, OrderSerializer,
 
 from .common import FORBIDDEN, NOT_FOUND, READ_ORDERS, STORE_ASSISTANT, StandardResultsSetPagination, assisted_stores, \
     holds_api_permission, id_params, reads_all
+from .shopping import MAX_QUANTITY, PRODUCT_NOT_ORDERABLE
 from .users import queue_email_confirmation
 
 logger = logging.getLogger("django")
@@ -55,6 +56,14 @@ RESERVABLE_ERRORS = validation_error_serializer(ReservableSerializer)
 BASKET_GONE = 'Корзина пуста или заказ по ней уже оформлен'
 BASKET_EMPTY = 'Корзина пуста'
 ORDER_FAILED = 'Не удалось оформить заказ, попробуйте ещё раз через несколько минут'
+# What the buyer is told when the basket holds products that can't be ordered, with their titles
+NOT_ORDERABLE_ONE = 'Товар снят с продажи, удалите его из корзины: {}'
+NOT_ORDERABLE_MANY = 'Товары сняты с продажи, удалите их из корзины: {}'
+# ... and when it holds parts of packs, with their titles and packs
+NOT_WHOLE_PACKS_ONE = 'Товар продаётся только целыми упаковками, исправьте количество: {}'
+NOT_WHOLE_PACKS_MANY = 'Товары продаются только целыми упаковками, исправьте количество: {}'
+# What the buyer is told who changes an order that managers have taken up
+ORDER_IN_WORK = 'Заказ уже в работе, изменить его может только менеджер'
 PAYMENT_FAILED = 'Не удалось перейти к оплате, попробуйте ещё раз через несколько минут'
 # What a store assistant is told when closing a reservation fails, see OrderViewSet.reservation()
 RESERVATION_CLOSED = 'Резерв уже снят'
@@ -136,6 +145,31 @@ def bill_images(seller):
     }
 
 
+def checkout_refusal(basket, site):
+    """
+    Why the basket can't be ordered on the site, or None: products that can no longer be ordered there
+    (Product.orderable()), or, on a wholesale site, parts of packs (Product.whole_packs()), which an item holds from
+    before its product was sold in packs or its pack grew
+    """
+    items = list(basket.items.select_related('product'))
+    orderable = {product.pk for product in Product.orderable(Product.objects.filter(pk__in=[item.product_id for item in items]), site)}
+    refused = [f'«{item.product.title}»' for item in items if item.product_id not in orderable]
+    if refused:
+        return (NOT_ORDERABLE_ONE if len(refused) == 1 else NOT_ORDERABLE_MANY).format(', '.join(refused))
+    parts = [f'«{item.product.title}», в упаковке {max(1, item.product.pack_factor)} шт.' for item in items
+             if item.quantity != item.product.whole_packs(item.quantity, site, MAX_QUANTITY)]
+    if parts:
+        return (NOT_WHOLE_PACKS_ONE if len(parts) == 1 else NOT_WHOLE_PACKS_MANY).format('; '.join(parts))
+    return None
+
+
+def order_id(pk):
+    """ The order id in the URL, or 404: int() takes other digits too, such as '²', and fails on some """
+    if not re.fullmatch(r'[0-9]{1,18}', str(pk)):
+        raise NotFound()
+    return int(pk)
+
+
 def notify_new_order(order_id):
     # Give the buyer five minutes to fill out the order details.
     try:
@@ -173,7 +207,14 @@ def adopt_order_email(request, view, order):
         description='An order of the caller\'s, or any order, whole (OrderFull), for the holder of the api_read_orders permission.',
         responses={200: ORDER, 403: FORBIDDEN, 404: NOT_FOUND}
     ),
-    update=extend_schema(responses={200: OrderSerializer, 400: ORDER_ERRORS, 403: FORBIDDEN, 404: NOT_FOUND}),
+    update=extend_schema(responses={
+        200: OrderSerializer, 400: ORDER_ERRORS, 403: FORBIDDEN, 404: NOT_FOUND,
+        409: OpenApiResponse(ErrorDetailSerializer, description='The order is no longer new: only managers change it'),
+    }),
+    partial_update=extend_schema(responses={
+        200: OrderSerializer, 400: ORDER_ERRORS, 403: FORBIDDEN, 404: NOT_FOUND,
+        409: OpenApiResponse(ErrorDetailSerializer, description='The order is no longer new: only managers change it'),
+    }),
 )
 class OrderViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]
@@ -229,7 +270,9 @@ class OrderViewSet(viewsets.ModelViewSet):
         )],
         responses={
             200: OrderSerializer,
-            400: OpenApiResponse(ErrorDetailSerializer, description='Invalid idempotency key, no basket, an empty basket, or failed to register the order'),
+            400: OpenApiResponse(ErrorDetailSerializer, description='Invalid idempotency key, no basket, an empty basket, products '
+                                                                    'that can no longer be ordered or parts of packs, or failed to '
+                                                                    'register the order'),
             403: FORBIDDEN,
             500: OpenApiResponse(ErrorDetailSerializer, description='Failed to register the order. Retry with the same key.'),
         },
@@ -263,6 +306,9 @@ class OrderViewSet(viewsets.ModelViewSet):
 
                 if basket.quantity == 0:
                     return Response({'detail': BASKET_EMPTY}, status=status.HTTP_400_BAD_REQUEST)
+                refusal = checkout_refusal(basket, request.site)
+                if refusal:
+                    return Response({'detail': refusal}, status=status.HTTP_400_BAD_REQUEST)
 
                 # Keep the storefront site in the key because an integration can override the order's site.
                 order = Order.register(basket, site=request.site, basket_checkout_key=f'{request.site.pk}:{basket.pk}',
@@ -279,10 +325,22 @@ class OrderViewSet(viewsets.ModelViewSet):
         return Response(OrderSerializer(order, context=self.get_serializer_context()).data)
 
     def update(self, request, *args, **kwargs):
-        super().update(request, *args, **kwargs)
-        instance = self.get_object()
-        adopt_order_email(request, self, instance)
-        return Response(OrderSerializer(instance, context=self.get_serializer_context()).data)
+        """
+        The buyer's name, email, address and comment for a new order of theirs. Once managers take it up, only they
+        change it. The change goes into the order's history, and a manager's page holding the order loses it.
+        """
+        serializer = OrderActionSerializer(data=request.data, partial=kwargs.get('partial', False))
+        serializer.is_valid(raise_exception=True)
+        pk = order_id(kwargs.get(self.lookup_field))
+        with transaction.atomic():
+            order = order_lock.locked_order(pk, user=request.user)  # another's order stays unlocked
+            if order is None:
+                raise NotFound()
+            if order.status != Order.STATUS_NEW:
+                return Response({'detail': ORDER_IN_WORK}, status=status.HTTP_409_CONFLICT)
+            write_order(order, serializer.validated_data, {}, request.user, 'покупателем')
+        adopt_order_email(request, self, order)
+        return Response(OrderSerializer(order, context=self.get_serializer_context()).data)
 
     def destroy(self, request, *args, **kwargs):
         raise MethodNotAllowed(request.method)
@@ -298,22 +356,23 @@ class OrderViewSet(viewsets.ModelViewSet):
     )
     @action(detail=False, methods=['post'])
     def preorder(self, request):
-        # A request to be told when the product arrives: an order of one item, registered from a basket of its own
+        """
+        A request to be told when a product that can be ordered on the site arrives: an order of one item, registered
+        from a basket of its own, which goes with it or, on failure, with all the rest
+        """
         serializer = PreorderSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         product = serializer.validated_data['product']
-        request.session.save()  # ensure session is persisted
+        if not Product.orderable(Product.objects.filter(pk=product.pk), request.site):
+            raise ValidationError({'product': [PRODUCT_NOT_ORDERABLE]})
+        # the session row is saved outside the transaction: its middleware updates it after the response
+        request.session.save()
         request.session.modified = True
-        basket = Basket.objects.create(site=request.site, session_id=request.session.session_key, secondary=True)
-        item = basket.items.create(product=product, quantity=1)
-        item.save()
-        basket.save()
-        kwargs = {
-            'site': request.site,
-            'comment': 'Запрос о поступлении'
-        }
-        order = Order.register(basket, **kwargs)
-        basket.delete()
+        with transaction.atomic():
+            basket = Basket.objects.create(site=request.site, session_id=request.session.session_key, secondary=True)
+            basket.items.create(product=product, quantity=1)
+            order = Order.register(basket, site=request.site, comment='Запрос о поступлении')
+            basket.delete()
         return Response(OrderSerializer(order, context=self.get_serializer_context()).data)
 
     @extend_schema(
@@ -444,10 +503,9 @@ class OrderViewSet(viewsets.ModelViewSet):
         if not serializer.is_valid():
             return Response({'detail': RESERVATION_OUTCOME}, status=status.HTTP_400_BAD_REQUEST)
         new_status, comment = RESERVATION_OUTCOMES[serializer.validated_data['status']]
-        if not str(pk).isdigit():
-            raise NotFound()
+        pk = order_id(pk)
         with transaction.atomic():
-            order = order_lock.locked_order(int(pk))
+            order = order_lock.locked_order(pk)
             if order is None or order.store_id is None or not assisted_stores(request.user).filter(pk=order.store_id).exists():
                 raise NotFound()
             if order.status != Order.STATUS_RESERVED:
