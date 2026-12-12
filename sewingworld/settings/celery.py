@@ -5,6 +5,7 @@ CELERY_TASK_DEFAULT_QUEUE = 'default'
 # import1c, which goes to the queue of the update_1c_stocks that downloaded its file.
 _TASK_QUEUES = {
     'priority': [
+        'integrations.yookassa.tasks.record_payment',
         'shop.tasks.notify_alerts',
         'shop.tasks.notify_health',
         'shop.tasks.notify_manager',

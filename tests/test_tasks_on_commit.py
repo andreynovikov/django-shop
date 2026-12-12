@@ -11,7 +11,8 @@ from django.test import TestCase
 
 from sewingworld.models import SiteProfile
 from integrations.ym.tasks import notify_order_status
-from shop.models import Box, Integration, Order, ShopUser
+from integrations.yookassa.tasks import notify_unpayable
+from shop.models import Box, Contractor, Integration, Order, ShopUser
 from shop.tasks import admin, metrika, user_interaction
 from shop.tasks.admin import notify_manager_sms
 from shop.tasks.user_interaction import notify_user_order_collected
@@ -80,6 +81,57 @@ class OrderStatusTests(TestCase):
                 order.save()
                 delay.assert_not_called()
             delay.assert_called_once_with(order.id)
+
+    def test_payment_checked_once_the_items_are_saved(self):
+        """
+        A collected order to be paid by card or credit: whether it can be paid online is checked once its items are
+        saved, after the order (integrations.yookassa.tasks.notify_unpayable)
+        """
+        for name, fields, checked in (
+            ('card', {'payment': Order.PAYMENT_CARD}, True),
+            ('credit', {'payment': Order.PAYMENT_CREDIT}, True),
+            ('bank transfer, which has its bill', {'payment': Order.PAYMENT_TRANSFER}, False),
+            ('cash', {'payment': Order.PAYMENT_CASH}, False),
+            ('paid', {'payment': Order.PAYMENT_CARD, 'paid': True}, False),
+        ):
+            with self.subTest(name), mock.patch.object(notify_unpayable, 'delay') as delay:
+                order = self.order(**fields)
+                with self.captureOnCommitCallbacks(execute=True):
+                    order.status = Order.STATUS_COLLECTED
+                    order.save()
+                    order.alert = 'Позвонить'  # saved again, collected still
+                    order.save()
+                    delay.assert_not_called()
+                self.assertEqual(delay.call_args_list, [mock.call(order.id)] if checked else [])
+
+    def test_payment_checked_again_when_what_decides_it_changes(self):
+        """ Staff change a collected order's seller, payment or delivery: whether it can be paid online may change """
+        seller = Contractor.objects.create(code='seller', name='ООО Продавец')
+        order = self.order(payment=Order.PAYMENT_CASH)
+        order.status = Order.STATUS_COLLECTED
+        order.save()
+        for name, change, checked in (
+            ('the alert', {'alert': 'Позвонить'}, False),
+            ('paid by card now', {'payment': Order.PAYMENT_CARD}, True),
+            ('another seller', {'seller': seller}, True),
+            ('the same seller', {'seller': seller}, False),
+            ('the delivery', {'delivery_price': -100}, True),
+            ('credit', {'payment': Order.PAYMENT_CREDIT}, True),
+            ('bank transfer, which has its bill', {'payment': Order.PAYMENT_TRANSFER}, False),
+        ):
+            with self.subTest(name), mock.patch.object(notify_unpayable, 'delay') as delay:
+                with self.captureOnCommitCallbacks(execute=True):
+                    for field, value in change.items():
+                        setattr(order, field, value)
+                    order.save()
+                self.assertEqual(delay.call_args_list, [mock.call(order.id)] if checked else [])
+        # nor once it is paid, or past collection
+        for change in ({'payment': Order.PAYMENT_CARD, 'paid': True}, {'paid': False, 'status': Order.STATUS_SENT}):
+            with mock.patch.object(notify_unpayable, 'delay') as delay, self.captureOnCommitCallbacks(execute=True):
+                for field, value in change.items():
+                    setattr(order, field, value)
+                order.save()
+            delay.assert_not_called()
 
     def test_status_rolled_back_is_not_told(self):
         order = self.order(payment=Order.PAYMENT_CARD)

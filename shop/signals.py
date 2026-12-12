@@ -25,6 +25,7 @@ from shop.tasks.user_interaction import notify_user_order_collected, notify_user
 from shop.tasks.admin import notify_review_posted, notify_manager, notify_manager_sms, notify_manager_telegram
 from shop.tasks.integrations import create_modulpos_order, delete_modulpos_order
 from shop.tasks.metrika import FINISHED_STATUSES, ym_upload_order, ym_upload_user
+from integrations.yookassa.tasks import notify_unpayable
 
 
 @receiver(post_save, sender=OrderItem, dispatch_uid='order_item_saved_receiver')
@@ -129,6 +130,13 @@ def order_saved(sender, **kwargs):
                 if order.site.domain in ['www.sewing-world.ru', 'market.yandex.ru']:
                     next_week = timezone.now() + timedelta(days=7)
                     notify_user_review_products.apply_async_on_commit((order.id,), eta=next_week)
+
+    # The managers learn when a collected order to be paid online can't be after all: when it is collected, and when
+    # staff change what decides it then, such as its seller. The task checks once the items, which the admin saves
+    # after the order, are saved too (integrations.yookassa.tasks.notify_unpayable()).
+    if (order.status == Order.STATUS_COLLECTED and not order.paid and order.payment in (Order.PAYMENT_CARD, Order.PAYMENT_CREDIT)
+            and any(order.tracker.has_changed(field) for field in ('status', 'payment', 'seller_id', 'delivery_price'))):
+        notify_unpayable.delay_on_commit(order.id)
 
 
 @receiver(review_was_posted, sender=get_review_model(), dispatch_uid='review_posted_receiver')

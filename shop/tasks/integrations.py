@@ -7,7 +7,7 @@ import logging
 import re
 
 from datetime import datetime, timedelta
-from decimal import Decimal, ROUND_HALF_EVEN
+from decimal import Decimal
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
@@ -200,20 +200,23 @@ def create_modulpos_order(self, order_id):
         return 'Отсутствует привязка кассы к курьеру'
     items = []
     for item in order.items.all():
-        items.append({
-            'name': item.product.title,
-            'measure': 'pcs',
-            'inventoryType': 'INVENTORY',
-            'quantity': item.quantity,
-            'price': item.cost
-        })
+        # a line whose price doesn't divide evenly by its quantity becomes two positions, see receipt_positions()
+        for quantity, price in item.receipt_positions():
+            items.append({
+                'name': item.product.title,
+                'measure': 'pcs',
+                'inventoryType': 'INVENTORY',
+                'quantity': quantity,
+                'price': price
+            })
     if order.delivery_price > 0:
         items.append({
             'name': "Доставка",
             'measure': 'other',
             'inventoryType': 'SERVICE',
             'quantity': 1,
-            'price': str(order.delivery_price.quantize(Decimal('1'), rounding=ROUND_HALF_EVEN))
+            # to the kopeck, as the order's total and YooKassa's receipt of a prepaid order have it
+            'price': str(order.delivery_price.quantize(Decimal('0.01')))
         })
     data = {
         'documentNumber': str(order.id),
