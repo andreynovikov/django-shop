@@ -1,7 +1,9 @@
 import { Locator, Page } from '@playwright/test'
 
 import type { Order, StoreInfo } from '@/lib/types'
-import { DELIVERY_SELF, PAYMENT_CARD, PAYMENT_TRANSFER, STATUS_COLLECTED } from '@/components/order/status-badge'
+import {
+  DELIVERY_SELF, PAYMENT_CARD, PAYMENT_CREDIT, PAYMENT_TRANSFER, STATUS_CANCELED, STATUS_COLLECTED, STATUS_DELIVERED, STATUS_NEW,
+} from '@/components/order/status-badge'
 
 import { findSewingMachines } from './api'
 import { test, expect, gotoHydrated } from './fixtures'
@@ -131,6 +133,71 @@ test('collected bank-transfer order links to its bill', async ({ page, backend }
   // the backend renders the bill, through the API proxy
   await expect(page.getByRole('link', { name: 'Скачать счёт для оплаты в любом банке' }))
     .toHaveAttribute('href', `/api/v0/orders/${transfer.id}/bill/`)
+})
+
+test('bank-transfer order can be paid by card as well', async ({ page, backend }) => {
+  const transfer = backend.addOrder({ status: STATUS_COLLECTED, payment: PAYMENT_TRANSFER, total: 25000 })
+  await gotoHydrated(page, `/user/orders/${transfer.id}/`)
+  await expect(page.getByRole('link', { name: 'Скачать счёт для оплаты в любом банке' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Оплатить картой' }).last()).toBeVisible()
+})
+
+test('the backend decides whether an order can be paid online', async ({ page, backend, isMobile }) => {
+  test.skip(isMobile, 'The sum column with the button is hidden on small screens')
+  // collected and by card, but with nothing to pay: the backend's payable is false
+  const empty = backend.addOrder({ status: STATUS_COLLECTED, payment: PAYMENT_CARD, total: 0 })
+  await gotoHydrated(page, '/user/orders/')
+  await expect(page.locator('tbody tr', { hasText: order.id.toString() }).getByRole('button', { name: 'Оплатить заказ' })).toBeVisible()
+  await expect(page.locator('tbody tr', { hasText: empty.id.toString() }).getByRole('button')).toHaveCount(0)
+  await gotoHydrated(page, `/user/orders/${empty.id}/`)
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(`Заказ №${empty.id}`)
+  // the topbar offers the other order, the page none for this one, once it has loaded
+  await expect(page.locator('main').getByText('Способ оплаты:')).toBeVisible()
+  await expect(page.getByRole('banner').getByRole('button', { name: 'Оплатить заказ' })).toBeVisible()
+  await expect(page.locator('main').getByRole('button', { name: 'Оплатить заказ' })).toHaveCount(0)
+})
+
+test('collected order that cannot be paid online says so', async ({ page, backend }) => {
+  // no seller with a YooKassa shop, or a receipt to correct: the backend tells the managers
+  const stuck = backend.addOrder({ status: STATUS_COLLECTED, payment: PAYMENT_CARD, total: 25000, unpayable: true })
+  await gotoHydrated(page, `/user/orders/${stuck.id}/`)
+  await expect(page.getByText('Оплатить этот заказ онлайн пока нельзя.')).toBeVisible()
+  await expect(page.getByText('Пожалуйста, свяжитесь с нами, чтобы оплатить его.')).toBeVisible()
+  await expect(page.locator('main').getByRole('button', { name: 'Оплатить заказ' })).toHaveCount(0)
+  // one that waits to be collected tells when it can be paid instead
+  const waiting = backend.addOrder({ status: STATUS_NEW, payment: PAYMENT_CARD, total: 25000 })
+  await gotoHydrated(page, `/user/orders/${waiting.id}/`)
+  await expect(page.getByText(/появится тут после согласования и завершения комплектования заказа/)).toBeVisible()
+  await expect(page.getByText(/Вы получите сообщение об этом/)).toBeVisible()
+  await expect(page.getByText('Оплатить этот заказ онлайн пока нельзя.')).toHaveCount(0)
+  // the customer isn't told of the collection of a credit order
+  const credit = backend.addOrder({ status: STATUS_NEW, payment: PAYMENT_CREDIT, total: 25000 })
+  await gotoHydrated(page, `/user/orders/${credit.id}/`)
+  await expect(page.getByText(/появится тут после согласования и завершения комплектования заказа/)).toBeVisible()
+  await expect(page.getByText(/Вы получите сообщение об этом/)).toHaveCount(0)
+})
+
+test('order past collection, or canceled, says nothing of paying it', async ({ page, backend }) => {
+  for (const status of [STATUS_CANCELED, STATUS_DELIVERED]) {
+    const unpaid = backend.addOrder({ status, payment: PAYMENT_CARD, total: 25000 })
+    await gotoHydrated(page, `/user/orders/${unpaid.id}/`)
+    await expect(page.locator('main').getByText('Способ оплаты:')).toBeVisible()
+    await expect(page.getByText(/появится тут после согласования/)).toHaveCount(0)
+    await expect(page.getByText('Оплатить этот заказ онлайн пока нельзя.')).toHaveCount(0)
+    await expect(page.locator('main').getByRole('button', { name: 'Оплатить заказ' })).toHaveCount(0)
+  }
+})
+
+test('order paid in another tab is no longer offered for payment', async ({ page, backend }) => {
+  await gotoHydrated(page, `/user/orders/${order.id}/`)
+  const button = page.locator('main').getByRole('button', { name: 'Оплатить заказ' })
+  await expect(button).toBeVisible()
+  backend.setOrderPaid(order.id)
+  await button.click()
+  // the backend refuses with its reason, and the page loads the order again
+  await expect(page.getByText('Заказ уже оплачен')).toBeVisible()
+  await expect(button).toHaveCount(0)
+  await expect(page.locator('main').getByText('Статус: оплачен')).toBeVisible()
 })
 
 // The bank sends the buyer straight back to the page they paid from (see the fake's pay/), and the order is paid only

@@ -19,11 +19,6 @@ import { navLinkClass } from '@/components/ui/nav'
 import { useSession } from '@/lib/session'
 import { useSite } from '@/lib/site'
 import { orderKeys, loadOrders, getLastOrder } from '@/lib/queries'
-import {
-  STATUS_COLLECTED,
-  PAYMENT_CARD,
-  PAYMENT_CREDIT,
-} from '@/components/order/status-badge'
 
 import moment from 'moment'
 
@@ -129,7 +124,7 @@ export default function OrderList() {
                     <td className="px-3 py-4"><OrderStatusBadge status={order.status} text={order.status_text} /></td>
                     <td className="hidden px-3 py-4 sm:table-cell">
                       {order.total.toLocaleString('ru')}<small>&nbsp;руб</small>
-                      {(order.status === STATUS_COLLECTED && !order.paid && (order.payment === PAYMENT_CARD || order.payment === PAYMENT_CREDIT)) && (
+                      {order.payable && (
                         <span className="ps-2">
                           <OrderPaymentButton orderId={order.id} iconOnly />
                         </span>

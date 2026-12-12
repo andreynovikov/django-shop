@@ -23,6 +23,8 @@ import { IconAlertCircle, IconBell, IconPaperclip } from '@tabler/icons-react'
 import {
   STATUS_NEW,
   STATUS_ACCEPTED,
+  STATUS_WAITING,
+  STATUS_RESERVED,
   STATUS_COLLECTING,
   STATUS_FROZEN,
   STATUS_COLLECTED,
@@ -45,6 +47,9 @@ import moment from 'moment'
 // The information blocks: delivery, payment and the recipient
 const infoTitleClass = 'mb-3 text-h6'
 const infoListClass = 'mb-4 text-sm *:mb-[.4rem]'
+
+// An order in these is still to be collected: its page tells when it can be paid
+const BEFORE_COLLECTION = [STATUS_NEW, STATUS_ACCEPTED, STATUS_WAITING, STATUS_RESERVED, STATUS_COLLECTING, STATUS_FROZEN]
 
 export default function OrderDetails({ id }: { id: number }) {
   const { site } = useSite()
@@ -226,7 +231,7 @@ export default function OrderDetails({ id }: { id: number }) {
           </div>
           <div>
             <h4 className={infoTitleClass}>Оплата заказа:</h4>
-            {/* An order can be paid only once it is collected: online by card or credit, or by the bill for a transfer */}
+            {/* An order can be paid once it is collected: online when the backend's payable says so, a transfer by its bill as well */}
             <ul className={infoListClass}>
               {order.payment === PAYMENT_UNKNOWN ? (
                 <li>Способ оплаты уточняется</li>
@@ -239,32 +244,47 @@ export default function OrderDetails({ id }: { id: number }) {
                       <OrderReceiptItem order={order} />
                     </>
                   ) : (
-                    order.status === STATUS_COLLECTED ? (
-                      order.payment === PAYMENT_CARD || order.payment === PAYMENT_CREDIT ? (
-                        <li className="pt-2">
-                          <OrderPaymentButton orderId={order.id} />
-                        </li>
-                      ) : order.payment === PAYMENT_TRANSFER ? (
+                    <>
+                      {order.status === STATUS_COLLECTED && order.payment === PAYMENT_TRANSFER && (
                         <li>
                           {/* The backend renders the bill, an HTML page to print, through the API proxy */}
                           <a href={`/api/v0/orders/${order.id}/bill/`} target="_blank">
                             <IconPaperclip size={14} stroke={1.5} className="me-1" />Скачать счёт для оплаты в любом банке
                           </a>
                         </li>
-                      ) : (
-                        null
-                      )
-                    ) : (
-                      (order.payment === PAYMENT_CARD || order.payment === PAYMENT_CREDIT || order.payment === PAYMENT_TRANSFER) && (
+                      )}
+                      {/* The backend decides whether the order can be paid online, a bank transfer by card too */}
+                      {order.payable && (
+                        <li className="pt-2">
+                          <OrderPaymentButton orderId={order.id} />
+                        </li>
+                      )}
+                      {/* Collected, and still it can't be paid online, as without a seller that takes online payments: the
+                          backend tells the managers, but the customer may know first */}
+                      {!order.payable && order.status === STATUS_COLLECTED && order.total > 0 &&
+                        (order.payment === PAYMENT_CARD || order.payment === PAYMENT_CREDIT) && (
+                        <li>
+                          <Alert variant="accent" icon={<IconAlertCircle size={18} stroke={1.5} />} className="mt-4 mb-4">
+                            <div className="mb-2">Оплатить этот заказ онлайн пока нельзя.</div>
+                            <div>Пожалуйста, свяжитесь с нами, чтобы оплатить его.</div>
+                          </Alert>
+                        </li>
+                      )}
+                      {/* The customer is told of the collection of card and transfer orders, not of credit ones */}
+                      {BEFORE_COLLECTION.includes(order.status) &&
+                        (order.payment === PAYMENT_CARD || order.payment === PAYMENT_CREDIT || order.payment === PAYMENT_TRANSFER) && (
                         <li>
                           <Alert variant="accent" icon={<IconAlertCircle size={18} stroke={1.5} />} className="mt-4 mb-4">
                             <div className="mb-2">Возможность оплатить заказ онлайн или распечатать счёт
                               появится тут после согласования и завершения комплектования заказа.</div>
-                            <div>Вы получите сообщение об этом. Пожалуйста, посетите эту страницу позже.</div>
+                            <div>
+                              {order.payment !== PAYMENT_CREDIT && 'Вы получите сообщение об этом. '}
+                              Пожалуйста, посетите эту страницу позже.
+                            </div>
                           </Alert>
                         </li>
-                      )
-                    )
+                      )}
+                    </>
                   )}
                 </>
               )}

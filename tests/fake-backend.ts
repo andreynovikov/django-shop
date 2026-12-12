@@ -84,7 +84,8 @@ export interface LoggedRequest {
   body: unknown
 }
 
-type FakeOrder = Order & { user: number }
+// payable is worked out, as the backend does; unpayable stands for what else the backend checks, see refusal below
+type FakeOrder = Omit<Order, 'payable'> & { user: number, unpayable?: boolean }
 
 type Body = Record<string, unknown>
 
@@ -98,6 +99,25 @@ const noContent = (): FakeResponse => ({ status: 204 })
 const notAuthenticated = (): FakeResponse => ({ status: 403, body: { detail: NOT_AUTHENTICATED } })
 const notFound = (): FakeResponse => ({ status: 404, body: { detail: NOT_FOUND } })
 const throttled = (): FakeResponse => ({ status: 429, body: { detail: THROTTLED } })
+
+// follows integrations.yookassa.payments.refusal(), the backend's only rule of who can pay online, and its messages: the
+// storefront shows the pay button by `payable` and orders/unpaid/. A bank transfer can be paid by card too. An order
+// seeded unpayable has no seller with a YooKassa shop, or a receipt that staff have to correct.
+const ALREADY_PAID = 'Заказ уже оплачен'
+const NOT_COLLECTED = 'Заказ можно будет оплатить, когда он будет собран'
+const NOT_PAYABLE = 'Этот заказ нельзя оплатить онлайн'
+const refusal = (order: FakeOrder) => {
+  if (order.paid)
+    return ALREADY_PAID
+  if (![PAYMENT_CARD, PAYMENT_CREDIT, PAYMENT_TRANSFER].includes(order.payment))
+    return NOT_PAYABLE
+  if (order.status !== STATUS_COLLECTED)
+    return NOT_COLLECTED
+  if (order.unpayable || order.total <= 0)
+    return NOT_PAYABLE
+  return null
+}
+const payable = (order: FakeOrder) => refusal(order) === null
 
 const retryAfter = ({ issued }: LoginCode) => Math.max(0, Math.ceil((issued - Date.now()) / 1000) + CODE_RESEND_DELAY)
 
@@ -292,7 +312,7 @@ export class FakeBackend {
   }
 
   // Seeds an order of the given user, the signed in one by default
-  addOrder(order: Partial<Omit<Order, 'items'>> & { items?: { product: ProductInfo | BasketItemProduct, quantity?: number }[] } = {}, user = this.user) {
+  addOrder(order: Partial<Omit<Order, 'items' | 'payable'>> & { items?: { product: ProductInfo | BasketItemProduct, quantity?: number }[], unpayable?: boolean } = {}, user = this.user) {
     if (user === undefined)
       throw new Error('addOrder needs a user')
     const { items = [], ...fields } = order
@@ -809,10 +829,9 @@ export class FakeBackend {
       return user ? ok(this.orderList(orders, query)) : notAuthenticated()
     if (method === 'POST' && id === 'last')
       return user ? ok({ id: orders[0]?.id ?? null }) : notAuthenticated()
-    // follows OrderViewSet.unpaid: the order the topbar offers to pay
+    // follows OrderViewSet.unpaid: the latest order that can be paid online, which the topbar offers to pay
     if (method === 'POST' && id === 'unpaid') {
-      const unpaid = orders.find(order => order.status === STATUS_COLLECTED && !order.paid &&
-        [PAYMENT_CARD, PAYMENT_TRANSFER, PAYMENT_CREDIT].includes(order.payment))
+      const unpaid = orders.find(payable)
       return user ? ok({ id: unpaid?.id ?? null }) : notAuthenticated()
     }
     if (/^\d+$/.test(id ?? '') && action === undefined && ['GET', 'PUT'].includes(method)) {
@@ -840,8 +859,12 @@ export class FakeBackend {
     if (method === 'POST' && /^\d+$/.test(id ?? '') && action === 'pay') {
       if (!user)
         return notAuthenticated()
-      if (!orders.some(order => order.id === +id))
+      const order = orders.find(order => order.id === +id)
+      if (order === undefined)
         return notFound()
+      const refused = refusal(order)
+      if (refused !== null)
+        return { status: 409, body: { detail: refused } }
       const back = new URL(String(body.return_url ?? ''))
       return ok({ location: back.pathname + back.search })
     }
@@ -1018,8 +1041,10 @@ export class FakeBackend {
       totalPages: Math.max(Math.ceil(filtered.length / PAGE_SIZE), 1),
       currentPage: page,
       pageSize: PAGE_SIZE,
-      results: results.map(({ id, total, created, status, status_text, payment, paid, receipt_url }) =>
-        ({ id, total, created, status, status_text, payment, paid, receipt_url })),
+      results: results.map(order => {
+        const { id, total, created, status, status_text, payment, paid, receipt_url } = order
+        return { id, total, created, status, status_text, payment, paid, payable: payable(order), receipt_url }
+      }),
     }
   }
 
@@ -1085,7 +1110,7 @@ export class FakeBackend {
 
   private orderJson(order: FakeOrder): Order {
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { user, ...json } = order
-    return json
+    const { user, unpayable, ...json } = order
+    return { ...json, payable: payable(order) }
   }
 }
