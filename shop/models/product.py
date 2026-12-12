@@ -458,6 +458,26 @@ class Product(models.Model):
         return queryset
 
     @staticmethod
+    def orderable(queryset, site):
+        """
+        The products of the queryset that a customer may order on the storefront site: enabled, on sale there and
+        not free. A set is judged by itself, not by its parts, which may be off sale or given away with it.
+        """
+        products = queryset.filter(enabled=True, sites=site).prefetch_related('site_prices')
+        return [product for product in products if product.site_price(site) > 0 and product.site_cost(site) > 0]
+
+    def pack(self, site):
+        """ How many of the product a basket of the site takes at a time: a wholesale site sells a pack-only one in packs """
+        if hasattr(site, 'profile') and site.profile.wholesale and self.ws_pack_only:
+            return max(1, self.pack_factor)
+        return 1
+
+    def whole_packs(self, quantity, site, limit):
+        """ The quantity to put in a basket of the site, rounded up to whole packs (pack()), none more than the limit """
+        pack = self.pack(site)
+        return min(-(-quantity // pack), limit // pack) * pack
+
+    @staticmethod
     def with_site_cost(queryset, site):
         """
         The products with the alias `cost`: site_cost() in SQL, for the list to filter and sort by the price that

@@ -305,8 +305,9 @@ class Order(models.Model):
     def register(basket, **kwargs):
         """
         Places an order of the basket's contents for the user of its session, with kwargs as order fields. An
-        integration, given or found by the basket's utm_source, makes it cash on delivery and supplies the 1C
-        contractors and warehouse; one that uses the API (a marketplace) places the order on its source site.
+        integration makes it cash on delivery and supplies the 1C contractors and warehouse. Marketplaces, which use
+        the API, are given and place the order on their source site; a storefront order takes the site's enabled
+        integration with the basket's utm_source among those that don't, so that no link can make it a marketplace's.
         Wholesale prices are kept in kopecks, retail ones in whole roubles, and a set becomes an item for each of its
         parts.
         """
@@ -315,7 +316,8 @@ class Order(models.Model):
         user = ShopUser.objects.get(id=uid)
         integration = kwargs.get('integration', None)
         if integration is None and basket.utm_source:
-            integration = Integration.objects.filter(target_site=kwargs.get('site', basket.site), utm_source=basket.utm_source).first()
+            integration = Integration.objects.filter(target_site=kwargs.get('site', basket.site), utm_source=basket.utm_source,
+                                                     enabled=True, uses_api=False).first()
         if integration and integration.uses_api:
             kwargs['site'] = integration.source_site
         if 'site' not in kwargs:

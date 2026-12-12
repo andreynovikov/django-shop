@@ -11,10 +11,10 @@ from django.test import TestCase, override_settings
 
 from sewingworld.models import SiteProfile
 from shop.tasks import user_interaction
-from shop.models import Basket
+from shop.models import Basket, Integration, Product
 
 from .clients import StorefrontClient, add_storefront_key
-from .fixtures import add_products
+from .fixtures import add_product
 
 
 class Base(TestCase):
@@ -33,7 +33,8 @@ class Base(TestCase):
 class RestoreTests(Base):
     def setUp(self):
         super().setUp()
-        add_products(1, 2)
+        for pk in (1, 2):
+            add_product(pk, sites=[self.site], enabled=True)
 
     def test_fills_a_basket_for_the_session(self):
         self.assertEqual(self.restore('1*2,2*1', utm_source='email').status_code, 204)
@@ -60,9 +61,40 @@ class RestoreTests(Base):
         self.assertEqual(self.basket(), [])
         self.assertFalse(Basket.objects.exists())
 
+    def test_products_that_cannot_be_ordered_are_left_out(self):
+        add_product(3, sites=[self.site])  # disabled
+        add_product(4, enabled=True)  # on sale elsewhere
+        add_product(5, price=0, sites=[self.site], enabled=True)
+        self.assertEqual(self.restore('3*1,4*1,5*1,2*2').status_code, 204)
+        [basket] = self.basket()
+        self.assertEqual([(item['product']['id'], item['quantity']) for item in basket['items']], [(2, 2)])
+        Basket.objects.all().delete()
+        self.assertEqual(self.restore('3*1,4*1,5*1').status_code, 204)
+        self.assertFalse(Basket.objects.exists())
+
+    def test_whole_packs_on_a_wholesale_site(self):
+        SiteProfile.objects.filter(site=self.site).update(wholesale=True)
+        Product.objects.filter(pk__in=[1, 2]).update(ws_price=100)
+        Product.objects.filter(pk=1).update(ws_pack_only=True, pack_factor=10)
+        self.restore('1*3,2*3')
+        [basket] = self.basket()
+        self.assertEqual({item['product']['id']: item['quantity'] for item in basket['items']}, {1: 10, 2: 3})
+
     def test_utm_source_is_cleaned_and_cut(self):
         self.restore('1*1', utm_source='e-mail/' + 'x' * 30)
         self.assertEqual(Basket.objects.get().utm_source, 'e_mail_' + 'x' * 13)
+
+    def test_utm_source_of_an_integration_is_left_out(self):
+        """ It would make the order the integration's: cash on delivery, its 1C contractors and warehouse """
+        Integration.objects.create(name='Фид', utm_source='feed', source_site=self.site, target_site=self.site, enabled=True)
+        Integration.objects.create(name='Выключена', utm_source='off', source_site=self.site, target_site=self.site)  # until enabled
+        other = Site.objects.create(domain='other.example', name='Other')
+        Integration.objects.create(name='Чужая', utm_source='theirs', source_site=other, target_site=other, enabled=True)
+        for utm_source, kept in (('feed', ''), ('off', ''), ('theirs', 'theirs')):
+            with self.subTest(utm_source):
+                self.restore('1*1', utm_source=utm_source)
+                self.assertEqual(Basket.objects.get().utm_source, kept)
+                Basket.objects.all().delete()
 
     def test_direct_callers_cannot_restore(self):
         response = StorefrontClient(headers={'X-Frontend-Key': ''}).post('/api/v0/baskets/restore/', {'contents': '1*1'}, format='json')
@@ -98,8 +130,9 @@ class ClearTests(Base):
 @override_settings(UNISENDER_KEY='', UNISENDER_ABANDONED_BASKET_LIST='')
 class NoticeTests(Base):
     def test_links_lead_to_the_pages_of_the_baskets_storefront(self):
-        add_products(1, 2)
         other = Site.objects.create(domain='janome.example', name='Janome')
+        for pk in (1, 2):
+            add_product(pk, sites=[other], enabled=True)
         SiteProfile.objects.create(site=other, title='Janome', frontend_key='other-key')
         session = SessionStore()
         session.create()

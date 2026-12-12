@@ -55,9 +55,9 @@ def page_config():
     return {'heartbeat': HEARTBEAT, 'idle': config.sw_order_lock_idle, 'idle_warning': IDLE_WARNING}
 
 
-def locked_order(order_id):
-    """ The order with its row locked till the end of the transaction, or None """
-    return Order.objects.select_for_update(of=('self',)).select_related('owner').filter(pk=order_id).first()
+def locked_order(order_id, **filters):
+    """ The order, if it matches the filters, with its row locked till the end of the transaction, or None """
+    return Order.objects.select_for_update(of=('self',)).select_related('owner').filter(pk=order_id, **filters).first()
 
 
 def holds(order, user, token):

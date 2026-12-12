@@ -170,6 +170,7 @@ class ProductListImageTests(MediaTestCase):
         self.assertEqual([(image.get('width'), image.get('height')) for image in images], [(640, 480), (None, None)])
 
     def test_basket_product_image_with_its_size(self):
+        Product.objects.filter(pk__in=[1, 2]).update(enabled=True)  # to be ordered
         basket = self.client.post('/api/v0/baskets/').json()['id']
         for product in (1, 2):
             self.client.post(f'/api/v0/baskets/{basket}/add/', {'product': product}, format='json')
