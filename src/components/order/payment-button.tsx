@@ -1,12 +1,12 @@
 import { MouseEvent, useEffect } from 'react'
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
-import { apiFetch, loadOrder, orderKeys } from "@/lib/queries"
+import { apiFetch, HttpError, loadOrder, orderKeys } from "@/lib/queries"
 import { useSite } from '@/lib/site'
 
 import { IconCreditCard, IconMoneybag } from '@tabler/icons-react'
 
-import { PAYMENT_CREDIT } from '@/components/order/status-badge'
+import { PAYMENT_CREDIT, PAYMENT_TRANSFER } from '@/components/order/status-badge'
 import { buttonClass, rowIconClass } from '@/components/ui/button'
 import Tooltip from '@/components/ui/tooltip'
 
@@ -80,10 +80,19 @@ export default function OrderPaymentButton({ orderId, iconOnly = false }: { orde
       sessionStorage.setItem(PAYMENT_RETURN_KEY, JSON.stringify({ id: orderId, at: Date.now() }))
       window.location.assign(result.location)
     },
+    // The order can't be paid online now, as when it was paid in another tab: the order and the lists that offer it
+    // are loaded again, and the button goes
+    onError: (error) => {
+      if (error instanceof HttpError && error.status === 409) {
+        queryClient.invalidateQueries({ queryKey: orderKeys.detail(orderId) })
+        queryClient.invalidateQueries({ queryKey: orderKeys.lists() })
+      }
+    },
   })
 
-  // a paid order is no longer offered for payment, also before the list that shows the button learns it
-  if (!isSuccess || order.paid || site?.url_prefix === undefined)
+  // The backend decides whether the order can be paid online: a paid one is no longer offered for payment, also
+  // before the list that shows the button learns it
+  if (!isSuccess || !order.payable || site?.url_prefix === undefined)
     return null
 
   const handlePayment = (event: MouseEvent<HTMLButtonElement>) => {
@@ -92,7 +101,8 @@ export default function OrderPaymentButton({ orderId, iconOnly = false }: { orde
     pay(site.url_prefix + window.location.pathname + window.location.search)
   }
 
-  const label = order.payment === PAYMENT_CREDIT ? 'Оформить кредит' : 'Оплатить заказ'
+  // a bank transfer is paid by the bill as well, its page shows both
+  const label = order.payment === PAYMENT_CREDIT ? 'Оформить кредит' : order.payment === PAYMENT_TRANSFER ? 'Оплатить картой' : 'Оплатить заказ'
   const Icon = order.payment === PAYMENT_CREDIT ? IconMoneybag : IconCreditCard
 
   const button = (
