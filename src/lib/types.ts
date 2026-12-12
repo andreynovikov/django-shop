@@ -356,6 +356,7 @@ export interface BasketItemProduct {
   image?: ProductImage
   ws_pack_only: boolean
   pack_factor: number
+  pack?: number  // how many the basket takes at a time: its quantity is whole packs of it; missing from older backends
   price: number
   cost: number
   instock: number
