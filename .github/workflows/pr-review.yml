@@ -93,6 +93,7 @@ jobs:
 
             Output requirements:
             - Output ONLY the final Markdown code review (no tool narration or preamble).
+            - The review is posted to the pull request as it is, so GitHub renders its Markdown: do not wrap it in a code block.
             - Group findings by severity (Critical, Important, Minor) with file paths and line references.
             - If no significant issues are found, briefly summarize the changes and note that no blocking issues were found.
             - End your response with a final line containing exactly `VERDICT: BLOCK` if there is at least one Critical finding, or `VERDICT: PASS` otherwise.
@@ -125,6 +126,34 @@ jobs:
                   lines.append(line)
 
           cleaned = "\n".join(lines).strip()
+          # A review wrapped in a code block anyway (```markdown ... ```) would show as Markdown source, so it is unwrapped,
+          # but only when the code blocks inside still pair up. A bare fence may instead open a code block the review
+          # starts with: it is a wrapper only if no line inside closes it first. Fences as in CommonMark.
+          def fence_of(line):
+              m = re.match(r" {0,3}(`{3,}|~{3,})(.*)$", line)
+              if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
+                  return m.group(1), m.group(2).strip()
+              return None
+
+          def closes(line, fence):
+              found = fence_of(line)
+              return found is not None and not found[1] and found[0][0] == fence[0] and len(found[0]) >= len(fence)
+
+          def balanced(lines):
+              open_fence = None
+              for line in lines:
+                  if open_fence is None:
+                      open_fence = (fence_of(line) or (None,))[0]
+                  elif closes(line, open_fence):
+                      open_fence = None
+              return open_fence is None
+
+          outer = cleaned.splitlines()
+          opening = fence_of(outer[0]) if len(outer) > 1 else None
+          if opening and opening[1].lower() in ("", "markdown", "md") and closes(outer[-1], opening[0]):
+              inner = outer[1:-1]
+              if balanced(inner) and (opening[1] or not any(closes(line, opening[0]) for line in inner)):
+                  cleaned = "\n".join(inner).strip()
           limit = 64000
           if len(cleaned) > limit:
               cleaned = cleaned[:limit] + "\n\n*(Review truncated to fit GitHub comment size limit.)*"
