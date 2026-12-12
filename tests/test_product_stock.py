@@ -49,6 +49,13 @@ class StockTests(TestCase):
         self.assertEqual(Product.objects.get(pk=1).instock, 2)
         self.assertEqual(Product.objects.get(pk=1).num, 2)
 
+    def test_counted_in_whole_units(self):
+        # suppliers may hold fractions; the stock saved is whole, and so is the one read as it is counted
+        self.stock(self.machine, self.counted, 2.5)
+        product = Product.objects.get(pk=1)
+        self.assertEqual((product.instock, type(product.instock)), (2, int))
+        self.assertEqual(Product.objects.get(pk=1).num, 2)
+
     def test_no_stock(self):
         self.stock(self.machine, self.on_request, 10)
         self.assertEqual(Product.objects.get(pk=1).instock, 0)

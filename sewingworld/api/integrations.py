@@ -4,7 +4,10 @@ from rest_framework import viewsets
 from rest_framework.authentication import SessionAuthentication, TokenAuthentication
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound
+from rest_framework.permissions import IsAdminUser
 from rest_framework.response import Response
+
+from drf_spectacular.utils import extend_schema
 
 from shop.models import Product, Stock, Integration, ProductIntegration
 
@@ -17,7 +20,8 @@ class StockViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = StockSerializer
     pagination_class = StandardResultsSetPagination
     authentication_classes = [SessionAuthentication, TokenAuthentication]
-    permission_classes = [ViewModelPermissions]  # the storefronts' token user has view_integration
+    # each supplier's exact stock, which is never public: staff with the model permission only
+    permission_classes = [IsAdminUser, ViewModelPermissions]
 
     def get_queryset(self):
         queryset = Stock.objects.order_by('id')  # pages of an unordered query may repeat or skip rows
@@ -48,6 +52,7 @@ class IntegrationViewSet(viewsets.ReadOnlyModelViewSet):
             raise NotFound()
         return Response(self.get_serializer(integration, context=self.get_serializer_context()).data)
 
+    @extend_schema(responses=IntegrationProductSerializer(many=True))
     @action(detail=True)
     def products(self, request, pk=None):
         integration = self.get_object()

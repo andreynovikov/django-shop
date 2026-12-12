@@ -59,7 +59,8 @@ class SalesActionViewSet(viewsets.ReadOnlyModelViewSet):
     def products(self, request, slug=None):
         action = self.get_object()
         # sort by product cost; pk keeps products of one cost on their pages
-        products = Product.with_site_cost(action.products.filter(enabled=True), request.site).order_by('-cost', 'pk')
+        products = Product.priced_for(action.products.filter(enabled=True), request.site)
+        products = Product.with_site_cost(products, request.site).order_by('-cost', 'pk')
         queryset = ProductListSerializer.prefetch(products)
         paginator = StandardResultsSetPagination()
         page = paginator.paginate_queryset(queryset, request, view=self)

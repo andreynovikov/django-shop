@@ -81,6 +81,13 @@ class BasketTests(Base):
         [item] = self.client.get(f'/api/v0/baskets/{self.basket}/').json()['items']
         self.assertEqual((item['discount'], item['discount_text']), (300, '300 руб.'))
 
+    def test_stock_of_the_items_up_to_ten(self):
+        Product.objects.filter(pk=1).update(num=37)
+        self.post('add', product=1)
+        self.post('add', product=2)
+        data = self.client.get(f'/api/v0/baskets/{self.basket}/').json()
+        self.assertEqual([item['product']['instock'] for item in data['items']], [10, 5])
+
     def test_queries_do_not_grow_with_the_items(self):
         def queries():
             return count_queries(lambda: self.client.get('/api/v0/baskets/'), lambda: self.client.get(f'/api/v0/baskets/{self.basket}/'))

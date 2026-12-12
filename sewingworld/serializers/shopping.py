@@ -8,7 +8,7 @@ from drf_spectacular.utils import Direction
 from shop.models import Basket, BasketItem, Favorites, Product
 
 from .catalog import SizedImageField
-from .common import NumberReadOnlyField, IntegerReadOnlyField, NonNullModelSerializer
+from .common import NumberReadOnlyField, IntegerReadOnlyField, NonNullModelSerializer, public_stock
 
 # A product removed since the page was loaded; the storefronts show it to the customer
 PRODUCT_NOT_FOUND = 'Товар не найден'
@@ -34,7 +34,7 @@ class BasketItemProductSerializer(NonNullModelSerializer):
         return obj.site_cost(request.site)
 
     def get_instock(self, obj) -> int:
-        return max(min(obj.instock, 10), 0)
+        return public_stock(obj.instock)
 
 
 class BasketItemSerializer(serializers.ModelSerializer):

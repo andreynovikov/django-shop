@@ -196,6 +196,15 @@ class IntegrationTests(Base):
         products = self.feed(output_stock=True)
         self.assertEqual((products[1]['stock'], products[2]['stock']), (2, 0))
 
+    def test_feed_stock_in_whole_units_up_to_the_marketplace_limit(self):
+        # stock up to 20 for marketplaces, as the stock pushes send; instock up to 10, as the storefronts see it
+        Product.objects.filter(pk__in=(1, 2)).update(num=37)
+        Stock.objects.create(product_id=1, supplier=self.suppliers[0], quantity=37)
+        Stock.objects.create(product_id=2, supplier=self.suppliers[0], quantity=2.5)
+        products = self.feed(output_stock=True)
+        self.assertEqual([(products[pk]['stock'], products[pk]['instock']) for pk in (1, 2)], [(20, 10), (2, 10)])
+        self.assertIs(type(products[2]['stock']), int)
+
     def test_feed_counts_the_stock_of_all_its_products_at_once(self):
         Integration.objects.filter(pk=self.ozon.pk).update(output_stock=True)
         Stock.objects.create(product_id=1, supplier=self.suppliers[0], quantity=2)
@@ -213,8 +222,10 @@ class IntegrationTests(Base):
 
 
 class StockTests(Base):
+    """ Each supplier's exact stock, for staff """
     def setUp(self):
         super().setUp()
+        ShopUser.objects.filter(phone='+79160000001').update(is_staff=True)
         add_product(1)
         add_product(2)
         for product, supplier, quantity in ((1, 0, 3), (1, 1, 1), (2, 0, 7)):
@@ -235,6 +246,14 @@ class StockTests(Base):
         self.assertEqual(StorefrontClient().get('/api/v0/stocks/').status_code, 403)
         self.assertEqual(signed_in(ShopUser.objects.create(phone='+79161234567')).get('/api/v0/stocks/').status_code, 403)
 
+    def test_not_staff_with_the_permission(self):
+        user = ShopUser.objects.create(phone='+79161234568')
+        user.user_permissions.add(Permission.objects.get(content_type__app_label='shop', codename='view_stock'))
+        client = token_client(user)
+        self.assertEqual(client.get('/api/v0/stocks/').status_code, 403)
+        ShopUser.objects.filter(pk=user.pk).update(is_staff=True)
+        self.assertEqual(client.get('/api/v0/stocks/').status_code, 200)
+
 
 class SchemaTests(Base):
     def schema(self, client):
@@ -247,6 +266,14 @@ class SchemaTests(Base):
         schema = response.json()
         self.assertIn('400', schema['paths']['/api/v0/orders/preorder/']['post']['responses'])
         self.assertNotIn('settings', schema['components']['schemas']['Integration']['properties'])
+        # the feed's products, with stock and categories when the integration outputs them, and images that may be null
+        feed = schema['paths']['/api/v0/integrations/{id}/products/']['get']['responses']['200']['content']['application/json']['schema']
+        self.assertEqual(feed, {'type': 'array', 'items': {'$ref': '#/components/schemas/IntegrationProduct'}})
+        product = schema['components']['schemas']['IntegrationProduct']
+        self.assertEqual((product['properties']['stock']['type'], product['properties']['instock']['type']), ('integer', 'integer'))
+        self.assertFalse({'stock', 'categories'} & set(product['required']))
+        self.assertTrue(product['properties']['image']['nullable'])
+        self.assertNotIn('ws_price', schema['components']['schemas']['Product']['properties'])
 
     def test_others_do_not(self):
         for client in (StorefrontClient(), signed_in(ShopUser.objects.create(phone='+79161234567'))):

@@ -3,9 +3,12 @@ from django.db.models.manager import BaseManager
 
 from rest_framework import serializers
 
+from drf_spectacular.extensions import OpenApiSerializerExtension
+from drf_spectacular.utils import Direction
+
 from shop.models import Category, Product, Stock, Integration
 
-from .common import MediaModelSerializer, NonNullModelSerializer
+from .common import MARKETPLACE_STOCK, MediaModelSerializer, NonNullModelSerializer, public_stock
 from .catalog import ManufacturerSerializer, SizedImageField, product_columns
 
 
@@ -60,8 +63,11 @@ class IntegrationProductSerializer(MediaModelSerializer):
             self.site = integration.source_site
             if integration.output_skip_categories:
                 self.fields.pop('categories')
-        else:
+        elif request is not None:
             self.site = request.site
+        else:  # the API schema, which shows every field that a feed may have
+            self.site = None
+            return
         if integration is None or not integration.output_stock:
             self.fields.pop('stock')
 
@@ -73,15 +79,15 @@ class IntegrationProductSerializer(MediaModelSerializer):
             Prefetch('categories', to_attr='active_categories', queryset=Category.objects.filter(active=True).only('id')),
         )
 
-    def get_categories(self, obj):
+    def get_categories(self, obj) -> list[int]:
         if hasattr(obj, 'active_categories'):  # see prefetch()
             return [category.pk for category in obj.active_categories]
         return list(obj.categories.filter(active=True).values_list('pk', flat=True))
 
-    def get_price(self, obj):
+    def get_price(self, obj) -> float:
         return obj.site_price(self.site)
 
-    def get_cost(self, obj):
+    def get_cost(self, obj) -> float:
         return obj.site_cost(self.site)
 
     def get_integration_price(self, obj) -> float | None:
@@ -89,10 +95,29 @@ class IntegrationProductSerializer(MediaModelSerializer):
         # products; the templates use it instead of cost when it is above zero
         return getattr(obj, 'integration_price', None)
 
-    def get_instock(self, obj):
-        return max(min(obj.instock, 10), 0)
+    def get_instock(self, obj) -> int:
+        return public_stock(obj.instock)
 
-    def get_stock(self, obj):
+    def get_stock(self, obj) -> int:
+        # the integration's own stock for its feed, which marketplaces read: their limit, as the stock pushes have
         if self.stocks is not None:
-            return self.stocks[obj.pk]
-        return obj.get_stock(integration=self.context.get('integration'))
+            stock = self.stocks[obj.pk]
+        else:
+            stock = obj.get_stock(integration=self.context.get('integration'))
+        return public_stock(stock, MARKETPLACE_STOCK)
+
+
+class IntegrationProductSerializerExtension(OpenApiSerializerExtension):
+    target_class = IntegrationProductSerializer
+
+    def map_serializer(self, auto_schema, direction: Direction):
+        schema = auto_schema._map_serializer(self.target, direction, bypass_extensions=True)
+        # A feed has categories and stock as its integration outputs them, and products without an image unless it
+        # outputs only those with one
+        required = [name for name in schema.get('required', ()) if name not in ('categories', 'stock')]
+        if required:
+            schema['required'] = required
+        else:
+            schema.pop('required', None)
+        schema['properties']['image'] = {**schema['properties']['image'], 'nullable': True}
+        return schema
