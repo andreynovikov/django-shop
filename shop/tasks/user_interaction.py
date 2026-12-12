@@ -98,11 +98,17 @@ def send_phone_code(phone, code):
 
 
 @shared_task(name='shop.tasks.send_email_confirmation', autoretry_for=(Exception,), default_retry_delay=60, retry_backoff=True)
-def send_email_confirmation(user_id, email, site_id):
-    """ The only mail to an address that is not confirmed yet: it carries just the link that confirms it """
+def send_email_confirmation(user_id, email, site_id, phone_verified=None):
+    """
+    The only mail to an address that is not confirmed yet: it carries just the link that confirms it. The link names
+    the phone's state too, which has to be the one at the request (messages queued before it was passed have none):
+    a link asked for before the owner's first SMS login must not confirm the address after it.
+    """
     user = ShopUser.objects.filter(id=user_id).first()
     if user is None or user.email != email or user.email_verified or not validate_email(email):
         return None  # changed or confirmed since
+    if phone_verified is not None and user.phone_verified != phone_verified:
+        return None  # the phone proven since
     site = Site.objects.get(id=site_id)
     context = {
         'site': site,

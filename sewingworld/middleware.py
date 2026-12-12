@@ -70,8 +70,8 @@ class FrontendKeyMiddleware:
 
 class PrivateApiCacheMiddleware:
     """
-    Keeps API responses to a session out of caches, the browser's included, since they may hold the user's data.
-    The storefronts' server-side requests have no session, so their responses are left alone. Comes before
+    Keeps API responses to a session or a token out of caches, the browser's included, since they may hold the
+    user's data. The storefronts' server-side requests have neither, so their responses are left alone. Comes before
     SessionMiddleware.
     """
     def __init__(self, get_response):
@@ -81,7 +81,7 @@ class PrivateApiCacheMiddleware:
         response = self.get_response(request)
         session = settings.SESSION_COOKIE_NAME
         if (request.path_info.startswith('/api/v0/') and not response.has_header('Cache-Control')
-                and (session in request.COOKIES or session in response.cookies)):
+                and (session in request.COOKIES or session in response.cookies or 'HTTP_AUTHORIZATION' in request.META)):
             add_never_cache_headers(response)
         return response
 

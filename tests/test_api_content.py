@@ -34,6 +34,13 @@ class PageTests(Base):
     def test_pages_of_the_site(self):
         self.assertEqual(sorted(page['url'] for page in self.get('pages/').json()), ['/about/', '/help/delivery/'])
 
+    def test_pages_for_registered_users_are_not_shown(self):
+        # The storefronts render the pages for everyone, signed in or not
+        FlatPage.objects.create(url='/club/', title='Клуб', content='<p>Клуб</p>', registration_required=True).sites.add(self.site)
+        self.assertEqual(sorted(page['url'] for page in self.get('pages/').json()), ['/about/', '/help/delivery/'])
+        self.assertEqual(self.get('pages/club/').status_code, 404)
+        self.assertEqual(signed_in(ShopUser.objects.create(phone='+79161234567')).get('/api/v0/pages/club/').status_code, 404)
+
     def test_by_path(self):
         self.assertEqual(self.get('pages/about/').json()['content'], '<p>О нас</p>')
         self.assertEqual(self.get('pages/help/delivery/').json()['title'], 'Доставка')

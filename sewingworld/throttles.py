@@ -76,8 +76,19 @@ class CheckPhoneDailyThrottle(PhoneRateThrottle):
 
 
 class RegistrationIpThrottle(IpRateThrottle):
-    """ Registration says which phones and usernames are taken, so it is limited as the phone lookup is """
+    """
+    Registration says which phones and usernames are taken, so it is limited as the phone lookup is. So is a login at
+    checkout, which makes an account for a phone that has none and says by its answer whether the phone has one.
+    """
     scope = 'register'
+
+
+class UserUpdateIpThrottle(IpRateThrottle):
+    """
+    A change of the account says which phones, addresses and usernames are taken, so it is limited per client. So is a
+    change of an order, whose address may become the buyer's.
+    """
+    scope = 'user_update'
 
 
 class EmailLinkUserThrottle(SimpleRateThrottle):

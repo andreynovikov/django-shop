@@ -2,6 +2,7 @@ from django.contrib.auth import login, logout
 from django.core import signing
 from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
+from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.debug import sensitive_variables
 from django.utils.decorators import method_decorator
@@ -22,9 +23,9 @@ from shop.tasks.user_interaction import send_password, send_phone_code, send_ema
 
 from sewingworld.serializers.common import ErrorDetailSerializer, validation_error_serializer
 from sewingworld.serializers.users import UserFullSerializer, UserSerializer, RegistrationSerializer, \
-    AnonymousUserSerializer, LoginSerializer, PhoneValidator, UserBonusSerializer, EMAIL_TAKEN
+    AnonymousUserSerializer, LoginSerializer, PhoneValidator, UserBonusSerializer, EMAIL_TAKEN, SILENT_CONTEXTS
 from sewingworld.throttles import LoginIpThrottle, CheckIpThrottle, CheckPhoneThrottle, CheckPhoneDailyThrottle, \
-    RegistrationIpThrottle, EmailLinkUserThrottle, EmailLinkIpThrottle
+    RegistrationIpThrottle, EmailLinkUserThrottle, EmailLinkIpThrottle, UserUpdateIpThrottle
 
 from .common import FORBIDDEN, NOT_FOUND, THROTTLED, READ_USERS, ReadsAllUsers, StandardResultsSetPagination, \
     ensure_session, reads_all
@@ -93,7 +94,7 @@ def send_phone_code_once(request, view, phone, user=None):
     with transaction.atomic():
         phone_code = PhoneCode.objects.select_for_update().filter(phone=phone, user=user).first()
         if phone_code is None or phone_code.retry_after == 0:
-            for throttle in (CheckIpThrottle(), CheckPhoneThrottle(phone)):
+            for throttle in (CheckIpThrottle(), CheckPhoneThrottle(phone), CheckPhoneDailyThrottle(phone)):
                 if not throttle.allow_request(request, view):
                     view.throttled(request, throttle.wait())
             code, phone_code = PhoneCode.issue(phone, user)
@@ -110,12 +111,17 @@ def queue_email_confirmation(request, view, user):
     for throttle in (EmailLinkUserThrottle(user), EmailLinkIpThrottle()):
         if not throttle.allow_request(request, view):
             return throttle
-    send_email_confirmation.delay(user.id, user.email, request.site.id)
+    # The link is made by the task: it is dropped if the phone gets proven before, see email_confirmation
+    send_email_confirmation.delay(user.id, user.email, request.site.id, phone_verified=user.phone_verified)
     return None
 
 
 class IsSelf(BasePermission):
     """ The caller's own account; another one only to read, with the api_read_users permission """
+    def has_permission(self, request, view):
+        # An anonymous caller reads `current`, the anonymous user, and changes nothing
+        return request.method in SAFE_METHODS or bool(request.user and request.user.is_authenticated)
+
     def has_object_permission(self, request, view, obj):
         if not request.user:
             return False
@@ -136,11 +142,13 @@ class IsSelf(BasePermission):
     ),
     retrieve=extend_schema(
         description='The caller\'s own account, or `id: null` for an anonymous one at `current`. '
-                    'The holder of the api_read_users permission reads any other account, whole (UserFull).',
+                    'The holder of the api_read_users permission reads any other account, whole (UserFull); to anyone '
+                    'else another account is not found, as a missing one is.',
         responses={200: CURRENT_USER, 403: FORBIDDEN, 404: NOT_FOUND}
     ),
     update=extend_schema(
-        description='A new phone needs `code`: without it, nothing is saved and a code is sent to that phone (202).',
+        description='A new phone needs `code`: without it, nothing is saved and a code is sent to that phone (202). '
+                    'A new email needs a phone proven by an SMS login: an account made at checkout gets none here.',
         responses={200: UserSerializer, 202: PHONE_CODE_SENT, 400: USER_ERRORS, 403: FORBIDDEN, 404: NOT_FOUND, 429: THROTTLED}
     ),
     partial_update=extend_schema(
@@ -178,6 +186,16 @@ class UserViewSet(viewsets.ModelViewSet):
             self.permission_classes = [ReadsAllUsers]
         return super().get_permissions()
 
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if getattr(self, 'swagger_fake_view', False):  # the schema's
+            return queryset
+        if self.action in ('retrieve', 'update', 'partial_update', 'email_link') and not reads_all(self.request, READ_USERS):
+            # Anyone else finds only their own account: another's id or phone is not found, as one without an
+            # account isn't, so they can't be told apart
+            queryset = queryset.filter(pk=self.request.user.pk)
+        return queryset
+
     def get_object(self):
         key = self.kwargs.get(self.lookup_field)
 
@@ -200,6 +218,13 @@ class UserViewSet(viewsets.ModelViewSet):
     def get_throttles(self):
         if self.action == 'create':
             return [RegistrationIpThrottle()]
+        if self.action in ('update', 'partial_update'):
+            return [UserUpdateIpThrottle()]
+        data = self.request.data if isinstance(self.request.data, dict) else {}
+        if self.action == 'login' and str(data.get('ctx', '')).strip() in SILENT_CONTEXTS:  # as LoginSerializer reads it
+            # Every login at checkout counts before anything is checked, so that the limit doesn't tell either
+            # whether the phone has an account
+            return [*super().get_throttles(), RegistrationIpThrottle()]
         return super().get_throttles()
 
     @sensitive_variables()  # the code and the password
@@ -220,8 +245,11 @@ class UserViewSet(viewsets.ModelViewSet):
         if not PhoneCode.verify(phone, code):
             raise serializers.ValidationError({'code': [WRONG_CODE]})
         try:
-            user = serializer.save(phone_verified=True)
-        except IntegrityError:  # registered in between
+            with transaction.atomic():
+                user = serializer.save(phone_verified=True)
+        except IntegrityError:
+            # The phone or the username taken in between: checked again, it is told as the check tells it
+            self.get_serializer(data=request.data).is_valid(raise_exception=True)
             raise serializers.ValidationError({'phone': ["Пользователь с указанным номером уже зарегистрирован"]})
         sign_in(request, user)
         if user.email:
@@ -244,7 +272,14 @@ class UserViewSet(viewsets.ModelViewSet):
                 raise serializers.ValidationError({'code': [WRONG_CODE]})
             verified['phone_verified'] = True
         email_changed = serializer.validated_data.get('email', instance.email) != instance.email
-        user = serializer.save(**verified)  # a new email is not verified, see UserSerializer.update
+        try:
+            with transaction.atomic():
+                user = serializer.save(**verified)  # a new email is not verified, see UserSerializer.update
+        except IntegrityError:
+            # The phone or the username taken in between: checked again, it is told as the check tells it
+            instance.refresh_from_db()
+            self.get_serializer(instance, data=request.data, partial=partial).is_valid(raise_exception=True)
+            raise
         if email_changed and user.email:
             queue_email_confirmation(request, self, user)
         return Response(serializer.data)
@@ -282,7 +317,7 @@ class UserViewSet(viewsets.ModelViewSet):
             200: inline_serializer('EmailConfirmed', fields={'email': serializers.CharField()}),
             400: OpenApiResponse(inline_serializer('EmailConfirmationError', fields={
                 'token': serializers.ListField(child=serializers.CharField())
-            }), description='Bad or expired link, or the address has changed since it was sent'),
+            }), description='Bad or expired link, or the address has changed since it was sent, or the phone has been proven since'),
         },
         methods=['POST']
     )
@@ -291,16 +326,14 @@ class UserViewSet(viewsets.ModelViewSet):
         """ Confirms the address from the link, without a session: the link may be opened on another device """
         token = request.data.get('token') if isinstance(request.data, dict) else None
         try:
-            user_id, email = email_confirmation.read_token(str(token or ''))
+            user_id, email, phone_verified = email_confirmation.read_token(str(token or ''))
         except signing.BadSignature:
             raise serializers.ValidationError({'token': [BAD_EMAIL_LINK]})
-        user = ShopUser.objects.filter(pk=user_id, email=email).first()
-        if user is None:
+        # One write that holds only while the account is as the link found it, whatever changes it at the same time
+        confirmed = ShopUser.objects.filter(pk=user_id, email=email, phone_verified=phone_verified).update(email_verified=True)
+        if not confirmed:
             raise serializers.ValidationError({'token': [BAD_EMAIL_LINK]})
-        if not user.email_verified:
-            user.email_verified = True
-            user.save(update_fields=['email_verified'])
-        return Response({'email': user.email})
+        return Response({'email': email})
 
     @action(detail=False, methods=['get'])
     def bonus(self, request):
@@ -504,6 +537,7 @@ class CsrfTokenView(views.APIView):
             )
         },
     )
+    @method_decorator(never_cache)  # the token is the visitor's own
     @method_decorator(ensure_csrf_cookie)
     def get(self, request, *args, **kwargs):
         return Response({

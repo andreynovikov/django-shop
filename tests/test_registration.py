@@ -9,9 +9,12 @@ from django.core.cache import cache
 from django.db.models import F
 from django.test import TestCase, override_settings
 
+from rest_framework.throttling import SimpleRateThrottle
+
 from shop.models import Basket, LoginCode, PhoneCode, ShopUser
 
 from .clients import StorefrontClient, add_storefront_key
+from .test_api_users import username_taken_after_the_check
 
 PHONE = '+79161234567'
 OTHER = '+79167654321'
@@ -114,6 +117,15 @@ class SendTests(Base):
         self.assertEqual(self.register(phone=OTHER).status_code, 429)
         self.assertEqual(self.send_password.delay.call_count + self.send_phone_code.delay.call_count, 5)
 
+    def test_codes_a_day_are_limited_per_phone(self):
+        # Five an hour, ten a day, as for login codes
+        with mock.patch.dict(SimpleRateThrottle.THROTTLE_RATES, {'check_phone': '100/hour'}):
+            for _ in range(10):
+                self.assertEqual(self.register().status_code, 202)
+                self.resend_delay_passes()
+            self.assertEqual(self.register().status_code, 429)
+        self.assertEqual(self.send_phone_code.delay.call_count, 10)
+
 
 class CodeTests(Base):
     def test_good_code_creates_account_and_logs_in(self):
@@ -183,6 +195,13 @@ class CodeTests(Base):
         self.assertEqual(self.register(email='mine@example.com', code=code).status_code, 201)
         self.assertEqual(ShopUser.objects.get(phone=PHONE).email, 'mine@example.com')
 
+    def test_taken_email_in_another_case(self):
+        ShopUser.objects.create(phone=OTHER, email='taken@example.com')
+        self.register(email='Taken@Example.com')
+        response = self.register(email='Taken@Example.com', code=self.code())
+        self.assertEqual(response.json(), {'email': ['Пользователь с указанным адресом уже зарегистрирован']})
+        self.assertFalse(ShopUser.objects.filter(phone=PHONE).exists())
+
     def test_taken_email_runs_out_of_attempts(self):
         ShopUser.objects.create(phone=OTHER, email='taken@example.com')
         self.register(email='taken@example.com')
@@ -198,6 +217,17 @@ class CodeTests(Base):
         response = self.register(code=self.code())
         self.assertEqual(response.status_code, 400)
         self.assertIn('phone', response.json())
+
+    def test_username_taken_in_between_is_told(self):
+        self.register(username='masha')
+        code = self.code()
+        ShopUser.objects.create(phone=OTHER, username='masha')
+        with username_taken_after_the_check() as checked:
+            response = self.register(username='masha', code=code)
+        self.assertTrue(checked)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.json()), ['username'])  # not the phone, which has no account
+        self.assertFalse(ShopUser.objects.filter(phone=PHONE).exists())
 
     def test_permanent_password(self):
         self.register(password='long-enough')
@@ -225,7 +255,7 @@ class CodeTests(Base):
         self.send_email_confirmation.delay.assert_not_called()  # nothing exists yet
         self.register(email='me@example.com', code=self.code())
         user = ShopUser.objects.get(phone=PHONE)
-        self.send_email_confirmation.delay.assert_called_once_with(user.id, 'me@example.com', Site.objects.get_current().id)
+        self.send_email_confirmation.delay.assert_called_once_with(user.id, 'me@example.com', Site.objects.get_current().id, phone_verified=True)
 
     def test_no_email_no_link(self):
         self.register()

@@ -20,6 +20,8 @@ REST_FRAMEWORK = {
         'check_phone_day': '10/day',
         # registration, per IP: it says which phones are taken, as check does
         'register': '20/hour',
+        # changes of the caller's account or orders, per IP: they say which phones, addresses and usernames are taken
+        'user_update': '20/hour',
         # login with SMS code or permanent password, per IP; wrong permanent passwords, per phone
         'login': '10/min',
         'login_phone': '10/hour',

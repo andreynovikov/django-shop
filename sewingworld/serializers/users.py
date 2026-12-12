@@ -2,6 +2,7 @@ import re
 from math import ceil
 
 from django.contrib.auth import authenticate, password_validation
+from django.db import IntegrityError, transaction
 
 from rest_framework import serializers
 from rest_framework.exceptions import Throttled
@@ -15,6 +16,9 @@ from sewingworld.throttles import PasswordFailureHourlyThrottle, PasswordFailure
 from shop.models import ShopUser, ShopUserManager, LoginCode, Bonus
 
 EMAIL_TAKEN = "Пользователь с указанным адресом уже зарегистрирован"
+PHONE_FIRST = "Чтобы изменить адрес, войдите на сайт с кодом из смс"
+# Where a login makes an account for an unknown phone, see LoginSerializer.validate
+SILENT_CONTEXTS = ('order', 'preorder', 'warranty')
 TOO_MANY_PASSWORDS = "Слишком много попыток входа с неверным паролем. Войдите с кодом из смс."
 
 
@@ -100,15 +104,21 @@ class UserSerializer(serializers.ModelSerializer):
         return norm_phone
 
     def validate_email(self, value):
-        if value == '':
-            return value
+        if value == '' or (self.instance is not None and value == self.instance.email):
+            return value  # the form sends the address it shows, whatever other accounts have
+        if self.instance is not None and not self.instance.phone_verified:
+            # An account made at checkout, whose phone no code has proven: whoever made it gets no address into it,
+            # and doesn't learn which ones are taken. Its address comes from an order, see adopt_order_email.
+            raise serializers.ValidationError(PHONE_FIRST)
         if self.email_taken(value):
             raise serializers.ValidationError(EMAIL_TAKEN)
         return value
 
     def email_taken(self, value):
-        another = ShopUser.objects.filter(email=value).first()
-        return another is not None and not (self.instance and another.id == self.instance.id)
+        others = ShopUser.objects.filter(email__iexact=value)
+        if self.instance is not None:
+            others = others.exclude(pk=self.instance.pk)
+        return others.exists()
 
     def validate_username(self, value):
         if value == '':
@@ -234,12 +244,17 @@ class LoginSerializer(serializers.Serializer):
     def validate(self, data):
         norm_phone = ShopUserManager.normalize_phone(data['phone'])
         exists = ShopUser.objects.filter(phone=norm_phone).exists()
-        if not exists and data.get('ctx', None) in ('order', 'preorder', 'warranty'):
+        if not exists and data.get('ctx', None) in SILENT_CONTEXTS:
             # Silently create user if they are creating order or registering warranty. Phone
             # is not proven, so account gets no password until owner logs in with SMS code.
-            user = ShopUser.objects.create_user(norm_phone)
-            user.registered = True
-            return user
+            try:
+                with transaction.atomic():
+                    user = ShopUser.objects.create_user(norm_phone)
+            except IntegrityError:
+                pass  # made in between by another request, maybe someone else's: logged in to as any account is, below
+            else:
+                user.registered = True
+                return user
 
         user = self.check_credentials(norm_phone, data.get('password'))
         if user:

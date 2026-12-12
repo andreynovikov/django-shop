@@ -1,3 +1,6 @@
+# Error reports, the errors app's included, hide the variables of the frames that run or send tasks getting secrets
+DEFAULT_EXCEPTION_REPORTER_FILTER = 'sewingworld.task_secrets.TaskSecretsFilter'
+
 LOGGING = {
     'version': 1,
     'disable_existing_loggers': False,
