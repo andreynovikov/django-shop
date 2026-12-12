@@ -286,34 +286,35 @@ def get_unfulfilled_orders():
 def notify_product_stocks(self, products, account, target_site_id=None):
     integration = Integration.get_for_utm_source(account, target_site_id)
 
-    stocks = []
+    stocks = {}
+    conflicts = {}
     sent = []
 
     products = list(Product.objects.filter(pk__in=products))
     counted = Product.get_stocks([product.pk for product in products], integration=integration)
     counted_express = Product.get_stocks([product.pk for product in products], integration=integration, express=True)
-    # At most 20 of a product; express warehouses get the stock of the integration's express suppliers
+    # At most 20 of a product; express warehouses get the stock of the integration's express suppliers. Each pair of
+    # offer and warehouse goes once: of a repeated pair Ozon updates one row and answers the others not updated, with
+    # no error. A pair that repeats with another stock (a warehouse listed twice in the settings, once as express, or
+    # products sharing an article) goes not at all and is the integration's failure.
     for product in products:
         stock = max(0, min(20, int(counted[product.pk])))
         express_stock = max(0, min(20, int(counted_express[product.pk])))
         for warehouse in integration.settings.get('warehouses', []):
-            if warehouse.get('is_express', False):
-                warehouse_stock = express_stock
-            else:
-                warehouse_stock = stock
-            stocks.append({
-                "offer_id": product.article,
-                "stock": warehouse_stock,
-                "warehouse_id": warehouse.get('id', 0)
-            })
+            warehouse_stock = express_stock if warehouse.get('is_express', False) else stock
+            pair = (product.article, warehouse.get('id', 0))
+            if stocks.setdefault(pair, warehouse_stock) != warehouse_stock:
+                conflicts.setdefault(pair, {stocks[pair]}).add(warehouse_stock)
         sent.append(product)
         if len(stocks) > 99:
             break
 
-    data = {'stocks': stocks}
+    data = {'stocks': [{'offer_id': offer_id, 'stock': stock, 'warehouse_id': warehouse_id}
+                       for (offer_id, warehouse_id), stock in stocks.items() if (offer_id, warehouse_id) not in conflicts]}
     logger.debug(data)
     with monitor(integration, self.name) as outcome:
-        result = _ozon_request(integration, '/v2/products/stocks', data)
+        # Nothing to send when every pair conflicts; an empty request otherwise still tells of missing warehouses
+        result = _ozon_request(integration, '/v2/products/stocks', data) if data['stocks'] or not conflicts else {}
         logger.debug(result)
         # A row per product and warehouse, such as
         # {'warehouse_id': 22936068942000, 'product_id': 0, 'offer_id': 'в92086', 'updated': False,
@@ -349,9 +350,18 @@ def notify_product_stocks(self, products, account, target_site_id=None):
             logger.info('Ozon products taken out of integration %s: %s', integration.pk, rows)
             transaction.on_commit(lambda: mail_detached_products.delay(integration.pk, rows))
 
+        failures = []
         if errors:
             logger.error('Ozon rejected stocks of integration %s: %s', integration.pk, errors)
-            outcome.fail('Ozon не принял остатки:\n' + '\n'.join(errors))
+            failures.append('Ozon не принял остатки:\n' + '\n'.join(errors))
+        if conflicts:
+            unsent = [f"{offer_id}, склад {warehouse_id}: разные остатки {', '.join(map(str, sorted(values)))}"
+                      for (offer_id, warehouse_id), values in conflicts.items()]
+            logger.error('Conflicting stocks of integration %s were not sent: %s', integration.pk, unsent)
+            failures.append('Остатки не отправлены, склад повторяется в настройках или код у нескольких товаров:\n'
+                            + '\n'.join(unsent))
+        if failures:
+            outcome.fail('\n'.join(failures))
     return None
 
 

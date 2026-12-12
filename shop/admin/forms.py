@@ -1,5 +1,6 @@
 import os
 import re
+from collections import Counter
 
 from tidylib import tidy_fragment
 
@@ -38,6 +39,17 @@ class IntegrationAdminForm(forms.ModelForm):
         super(IntegrationAdminForm, self).__init__(*args, **kwargs)
         self.fields['buyer'].queryset = Contractor.objects.filter(is_seller=False)
         self.fields['seller'].queryset = Contractor.objects.filter(is_seller=True)
+
+    def clean_settings(self):
+        """ Ozon sets the stock of a warehouse once a request, see integrations.ozon.tasks.notify_product_stocks """
+        value = self.cleaned_data.get('settings')
+        warehouses = value.get('warehouses') if isinstance(value, dict) else None
+        if isinstance(warehouses, list):
+            counted = Counter(str(warehouse.get('id')) for warehouse in warehouses if isinstance(warehouse, dict))
+            repeated = [warehouse_id for warehouse_id, num in counted.items() if num > 1]
+            if repeated:
+                raise forms.ValidationError(f"Склад указан несколько раз: {', '.join(repeated)}")
+        return value
 
     class Meta:
         widgets = {
