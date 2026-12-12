@@ -19,10 +19,13 @@ from django.test import RequestFactory, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from rest_framework.throttling import SimpleRateThrottle
+
 from shop import email_confirmation
 from shop.tasks import user_interaction
 from sewingworld.models import SiteProfile
-from shop.models import Basket, Integration, Order, ShopUser
+from sewingworld.serializers.users import EMAIL_TAKEN, PHONE_FIRST
+from shop.models import Basket, Integration, LoginCode, Order, ShopUser
 
 from .clients import StorefrontClient, add_storefront_key
 
@@ -77,7 +80,7 @@ class ProfileTests(ApiBase):
         self.assertFalse(response.json()['email_verified'])
         self.user.refresh_from_db()
         self.assertFalse(self.user.email_verified)
-        self.link.delay.assert_called_once_with(self.user.id, EMAIL, self.site.id)
+        self.link.delay.assert_called_once_with(self.user.id, EMAIL, self.site.id, phone_verified=True)
 
     def test_same_email_stays_confirmed(self):
         self.user.email, self.user.email_verified = EMAIL, True
@@ -95,6 +98,68 @@ class ProfileTests(ApiBase):
         self.assertFalse(self.user.email_verified)
         self.link.delay.assert_not_called()
 
+    def test_taken_email_in_any_case(self):
+        ShopUser.objects.create(phone='+79160000000', email=EMAIL)
+        for email in (EMAIL, EMAIL.upper()):
+            response = self.put(email=email)
+            self.assertEqual(response.status_code, 400, email)
+            self.assertEqual(response.json(), {'email': [EMAIL_TAKEN]}, email)
+        self.link.delay.assert_not_called()
+
+    def test_own_email_in_another_case(self):
+        self.user.email = EMAIL
+        self.user.save()
+        self.assertEqual(self.put(email=EMAIL.upper()).status_code, 200)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.email, EMAIL.upper())
+
+    def test_unchanged_email_that_another_account_has_too(self):
+        # Addresses were compared in the case they were typed in, so accounts may share one in another case
+        self.user.email = EMAIL.upper()
+        self.user.save()
+        ShopUser.objects.create(phone='+79160000000', email=EMAIL)
+        self.assertEqual(self.put(email=EMAIL.upper(), name='Иван').status_code, 200)
+        self.user.refresh_from_db()
+        self.assertEqual((self.user.name, self.user.email), ('Иван', EMAIL.upper()))
+        self.link.delay.assert_not_called()
+
+
+class UnprovenPhoneTests(ApiBase):
+    """ An account made at checkout, whose phone no code has proven yet: its address comes from orders only """
+    def setUp(self):
+        super().setUp()
+        self.user.phone_verified = False
+        self.user.save()
+
+    def test_address_waits_for_an_sms_login(self):
+        response = self.put(email=EMAIL)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {'email': [PHONE_FIRST]})
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.email, '')
+        self.link.delay.assert_not_called()
+
+    def test_taken_address_is_not_told(self):
+        ShopUser.objects.create(phone='+79160000000', email=EMAIL)
+        for email in (EMAIL, EMAIL.upper()):
+            self.assertEqual(self.put(email=email).json(), {'email': [PHONE_FIRST]}, email)
+
+    def test_the_rest_of_the_profile_changes(self):
+        self.user.email = EMAIL  # from an order, see adopt_order_email
+        self.user.save()
+        # The profile form sends the address it shows
+        self.assertEqual(self.put(email=EMAIL, name='Иван').status_code, 200)
+        self.assertEqual(self.put(email='').status_code, 200)
+        self.user.refresh_from_db()
+        self.assertEqual((self.user.name, self.user.email), ('Иван', ''))
+
+    def test_after_an_sms_login(self):
+        with mock.patch('sewingworld.api.users.send_password') as sms:
+            self.client.post(f'/api/v0/users/{PHONE}/check/', {}, format='json')
+            self.client.post('/api/v0/users/login/', {'phone': PHONE, 'password': sms.delay.call_args.args[1]}, format='json')
+        self.assertEqual(self.put(email=EMAIL).status_code, 200)
+        self.link.delay.assert_called_once_with(self.user.id, EMAIL, self.site.id, phone_verified=True)
+
 
 class LinkTests(ApiBase):
     def setUp(self):
@@ -104,12 +169,12 @@ class LinkTests(ApiBase):
 
     def test_link_again(self):
         self.assertEqual(self.send_link().status_code, 204)
-        self.link.delay.assert_called_once_with(self.user.id, EMAIL, self.site.id)
+        self.link.delay.assert_called_once_with(self.user.id, EMAIL, self.site.id, phone_verified=True)
 
     def test_own_account_only(self):
         self.assertEqual(self.send_link(client=StorefrontClient()).status_code, 403)
         other = ShopUser.objects.create(phone='+79160000000', email='other@example.com')
-        self.assertEqual(self.send_link(user=other).status_code, 403)
+        self.assertEqual(self.send_link(user=other).status_code, 404)  # as for no account, see AccountLookupTests
         self.link.delay.assert_not_called()
 
     def test_nothing_to_confirm(self):
@@ -188,6 +253,33 @@ class ConfirmTests(ApiBase):
         token = signing.dumps({'user': self.user.pk, 'email': EMAIL})  # no salt, as other signed values have
         self.assertEqual(self.confirm(token).status_code, 400)
 
+    def test_token_made_before_it_told_the_phone(self):
+        from django.core import signing
+        token = signing.dumps({'user': self.user.pk, 'email': EMAIL}, salt=email_confirmation.SALT, compress=True)
+        self.assertEqual(self.confirm(token).status_code, 400)
+        self.user.refresh_from_db()
+        self.assertFalse(self.user.email_verified)
+
+    def test_link_of_an_unproven_phone_works_till_it_is_proven(self):
+        # Whoever made the account at checkout for someone else's phone may have put their own address in it
+        self.user.phone_verified = False
+        self.user.save()
+        token = token_for(self.user)
+        self.assertEqual(self.confirm(token).status_code, 200)
+        with mock.patch('sewingworld.api.users.send_password') as sms:
+            client = StorefrontClient()
+            client.post(f'/api/v0/users/{PHONE}/check/', {}, format='json')
+            login = client.post('/api/v0/users/login/', {'phone': PHONE, 'password': sms.delay.call_args.args[1]}, format='json')
+        self.assertEqual(login.status_code, 200)
+        self.user.refresh_from_db()
+        self.assertEqual((self.user.phone_verified, self.user.email_verified), (True, False))
+        # The owner's first SMS login has made the old link dead
+        self.assertEqual(self.confirm(token).status_code, 400)
+        self.user.refresh_from_db()
+        self.assertFalse(self.user.email_verified)
+        self.assertFalse(LoginCode.objects.exists())  # used up
+        self.assertEqual(self.confirm(token_for(self.user)).status_code, 200)
+
 
 class OrderEmailTests(ApiBase):
     def order(self, **kwargs):
@@ -202,7 +294,7 @@ class OrderEmailTests(ApiBase):
         self.user.refresh_from_db()
         self.assertEqual(self.user.email, EMAIL)
         self.assertFalse(self.user.email_verified)
-        self.link.delay.assert_called_once_with(self.user.id, EMAIL, self.site.id)
+        self.link.delay.assert_called_once_with(self.user.id, EMAIL, self.site.id, phone_verified=True)
 
     def test_buyer_with_an_address_keeps_it(self):
         self.user.email = 'own@example.com'
@@ -218,6 +310,18 @@ class OrderEmailTests(ApiBase):
         self.user.refresh_from_db()
         self.assertEqual(self.user.email, '')
         self.link.delay.assert_not_called()
+
+    def test_changes_are_limited_per_client_with_those_of_the_profile(self):
+        # Each tells whether another account has the address, as a change of the profile does
+        order = self.order()
+        with mock.patch.dict(SimpleRateThrottle.THROTTLE_RATES, {'user_update': '2/hour'}):
+            self.assertEqual(self.put(name='Иван').status_code, 200)
+            self.assertEqual(self.put_order(order, EMAIL).status_code, 200)
+            self.assertEqual(self.put_order(order, 'other@example.com').status_code, 429)
+            self.assertEqual(self.put(name='Пётр').status_code, 429)
+            other = StorefrontClient(headers={'X-Real-IP': '203.0.113.9'})
+            other.force_login(self.user)
+            self.assertEqual(other.put(f'/api/v0/orders/{order.id}/', {'comment': 'Позвоните'}, format='json').status_code, 200)
 
 
 @override_settings(CACHES=CACHES)
@@ -245,6 +349,16 @@ class ConfirmationMailTests(TestCase):
         user_interaction.send_email_confirmation(self.user.id, EMAIL, self.site.id)
         user_interaction.send_email_confirmation(0, EMAIL, self.site.id)
         self.assertEqual(len(mail.outbox), 0)
+
+    def test_skips_link_asked_for_before_the_phone_was_proven(self):
+        # The link names the phone's state of the request, see read_token: one asked for before the first SMS login
+        # would no longer confirm the address
+        self.user.phone_verified = True
+        self.user.save()
+        user_interaction.send_email_confirmation(self.user.id, EMAIL, self.site.id, phone_verified=False)
+        self.assertEqual(len(mail.outbox), 0)
+        user_interaction.send_email_confirmation(self.user.id, EMAIL, self.site.id, phone_verified=True)
+        self.assertEqual(len(mail.outbox), 1)
 
 
 @override_settings(CACHES=CACHES, UNISENDER_KEY='key', UNISENDER_PRODUCT_REVIEW_LIST=1, UNISENDER_ABANDONED_BASKET_LIST=2)

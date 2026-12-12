@@ -26,10 +26,10 @@ class FlatPageViewSet(viewsets.ReadOnlyModelViewSet):
         return FlatPageSerializer
 
     def get_queryset(self):
-        return FlatPage.objects.filter(sites=self.request.site)
+        # A page marked as for registered users only is not shown: the storefronts render the pages for everyone
+        return FlatPage.objects.filter(sites=self.request.site, registration_required=False)
 
     def get_object(self):
-        # TODO: add support for authorization and template
         key = self.kwargs.get(self.lookup_field)
         self.kwargs[self.lookup_field] = '/{}/'.format(key)
         return super().get_object()

@@ -62,10 +62,10 @@ python manage.py postman_spec /tmp/spec.json  # OpenAPI spec of the Postman coll
 
 ## Accounts and communication
 
-- API phone validation accepts `+7` only; don't apply it to marketplace/system records. Registration and phone changes require an SMS code (`PhoneCode`). Silent checkout/preorder/warranty accounts stay unverified until SMS login; first verification resets email verification.
+- API phone validation accepts `+7` only; don't apply it to marketplace/system records. Registration and phone changes require an SMS code (`PhoneCode`). Silent checkout/preorder/warranty accounts stay unverified until SMS login; first verification resets email verification and voids earlier confirmation links. Until then the API puts no new address into the account's email, it only clears it; only an order gives one to an account without an address.
 - Passwords: at least eight characters, no complexity rules, no lockout. Reveal an occupied email only after a correct SMS code.
 - Customer mail requires `email_verified`; order mail waits for confirmation (see `shop/tasks/user_interaction.py`).
-- Reading all users/orders takes `shop.api_read_users`/`shop.api_read_orders`, checked by `reads_all()` in `sewingworld/api/common.py` without the superuser shortcut. Writes stay limited to the caller's own records.
+- Reading all users/orders takes `shop.api_read_users`/`shop.api_read_orders`, checked by `reads_all()` in `sewingworld/api/common.py` without the superuser shortcut. Writes stay limited to the caller's own records, and anyone else's account answers 404, as a missing one does.
 - Keep basket restore/clear and logout as POST. Preserve CSRF/session protections and the cookie compatibility period below.
 
 ## Signals, tasks and stock

@@ -129,7 +129,7 @@ class ChangeTests(Base):
 
     def test_only_own_account(self):
         other = ShopUser.objects.create(phone='+79160000000')
-        self.assertEqual(self.put(user=other, phone=NEW).status_code, 403)
+        self.assertEqual(self.put(user=other, phone=NEW).status_code, 404)  # as for no account
         self.send_phone_code.delay.assert_not_called()
 
     def test_flags_are_read_only(self):

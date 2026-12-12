@@ -39,8 +39,10 @@ from sewingworld.serializers.orders import OrderListSerializer, OrderSerializer,
     OrderFullSerializer, PreorderSerializer, ReservableSerializer, ReservationCloseSerializer, ReserveAvailabilitySerializer, \
     ReserveSerializer, SerialSerializer, StoreReservationsSerializer
 
-from .common import FORBIDDEN, NOT_FOUND, READ_ORDERS, STORE_ASSISTANT, StandardResultsSetPagination, assisted_stores, \
-    holds_api_permission, id_params, reads_all
+from sewingworld.throttles import UserUpdateIpThrottle
+
+from .common import FORBIDDEN, NOT_FOUND, READ_ORDERS, STORE_ASSISTANT, THROTTLED, StandardResultsSetPagination, \
+    assisted_stores, holds_api_permission, id_params, reads_all
 from .shopping import MAX_QUANTITY, PRODUCT_NOT_ORDERABLE
 from .users import queue_email_confirmation
 
@@ -210,10 +212,12 @@ def adopt_order_email(request, view, order):
     update=extend_schema(responses={
         200: OrderSerializer, 400: ORDER_ERRORS, 403: FORBIDDEN, 404: NOT_FOUND,
         409: OpenApiResponse(ErrorDetailSerializer, description='The order is no longer new: only managers change it'),
+        429: THROTTLED,
     }),
     partial_update=extend_schema(responses={
         200: OrderSerializer, 400: ORDER_ERRORS, 403: FORBIDDEN, 404: NOT_FOUND,
         409: OpenApiResponse(ErrorDetailSerializer, description='The order is no longer new: only managers change it'),
+        429: THROTTLED,
     }),
 )
 class OrderViewSet(viewsets.ModelViewSet):
@@ -224,6 +228,13 @@ class OrderViewSet(viewsets.ModelViewSet):
     def reads_all(self):
         """ Every order is read, by the holder of api_read_orders; anything else is done to the caller's own orders """
         return self.action in ('list', 'retrieve') and reads_all(self.request, READ_ORDERS)
+
+    def get_throttles(self):
+        if self.action in ('update', 'partial_update'):
+            # An email typed for the order becomes the buyer's unless another account has it, see adopt_order_email,
+            # so changes tell which addresses are taken, as changes of the profile do, and share their limit
+            return [UserUpdateIpThrottle()]
+        return super().get_throttles()
 
     def get_serializer_class(self):
         if self.reads_all():

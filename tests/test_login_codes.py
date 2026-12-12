@@ -7,9 +7,11 @@ from unittest import mock
 
 from django.core.cache import cache
 from django.db import connection
-from django.db.models import F
+from django.db.models import F, QuerySet
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
+
+from rest_framework.throttling import SimpleRateThrottle
 
 from shop.models import LoginCode, ShopUser
 
@@ -328,6 +330,46 @@ class LookupTests(Base):
             self.resend_delay_passes()
         self.assertEqual(self.check('9161234567').status_code, 429)
         self.assertEqual(self.sms.delay.call_count, 5)
+
+
+class SilentLoginTests(Base):
+    """ A login at checkout makes an account for a phone that has none, without a code """
+    def test_logins_at_checkout_are_limited_per_client(self):
+        # Each tells whether the phone has an account, and makes one for a phone that has none
+        self.customer(OTHER)
+        with mock.patch.dict(SimpleRateThrottle.THROTTLE_RATES, {'login': '100/min'}):
+            for n in range(20):
+                phone = OTHER if n % 2 else f'+791600000{n:02d}'
+                self.assertEqual(self.login(phone=phone, ctx='order').status_code, 403 if n % 2 else 200, phone)
+            for phone in ('+79161111111', OTHER):  # an unknown phone and a known one alike
+                self.assertEqual(self.login(phone=phone, ctx='warranty').status_code, 429, phone)
+            self.assertFalse(ShopUser.objects.filter(phone='+79161111111').exists())
+            # Other logins are not counted, nor other clients
+            self.assertEqual(self.login(phone=OTHER, password=WRONG_CODE).status_code, 403)
+            other_client = StorefrontClient(headers={'X-Real-IP': '203.0.113.9'})
+            self.assertEqual(self.login(client=other_client, phone='+79161111111', ctx='preorder').status_code, 200)
+            # The context counts as the serializer reads it, with the spaces around trimmed
+            self.assertEqual(self.login(phone='+79162222222', ctx=' order ').status_code, 429)
+            self.assertFalse(ShopUser.objects.filter(phone='+79162222222').exists())
+
+    def test_account_made_in_between_is_not_logged_into(self):
+        # Another login at checkout for the phone, maybe someone else's, made the account after this one looked
+        self.customer()
+        looked = []
+        exists = QuerySet.exists
+
+        def made_after_the_look(queryset):
+            if queryset.model is ShopUser and not looked:
+                looked.append(queryset)
+                return False
+            return exists(queryset)
+
+        with mock.patch.object(QuerySet, 'exists', made_after_the_look):
+            response = self.login(ctx='order')
+        self.assertTrue(looked)
+        self.assertEqual(response.status_code, 403)  # as for any account, the code from SMS logs in
+        self.assertIsNone(self.current())
+        self.assertEqual(ShopUser.objects.filter(phone=PHONE).count(), 1)
 
 
 class PermanentPasswordTests(Base):

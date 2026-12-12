@@ -8,6 +8,7 @@ from django.db import close_old_connections, connection
 from django_celery_results.models import TaskResult
 
 from . import error_notices  # noqa: F401, its receiver
+from .task_secrets import hide_secret_arguments
 
 
 logger = logging.getLogger("django")
@@ -20,7 +21,10 @@ UNRECORDED_TASKS = {"shop.tasks.heartbeat"}
 
 @before_task_publish.connect
 def create_task_result_on_publish(sender=None, headers=None, body=None, **kwargs):
-    if "task" not in headers or headers["task"] in UNRECORDED_TASKS:
+    if "task" not in headers:
+        return
+    hide_secret_arguments(headers, body)
+    if headers["task"] in UNRECORDED_TASKS:
         return
 
     # Monitoring needs to see tasks while they are still waiting for a worker.
