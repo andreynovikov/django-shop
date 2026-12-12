@@ -27,6 +27,15 @@ class SmsRuTests(SimpleTestCase):
         self.assertEqual([urlsplit(url).scheme for url in urls], ['https', 'https'])
         self.assertEqual([parse_qs(urlsplit(url).query)['api_id'] for url in urls], [['main-key'], ['bonus-key']])
 
+    def test_refusals_are_described(self):
+        response = mock.Mock()
+        response.read.return_value = b'214\n'
+        with mock.patch('sewingworld.smsru.urlopen', return_value=response):
+            result = smsru.Client('main-key').send('+77011234567', 'Код 1234')
+        self.assertEqual(result['code'], 214)
+        self.assertIn('зарубежом', result['descr'])
+        self.assertIsNone(result['msg'])
+
 
 class SmsUslugiTests(SimpleTestCase):
     def test_each_client_keeps_its_own_login(self):
