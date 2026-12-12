@@ -614,8 +614,11 @@ class SmsTests(HealthTestCase):
         self.assertEqual(self.queued.call_count, 2)  # restored
 
     def test_errors_about_the_recipient_are_not_the_provider(self):
-        self.assertEqual(self.send(202, 'Неправильно указан получатель')['code'], 202)
-        self.assertEqual(self.check().failures, 0)
+        # a wrong number, a foreign one (+7 7xx of Kazakhstan), sms.ru's stop-list, too many codes to the number
+        for code in (202, 214, 215, 233):
+            with self.subTest(code=code):
+                self.assertEqual(self.send(code, 'Отказ')['code'], code)
+                self.assertEqual(self.check().failures, 0)
 
     def test_connection_errors_count(self):
         self.client.send.side_effect = URLError('timed out')
