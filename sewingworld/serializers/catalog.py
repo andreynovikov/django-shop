@@ -15,7 +15,9 @@ from shop.models import Category, Product, ProductRelation, ProductKind, Manufac
 
 from sewingworld.filters import category_filters
 
-from .common import NumberReadOnlyField, NonNullModelSerializer, DynamicFieldsModelSerializer, VersionedImageField, versioned_url
+from .common import (
+    NumberReadOnlyField, NonNullModelSerializer, DynamicFieldsModelSerializer, VersionedImageField, public_stock, versioned_url,
+)
 from .content import CountrySerializer, SalesActionSerializer
 
 
@@ -271,7 +273,7 @@ class ProductListSerializer(DynamicFieldsModelSerializer):
         return obj.site_cost(request.site)
 
     def get_instock(self, obj) -> int:
-        return max(min(obj.instock, 10), 0)
+        return public_stock(obj.instock)
 
     def get_sales(self, obj) -> list[str] | None:
         # the notices of the request site's sales actions
@@ -300,14 +302,17 @@ class ProductSerializer(NonNullModelSerializer):
     gifts = serializers.SerializerMethodField()
     sales = serializers.SerializerMethodField()
     stitches = serializers.SerializerMethodField()
-    instock = serializers.ReadOnlyField()
+    instock = serializers.SerializerMethodField()
     discount = serializers.ReadOnlyField()
 
     class Meta:
         model = Product
-        exclude = ('sp_price', 'sp_cur_price', 'cur_price', 'max_discount', 'ws_max_discount',
+        # Private columns: the exact stock (num), the dealers' prices and discounts (ws_), the prices' sources and
+        # limits, and notes for staff. Lists can't be ordered by them either, see ProductOrderingFilter.
+        exclude = ('sp_price', 'sp_cur_price', 'cur_price', 'max_discount', 'ws_max_discount', 'max_val_discount',
                    'forbid_price_import', 'forbid_ws_price_import', 'show_on_sw', 'firstpage',
-                   'num', 'recalculate_price', 'ws_cur_price', 'cur_code', 'ws_cur_code', 'sp_cur_code',
+                   'num', 'recalculate_price', 'ws_price', 'ws_pct_discount', 'ws_cur_price', 'cur_code', 'ws_cur_code', 'sp_cur_code',
+                   'swcode', 'comment_packer',
                    'sites', 'sales_actions', 'stock', 'related', 'bid', 'cbid', 'fts_vector',
                    'image_width', 'image_height', 'big_image_width', 'big_image_height')  # in image and big_image
 
@@ -316,11 +321,12 @@ class ProductSerializer(NonNullModelSerializer):
         self.fields['constituents'].context.update(self.context)
 
     @classmethod
-    def prefetch(cls, queryset):
-        """ The products with the related rows that the page needs, in a few queries """
+    def prefetch(cls, queryset, site):
+        """ The products with the related rows that the page on the site needs, in a few queries """
+        parts = Product.priced_for(Product.objects.all(), site)  # of a set
         return queryset.select_related('manufacturer', 'country', 'developer_country').prefetch_related(
             'site_prices',
-            Prefetch('constituents', queryset=ProductListSerializer.prefetch(Product.objects.all())),
+            Prefetch('constituents', queryset=ProductListSerializer.prefetch(parts)),
         )
 
     @extend_schema_field(CategoryBriefSerializer(many=True))
@@ -341,6 +347,9 @@ class ProductSerializer(NonNullModelSerializer):
     def get_cost(self, obj) -> float:
         request = self.context.get('request')
         return obj.site_cost(request.site)
+
+    def get_instock(self, obj) -> int:
+        return public_stock(obj.instock)
 
     @extend_schema_field(ProductListSerializer(many=True))
     def get_accessories(self, obj):

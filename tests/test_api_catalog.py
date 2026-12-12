@@ -8,11 +8,41 @@ from django.test import TestCase
 from shop.models import Category, Favorites, Manufacturer, Order, OrderItem, Product, ProductImage, ProductKind, ProductPrice, ProductRelation, \
     ProductSet, SalesAction, ShopUser, Stock, Store, Supplier
 from sewingworld.models import SiteProfile
+from sewingworld.serializers.catalog import ProductSerializer
 
 from .clients import StorefrontClient, add_storefront_key, count_queries, signed_in
 from .fixtures import add_catalog, add_city, add_product
 
 BAD_PARAMETER = ['Неверное значение']
+
+# What a product's page tells everyone. A new column of products is published unless ProductSerializer excludes it:
+# exclude it there when it is private (stock, dealers' prices, notes for staff), or add it here.
+PUBLISHED_PRODUCT_FIELDS = (
+    'absent', 'accessories', 'allow_reviews', 'article', 'big_image', 'categories', 'certificate', 'code',
+    'comment_warranty', 'complect', 'constituents', 'consultant_delivery_price', 'cost', 'country', 'coupon',
+    'credit_allowed', 'dealertxt', 'delivery', 'descr', 'deshevle', 'developer_country', 'discount', 'enabled',
+    'extended_warranty', 'fabric_hard', 'fabric_leather', 'fabric_lite', 'fabric_medium', 'fabric_stretch',
+    'fabric_veryhard', 'fabric_verylite', 'gift', 'gifts', 'gtin', 'gtins', 'height', 'hide_contents', 'id',
+    'image', 'images', 'instock', 'isnew', 'kind', 'km_class', 'km_font', 'km_needles', 'km_prog', 'km_rapport',
+    'length', 'manuals', 'manufacturer', 'manufacturer_warranty', 'measure', 'merchant', 'not_for_sale',
+    'opinion', 'order', 'ov_freearm', 'ozon_link', 'pack_factor', 'partnumber', 'pct_discount', 'preorder',
+    'present', 'price', 'prom_autothread', 'prom_bhlenght', 'prom_button_diainner', 'prom_button_diaouter',
+    'prom_cutting', 'prom_fabric_type', 'prom_foot_lift', 'prom_needle_height', 'prom_needle_num',
+    'prom_needle_type', 'prom_needle_width', 'prom_oil_type', 'prom_overstitch_lenght', 'prom_overstitch_width',
+    'prom_platform_type', 'prom_power', 'prom_shuttle_type', 'prom_speed', 'prom_stitch_lenght',
+    'prom_stitch_type', 'prom_stitch_width', 'prom_threads_num', 'prom_transporter_type', 'prom_weight',
+    'recomended', 'runame', 'sales', 'sales_notes', 'seodescr', 'service_life', 'shortdescr', 'similar',
+    'sm_advisor', 'sm_advisor_bool', 'sm_alphabet', 'sm_alphabet_bool', 'sm_autobuttonhole_bool',
+    'sm_autocutter', 'sm_autostop', 'sm_buttonhole', 'sm_constant', 'sm_cover', 'sm_diffeed', 'sm_display',
+    'sm_dualtransporter', 'sm_dualtransporter_bool', 'sm_easythreading', 'sm_feedwidth', 'sm_fix',
+    'sm_footheight', 'sm_freearm', 'sm_kneelift', 'sm_light', 'sm_maxi', 'sm_maxi_bool', 'sm_memory',
+    'sm_mirror', 'sm_needles', 'sm_needleupdown', 'sm_organizer', 'sm_patterncreation_bool', 'sm_platformlenght',
+    'sm_power', 'sm_presscontrol', 'sm_ruler', 'sm_shuttletype', 'sm_software', 'sm_speedcontrol', 'sm_spool',
+    'sm_startstop', 'sm_stitchlenght', 'sm_stitchquantity', 'sm_stitchwidth', 'sm_threader', 'sm_threader_bool',
+    'sm_wastebin', 'spec', 'state', 'stitches', 'suspend', 'sw_datalink', 'sw_hoopsize', 'title', 'tnved',
+    'type_prefix', 'val_discount', 'variations', 'video_url', 'warranty', 'wb_link', 'weight', 'whatis',
+    'whatisit', 'width', 'ws_pack_only', 'yandexdescr',
+)
 
 
 class Base(TestCase):
@@ -537,6 +567,78 @@ class ProductTests(Base):
         response = self.get('products/1/video/qr/')
         self.assertEqual(response['Content-Type'], 'image/svg+xml')
         self.assertIn(b'<svg', response.content)
+
+
+class PrivateDataTests(Base):
+    """ Exact stock and the dealers' prices never leave the backend, whatever the endpoint """
+    def setUp(self):
+        super().setUp()
+        self.supplier = Supplier.objects.create(code='s1', code1c='s1', name='Склад', order=1, count_in_stock=Supplier.COUNT_STOCK)
+        add_product(1, title='Б', num=37, ws_price=700, ws_pct_discount=5, max_val_discount=100, swcode='sw1',
+                    comment_packer='Хрупкое', sites=[self.site], categories=[self.machines])
+        add_product(2, title='А', num=3, sites=[self.site], categories=[self.machines])
+
+    def instock(self, pk, recount=False):
+        """ The product's stock from its page, by its code, its list entry and the list, counted again each time """
+        values = []
+        for path, params in ((f'products/{pk}/', {}), (f'products/p{pk}/bycode/', {}), (f'products/{pk}/info/', {}),
+                             ('products/', {'id': pk}), ('products/', {'id': pk, 'for_xml': 'true'})):
+            if recount:
+                Product.objects.filter(pk=pk).update(num=-1)
+            data = self.get(path, **params).json()
+            values.append((data['results'][0] if 'results' in data else data)['instock'])
+        self.assertEqual({type(value) for value in values}, {int}, values)
+        return values
+
+    def test_stock_up_to_ten(self):
+        self.assertEqual(self.instock(1), [10] * 5)
+        self.assertEqual(self.instock(2), [3] * 5)
+
+    def test_counted_stock_in_whole_units(self):
+        Stock.objects.create(product_id=2, supplier=self.supplier, quantity=2.5)
+        self.assertEqual(self.instock(2, recount=True), [2] * 5)
+        self.assertEqual(Product.objects.get(pk=2).num, 2)
+        Stock.objects.filter(product_id=2).update(quantity=0.5)
+        self.assertEqual(self.instock(2, recount=True), [0] * 5)
+
+    def test_private_columns_stay_private(self):
+        data = self.get('products/1/').json()
+        self.assertFalse({'num', 'ws_price', 'ws_pct_discount', 'max_val_discount', 'swcode', 'comment_packer'} & set(data))
+
+    def test_published_fields(self):
+        self.assertEqual(tuple(sorted(ProductSerializer().fields)), PUBLISHED_PRODUCT_FIELDS)
+
+    def test_private_columns_order_nothing(self):
+        def ids(ordering):
+            return [product['id'] for product in self.get('products/', ordering=ordering).json()['results']]
+
+        self.assertEqual(ids('-title'), [1, 2])  # by the title by default, so 2 comes first
+        for ordering in ('-num', 'num', '-ws_price', '-max_val_discount', '-swcode', '-ws_pct_discount', '-ws_price,title'):
+            with self.subTest(ordering):
+                self.assertEqual(ids(ordering), [2, 1])
+
+    def test_wholesale_site_tells_of_its_own_products_only(self):
+        """ A wholesale site's prices are the dealers': it tells them of products on sale there only """
+        add_product(3, ws_price=500, enabled=True, categories=[self.machines])  # in the site's catalog, on sale on no site
+        Product.objects.filter(pk=1).update(enabled=True)  # sales actions list enabled products
+        ProductSet.objects.create(declaration_id=1, constituent_id=3)
+        ProductSet.objects.create(declaration_id=1, constituent_id=2)
+        action = SalesAction.objects.create(name='Скидки', slug='sale', order=0, active=True)
+        action.sites.add(self.site)
+        action.products.add(1, 3)
+        user = signed_in(ShopUser.objects.create(phone='+79161234567'))
+        paths = ('products/3/', 'products/p3/bycode/', 'products/3/info/', 'products/3/images/', 'products/3/price/')
+
+        def told():
+            return ([user.get(f'/api/v0/{path}').status_code for path in paths],
+                    sorted(part['id'] for part in self.get('products/1/').json()['constituents']),
+                    sorted(part['id'] for part in self.get('products/p1/bycode/').json()['constituents']),
+                    sorted(product['id'] for product in self.get('salesactions/sale/products/').json()['results']))
+
+        self.assertEqual(told(), ([200] * 5, [2, 3], [2, 3], [1, 3]))  # a retail site's prices are public
+        SiteProfile.objects.filter(site=self.site).update(wholesale=True)
+        self.assertEqual(told(), ([404] * 5, [2], [2], [1]))
+        self.assertEqual(self.get('products/1/info/').json()['price'], 700)  # its own products have the dealer price
 
 
 class StoreStockTests(Base):

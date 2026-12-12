@@ -448,6 +448,16 @@ class Product(models.Model):
         return price - discount
 
     @staticmethod
+    def priced_for(queryset, site):
+        """
+        The products whose prices the site may tell: all of them, except on a wholesale site, whose prices are the
+        dealers': only the products on sale there
+        """
+        if hasattr(site, 'profile') and site.profile.wholesale:
+            return queryset.filter(sites=site)
+        return queryset
+
+    @staticmethod
     def with_site_cost(queryset, site):
         """
         The products with the alias `cost`: site_cost() in SQL, for the list to filter and sort by the price that
@@ -489,9 +499,10 @@ class Product(models.Model):
     def save_stock(self, num):
         """
         Saves the stock counted, and only it: the whole row would put back what this copy holds over changes saved
-        since it was read, such as prices from an import. The receivers of post_save still see the new stock.
+        since it was read, such as prices from an import. The receivers of post_save still see the new stock: whole
+        units, as the column keeps them, though suppliers may hold fractions.
         """
-        self.num = num
+        self.num = int(num)
         try:
             super().save(update_fields=['num'])
         except DatabaseError:

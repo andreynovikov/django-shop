@@ -27,6 +27,18 @@ class IntegerReadOnlyField(serializers.ReadOnlyField):
     pass
 
 
+# Exact stock is never public: the storefronts and the integrations' feeds see at most STOREFRONT_STOCK, and the
+# marketplace feeds' stock goes up to MARKETPLACE_STOCK, as the Ozon, WB and YM stock pushes do. The storefronts
+# compare stock with small thresholds and dor-tak.ru's packs of 10, so STOREFRONT_STOCK must not go below 10.
+STOREFRONT_STOCK = 10
+MARKETPLACE_STOCK = 20
+
+
+def public_stock(stock, limit=STOREFRONT_STOCK) -> int:
+    """ Stock as it may leave the backend: whole units, none below zero, at most the limit """
+    return max(0, min(limit, int(stock)))
+
+
 class ErrorDetailSerializer(serializers.Serializer):
     # Body of DRF exceptions in the API schema, e.g. 403 Forbidden or 404 Not Found
     detail = serializers.CharField()

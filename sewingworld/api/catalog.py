@@ -67,7 +67,14 @@ class ProductKindViewSet(viewsets.ReadOnlyModelViewSet):
 
 
 class ProductOrderingFilter(filters.OrderingFilter):
-    """ Orders by any column, or by cost: the price that the site shows, its discounts taken off """
+    """
+    Orders by any column that the products' pages publish, or by cost: the price that the site shows, its discounts
+    taken off. The order of a list would tell the private columns, such as the exact stock, apart.
+    """
+    def get_valid_fields(self, queryset, view, context=None):
+        private = set(ProductSerializer.Meta.exclude)
+        return [field for field in super().get_valid_fields(queryset, view, context) if field[0] not in private]
+
     def filter_queryset(self, request, queryset, view):
         terms = request.query_params.get(self.ordering_param, '').split(',')
         if 'cost' in {term.strip().lstrip('-') for term in terms}:
@@ -114,10 +121,14 @@ class ProductViewSet(viewsets.ReadOnlyModelViewSet):
         queryset = super().get_queryset()
         if self.action == 'list':
             queryset = queryset.filter(sites=self.request.site)
+        else:  # a wholesale site tells the dealers' prices of its own products only, whatever the action
+            queryset = Product.priced_for(queryset, self.request.site)
         if self.action in ('list', 'info', 'retrieve', 'bycode'):
             fields = self.requested_fields()
             if fields is not None:
                 queryset = ProductListSerializer.prefetch(queryset, fields)
+            elif self.get_serializer_class() is ProductSerializer:
+                queryset = ProductSerializer.prefetch(queryset, self.request.site)
             else:
                 queryset = self.get_serializer_class().prefetch(queryset)
         return queryset

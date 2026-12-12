@@ -162,7 +162,7 @@ TAGS = [
     ('blog', 'Blog entries, categories and tags.'),
     ('forum', 'The old forum, read only.'),
     ('reviews', 'Product reviews: `reviews/shop.product/<product id>/`.'),
-    ('stocks', 'Supplier stocks. Needs a token of a user with the model permission.'),
+    ('stocks', "Each supplier's exact stock. Needs a staff user's token with the model permission."),
     ('integrations', 'Sales channels and the products they export. Needs a token of a user with the model permission.'),
     ('schema', 'This OpenAPI schema, as production serves it. Needs a token.'),
     ('payments', 'YooKassa payments of an order. They use the session, not the token.'),
