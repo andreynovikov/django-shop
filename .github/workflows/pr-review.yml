@@ -59,7 +59,8 @@ jobs:
       - name: Run Gemini code review
         if: steps.api-key.outputs.present == 'true'
         id: gemini
-        uses: google-github-actions/run-gemini-cli@v0
+        # pinned: the step has the API key and the token that writes to the pull request
+        uses: google-github-actions/run-gemini-cli@f77273f4c914e4bf38440cf36a0369cb64a37489  # v0.1.22
         env:
           GEMINI_CLI_TRUST_WORKSPACE: 'true'
         with:
@@ -108,24 +109,21 @@ jobs:
           VERDICT_FILE: ${{ runner.temp }}/verdict.txt
         run: |
           rm -rf .pr-review-context
-          if [ -z "$REVIEW_BODY" ]; then
-            echo "::warning::Gemini code review produced no output."
-            exit 0
-          fi
+          # A review passes only on its own verdict: no output, or none on its last line, fails the check
           python3 -c '
           import os, pathlib, re
 
-          body = os.environ["REVIEW_BODY"]
-          verdict = "PASS"
-          lines = []
-          for line in body.splitlines():
-              m = re.match(r"^\s*(?:\*\*)?VERDICT:\s*(BLOCK|PASS)(?:\*\*)?\s*$", line, re.IGNORECASE)
-              if m:
-                  verdict = m.group(1).upper()
-              else:
-                  lines.append(line)
+          def verdict_of(line):
+              m = re.match(r"^\s*(?:\*\*|`)?VERDICT:\s*(BLOCK|PASS)(?:\*\*|`)?\s*$", line, re.IGNORECASE)
+              return m.group(1).upper() if m else None
 
-          cleaned = "\n".join(lines).strip()
+          def take_verdict(text):
+              """ The text without its last line, and the verdict on it, if it is one """
+              lines = text.rstrip().splitlines()
+              verdict = verdict_of(lines[-1]) if lines else None
+              return ("\n".join(lines[:-1]) if verdict else text).strip(), verdict
+
+          cleaned, verdict = take_verdict(os.environ.get("REVIEW_BODY", ""))
           # A review wrapped in a code block anyway (```markdown ... ```) would show as Markdown source, so it is unwrapped,
           # but only when the code blocks inside still pair up. A bare fence may instead open a code block the review
           # starts with: it is a wrapper only if no line inside closes it first. Fences as in CommonMark.
@@ -154,6 +152,16 @@ jobs:
               inner = outer[1:-1]
               if balanced(inner) and (opening[1] or not any(closes(line, opening[0]) for line in inner)):
                   cleaned = "\n".join(inner).strip()
+                  if verdict is None:  # the verdict inside the code block
+                      cleaned, verdict = take_verdict(cleaned)
+          if not cleaned and verdict is None:
+              verdict = "EMPTY"
+          elif verdict is None:
+              verdict = "INCONCLUSIVE"
+              cleaned = ("**Inconclusive:** the review ends without a verdict, so it may be cut short. "
+                         "Push again or re-run the review.\n\n" + cleaned)
+          elif not cleaned:  # a review comment needs a body
+              cleaned = "*(The review gives its verdict without a summary.)*"
           limit = 64000
           if len(cleaned) > limit:
               cleaned = cleaned[:limit] + "\n\n*(Review truncated to fit GitHub comment size limit.)*"
@@ -163,9 +171,18 @@ jobs:
           verdict=$(cat "$VERDICT_FILE")
           # run-gemini-cli puts the prompt and the response in the summary itself; only the verdict as read here is added
           echo "**Verdict:** $verdict" >> "$GITHUB_STEP_SUMMARY"
-          if [ "$verdict" = "BLOCK" ]; then
-            gh pr review "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --request-changes --body-file "$BODY_FILE"
-            echo "::error::Gemini code review found Critical issues."
-            exit 1
-          fi
-          gh pr review "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --comment --body-file "$BODY_FILE"
+          case "$verdict" in
+            EMPTY)
+              echo "::error::Gemini code review produced no output."
+              exit 1 ;;
+            BLOCK)
+              gh pr review "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --request-changes --body-file "$BODY_FILE"
+              echo "::error::Gemini code review found Critical issues."
+              exit 1 ;;
+            INCONCLUSIVE)
+              gh pr review "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --comment --body-file "$BODY_FILE"
+              echo "::error::Gemini code review ended without a verdict."
+              exit 1 ;;
+            *)
+              gh pr review "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --comment --body-file "$BODY_FILE" ;;
+          esac
