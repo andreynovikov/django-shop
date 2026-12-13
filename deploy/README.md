@@ -1001,7 +1001,9 @@ built by GitHub Actions:
 | singer | /www/singer.ru            | singer | 4102 |
 | dortak | /www/dor-tak.ru           | dortak | 4105 |
 
-Stage uses the `sworld` image with its own deployment name and port. The `deployment` Ansible tag installs the
+Stage uses the `sworld` image with its own deployment name and port. It runs every push before the tests, with
+production's configuration and API, so nginx asks for a login of `/etc/nginx/htpasswd` there (the `basic_auth`
+include), as on the stats site. The `deployment` Ansible tag installs the
 shared Compose file from `main` at `/etc/sworld/storefront-compose.yaml`. The deploy script sets each site's Compose project
 directory, so `templates/` supplies XML feed templates and `.docker/` holds the static files nginx serves.
 nginx proxies everything else to `127.0.0.1:<port>`. Keep site-specific feed templates in place and update them
