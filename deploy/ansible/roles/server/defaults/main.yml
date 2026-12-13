@@ -70,6 +70,8 @@ server_frontend_sites:
 
 # The image tag of a deployment's first start, by deployment name, in place of the one chosen as above
 server_frontend_tags: {}
+# How many seconds a deploy waits for the started storefront to answer before it fails. They answer within seconds.
+server_frontend_ready_timeout: 120
 
 # The repository the backend is cloned from and the registry of the storefront images. Both are set in the inventory,
 # see inventory.example.yml.
