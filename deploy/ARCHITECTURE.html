@@ -267,8 +267,8 @@ on <code>sworld</code> early.</p>
     <td>Staff only, with two-factor login. Longer time limits for exports and printed labels.</td></tr>
   <tr><td>familysew.ru, janome.club, singer.ru, dor-tak.ru</td><td>Their storefronts</td><td>Each has alias domains.</td></tr>
   <tr><td>stage.sewing-world.ru</td><td>The latest sworld build</td>
-    <td>Every push to <code>sworld</code> lands here. It uses the <b>production</b> API and database: an order placed on
-    stage is a real order.</td></tr>
+    <td>Every push to <code>sworld</code> lands here, behind basic auth. It uses the <b>production</b> API and database:
+    an order placed on stage is a real order.</td></tr>
   <tr><td>stats.sewing-world.ru</td><td>Grafana, and Prometheus at <code>/prometheus</code></td><td>Behind basic auth.</td></tr>
 </table>
 <p>How the backend tells the sites apart: each site is a Django <code>Site</code> with a <code>SiteProfile</code>
