@@ -8,9 +8,11 @@ import { useQueryStates, parseAsString, parseAsInteger } from 'nuqs'
 import { pageContentWrapper } from '@/components/layout/page-content-wrapper'
 import ProductCard from '@/components/product/card'
 import PageSelector, { SmallPageSelector } from '@/components/page-selector'
+import { LoadError } from '@/components/load-error'
 import { PageLoading } from '@/components/loading'
 
 import { productKeys, loadProducts } from '@/lib/queries'
+import { baseFilters } from '@/lib/catalog'
 import { useCatalog } from '@/lib/catalog/hooks'
 import rupluralize from '@/lib/rupluralize'
 
@@ -51,15 +53,16 @@ export default function SearchResults() {
   // the cart's link back to the catalog leads to these results
   useCatalog()
 
-  const filters = { text }
-  const { data: products, isSuccess, isLoading, isError } = useQuery({
+  // only the products the site lists, as the catalog does, which the backend lets customers order
+  const filters = { ...baseFilters, text }
+  const { data: products, error, refetch } = useQuery({
     queryKey: productKeys.list(page, pageSize, filters, ordering),
     queryFn: () => loadProducts(page, pageSize, filters, ordering),
     placeholderData: keepPreviousData
   })
 
   let content
-  if (isSuccess) {
+  if (products !== undefined) {
     content = (
       <div className="container">
         <div className="pb-4">
@@ -105,16 +108,14 @@ export default function SearchResults() {
         )}
       </div>
     )
-  } else if (isLoading) {
-    content = <PageLoading />
-  } else if (isError) {
+  } else if (error) {
     content = (
       <div className="container mb-2 pb-12 md:mb-6">
-        <div className="my-12 flex items-center py-12">
-          <div className="ms-4 text-lg font-light">Error!</div>
-        </div>
+        <LoadError error={error} retry={() => refetch()} className="my-6" />
       </div>
     )
+  } else {
+    content = <PageLoading />
   }
 
   return pageContentWrapper({
