@@ -119,7 +119,7 @@ export default function LoginForm({ ctx, hideModal, embedded = '' }: LoginFormPr
 
   const validatePhone = (value: string): FieldErrors => {
     return isValidPhone(value) ?
-      {} : { phone: "Введите корректный номер" }
+      {} : { phone: "Введите корректный российский номер" }
   }
 
   // A code from SMS has 6 digits. Older permanent passwords can be shorter than PERMANENT_PASSWORD_LENGTH.
