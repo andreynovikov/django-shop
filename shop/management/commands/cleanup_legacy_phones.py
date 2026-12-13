@@ -11,6 +11,7 @@ from django.db.models import F, ProtectedError
 
 from shop.models import Order, ShopUser
 
+# Not PhoneValidator's pattern: accounts with Kazakhstan's +7 numbers can't log in either, but their phones are real
 VALID = re.compile(r'^\+7\d{10}$')
 MISTYPED = re.compile(r'^\+7[78](\d{10})$')  # +7 8 916..., +7 7 916...
 # 000, 0001, 00002 and the like: the system user, marketplaces and API users, which code looks up by phone

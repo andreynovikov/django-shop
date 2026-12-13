@@ -50,10 +50,14 @@ class UserFullSerializer(serializers.ModelSerializer):
 
 
 class PhoneValidator:
-    """ Russian numbers only, +7 and ten digits: codes go by SMS, and other countries cost more and draw SMS fraud """
-    message = 'Укажите мобильный номер в формате +7 (999) 111-22-33'
+    """
+    Russian numbers only, +7 and ten digits: codes go by SMS, and other countries cost more and draw SMS fraud.
+    Russia shares +7 with Kazakhstan, which alone holds +7 0xx, 6xx and 7xx (ITU's numbering plan of country code 7);
+    the shops don't deliver there, and sms.ru sends to Russian numbers only.
+    """
+    message = 'Укажите российский мобильный номер в формате +7 (999) 111-22-33'
     code = 'invalid_phone'
-    pattern = re.compile(r'^\+7\d{10}$')
+    pattern = re.compile(r'^\+7[1-589]\d{9}$')
 
     def __call__(self, value):
         if not self.pattern.match(ShopUserManager.normalize_phone(value)):

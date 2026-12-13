@@ -7,8 +7,9 @@ from . import sms_uslugi, smsru
 
 
 # sms.ru's statuses about one recipient, which tell nothing about the provider: a wrong or barred number, a foreign
-# one (the account sends to Russian numbers only, and +7 numbers of Kazakhstan pass PhoneValidator), one in our or
-# sms.ru's stop-list, and its limits of messages and of repeated codes
+# one (the account sends to Russian numbers only, and accounts older than PhoneValidator's refusal of Kazakhstan's +7
+# numbers, staff's orders and marketplaces' buyers have them), one in our or sms.ru's stop-list, and its limits of
+# messages and of repeated codes
 SMSRU_RECIPIENT_ERRORS = {202, 207, 209, 214, 215, 230, 231, 232, 233}
 
 
