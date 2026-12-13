@@ -9,8 +9,10 @@ from django.core.cache import cache
 from django.db.models import F
 from django.test import TestCase, override_settings
 
+from rest_framework.exceptions import ValidationError
 from rest_framework.throttling import SimpleRateThrottle
 
+from sewingworld.serializers.users import PhoneValidator
 from shop.models import Basket, LoginCode, PhoneCode, ShopUser
 
 from .clients import StorefrontClient, add_storefront_key
@@ -85,11 +87,20 @@ class SendTests(Base):
         self.assertEqual(self.register(client=other_client).status_code, 202)
 
     def test_only_russian_phones(self):
-        for phone in ('+375291234567', '+7916123', '12345'):
+        for phone in ('+375291234567', '+7916123', '12345', '+77011234567'):
             response = self.register(phone=phone)
             self.assertEqual(response.status_code, 400, phone)
             self.assertIn('phone', response.json())
         self.send_phone_code.delay.assert_not_called()
+
+    def test_kazakh_numbers_are_not_russian(self):
+        # Kazakhstan alone holds +7 0xx, 6xx and 7xx; Russia's mobiles are 9xx, its landlines and toll-free 3xx, 4xx, 8xx
+        for phone in ('+79161234567', '+79991234567', '+74951234567', '+73012345678', '+78121234567', '+78001234567'):
+            with self.subTest(phone=phone):
+                PhoneValidator()(phone)
+        for phone in ('+70001234567', '+76001234567', '+77011234567', '+77771234567', '+77991234567', '7 701 123-45-67'):
+            with self.subTest(phone=phone), self.assertRaises(ValidationError):
+                PhoneValidator()(phone)
 
     def test_short_password_sends_nothing(self):
         response = self.register(password='short')

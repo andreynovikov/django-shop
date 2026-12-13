@@ -164,7 +164,7 @@ class ReserveSerializer(ReservableSerializer):
     """ A product to reserve at a store for a customer, see OrderViewSet.reserve """
     quantity = serializers.IntegerField(min_value=1, max_value=1000)
     name = serializers.CharField(max_length=100, help_text='The customer\'s name')
-    phone = serializers.CharField(max_length=30, validators=[PhoneValidator()], help_text='The customer\'s phone, +7 and ten digits')
+    phone = serializers.CharField(max_length=30, validators=[PhoneValidator()], help_text='The customer\'s phone, a Russian one: +7 and ten digits, not Kazakhstan\'s +7 0, 6 or 7')
     date = serializers.DateField(help_text='When the customer collects the product, kept in delivery_handing_date')
     store = serializers.IntegerField(required=False, help_text='The store, needed only for an assistant of several stores')
 

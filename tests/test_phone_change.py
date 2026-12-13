@@ -113,7 +113,7 @@ class ChangeTests(Base):
 
     def test_taken_or_foreign_phone_sends_nothing(self):
         ShopUser.objects.create(phone=NEW)
-        for phone in (NEW, '+375291234567'):
+        for phone in (NEW, '+375291234567', '+77011234567'):
             response = self.put(phone=phone)
             self.assertEqual(response.status_code, 400, phone)
             self.assertIn('phone', response.json())

@@ -797,6 +797,7 @@ class ReserveTests(Assistant):
             ({'product': 999}, 'product'),
             ({'quantity': 0}, 'quantity'),
             ({'phone': '+380441234567'}, 'phone'),
+            ({'phone': '+77011234567'}, 'phone'),
             ({'name': ''}, 'name'),
             ({'date': (timezone.localdate() - timezone.timedelta(days=1)).isoformat()}, 'date'),
         ):

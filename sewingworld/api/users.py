@@ -365,7 +365,7 @@ class UserViewSet(viewsets.ModelViewSet):
             ),
             400: OpenApiResponse(inline_serializer('UserCheckError', fields={
                 'phone': serializers.ListField(child=serializers.CharField())
-            }), description='Not a +7 phone'),
+            }), description='Not a Russian +7 phone'),
             404: OpenApiResponse(ErrorDetailSerializer, description='Phone is not registered'),
             429: THROTTLED,
         },

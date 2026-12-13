@@ -311,7 +311,7 @@ class LookupTests(Base):
 
     def test_only_russian_phones(self):
         # Old accounts with such phones exist, they get no SMS and can't log in
-        for phone in ('+375291234567', '+79161234', '+791612345678'):
+        for phone in ('+375291234567', '+79161234', '+791612345678', '+77011234567'):
             ShopUser.objects.create(phone=phone)
             response = self.check(phone)
             self.assertEqual(response.status_code, 400, phone)
@@ -320,8 +320,9 @@ class LookupTests(Base):
         self.sms.delay.assert_not_called()
 
     def test_silent_registration_needs_russian_phone(self):
-        self.assertEqual(self.login(phone='+375291234567', ctx='order').status_code, 403)
-        self.assertFalse(ShopUser.objects.filter(phone='+375291234567').exists())
+        for phone in ('+375291234567', '+77011234567'):
+            self.assertEqual(self.login(phone=phone, ctx='order').status_code, 403, phone)
+            self.assertFalse(ShopUser.objects.filter(phone=phone).exists())
 
     def test_forms_of_phone_share_rate_limit(self):
         self.customer()
