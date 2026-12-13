@@ -11,6 +11,7 @@ import ProductCard from '@/components/product/card'
 import MultipleChoiceFilter from '@/components/product/filters/multiple-choice-filter'
 import PriceFilter from '@/components/product/filters/price-filter'
 import PageSelector, { SmallPageSelector } from '@/components/page-selector'
+import { LoadError } from '@/components/load-error'
 import { PageLoading } from '@/components/loading'
 import Offcanvas, { OffcanvasHeader, OffcanvasBody } from '@/components/ui/offcanvas'
 import { checkClass, checkInputClass, checkLabelClass } from '@/components/ui/form'
@@ -81,7 +82,7 @@ export default function SearchResults() {
   const inStock = (filters.instock ?? 0) > 0
   const productFilters = { ...filters, ...baseFilters, instock: inStock ? 1 : null }
 
-  const { data: result, isSuccess, isLoading, isError } = useQuery({
+  const { data: result, error, refetch } = useQuery({
     // no ordering: the backend puts the best matches of the text first
     queryKey: productKeys.list(filters.page || 1, pageSize, productFilters, ''),
     queryFn: () => loadProducts(filters.page || 1, pageSize, productFilters, ''),
@@ -106,7 +107,7 @@ export default function SearchResults() {
   }
 
   let content
-  if (isSuccess) {
+  if (result !== undefined) {
     content = (
       <div className="container mb-2 pb-12 md:mb-6">
         <div className="grid gap-x-7.5 lg:grid-cols-3">
@@ -197,22 +198,21 @@ export default function SearchResults() {
         </div>
       </div>
     )
-  } else if (isLoading) {
-    content = <PageLoading className="pt-12" />
-  } else if (isError) {
+  } else if (error) {
     content = (
-      <div className="container mb-2 pb-12 md:mb-6">
-        <div className="my-12 flex items-center py-12">
-          <div className="ms-4 text-xl font-light">Error!</div>
-        </div>
+      <div className="container mb-2 pt-8 pb-12 md:mb-6">
+        <LoadError error={error} retry={() => refetch()} />
       </div>
     )
+  } else {
+    content = <PageLoading className="pt-12" />
   }
 
   return pageContentWrapper({
     title: searchTitle(filters.text),
     dark: true,
-    overlapped: true,
+    // the results are pulled up over the page header, the error is below it
+    overlapped: result !== undefined || !error,
     children: content,
   })
 }
