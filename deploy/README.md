@@ -1017,9 +1017,12 @@ the commit's date in Moscow time and its short hash, such as `2026.11.11-7f57710
 runs the Playwright tests and deploys every push to stage.
 
 To deploy a frontend to production, open Actions → Frontend CI → Run workflow on GitHub and choose its branch. The
-deploy command pulls the image for that commit and runs Compose with builds disabled. The run fails if the image is
-unavailable, and on sworld also unless the push of that commit passed the Playwright tests (its `test` job, in any
-attempt): the image is built alongside them, so that stage gets every push. To roll back, re-run an earlier deploy run (GitHub allows re-runs for 30 days) or start an earlier
+deploy command pulls the image for that commit, runs Compose with builds disabled, and waits until the storefront
+answers on its port (any HTTP status). The run fails if the image is unavailable, if the storefront doesn't answer
+within `server_frontend_ready_timeout` (120 seconds), printing the container's status and last log lines, and on
+sworld also unless the push of that commit passed the Playwright tests (its `test` job, in any attempt): the image is
+built alongside them, so that stage gets every push. A storefront that doesn't answer has already replaced the
+previous one, so roll back as below. To roll back, re-run an earlier deploy run (GitHub allows re-runs for 30 days) or start an earlier
 image on the server. The registry keeps the images of those 30 days, see [GitHub settings](#github-settings). Choose an image with runtime UID/GID support so it can write to the `sworld`-owned asset
 directory.
 `docker images` lists the images on the server. The images are public and hold no secrets, so pulling another one

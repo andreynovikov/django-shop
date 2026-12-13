@@ -33,6 +33,23 @@ NAME=$name PORT=$port IMAGE=$ref STOREFRONT_BRANCH=$branch \
   docker compose --env-file /dev/null -f /etc/sworld/storefront-compose.yaml --project-directory "$dir" \
   up -d --no-build --pull never $recreate
 
+# up -d returns once the container is created, before Next.js listens. A container that can't start (an unreadable
+# .env.storefront, an unwritable mount) restarts again and again while nginx serves the 503 page, so wait for an
+# answer. Any HTTP status will do, a 5xx of a failed API request too: it shows that Node is listening.
+deadline=$(($(date +%s) + {{ server_frontend_ready_timeout }}))
+while :; do
+  code=$(curl -s -o /dev/null --max-time 10 -w '%{http_code}' "http://127.0.0.1:$port/" || true)
+  [ "$code" = 000 ] || break
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    echo "$name doesn't answer on port $port after {{ server_frontend_ready_timeout }} s:" >&2
+    docker ps -a --filter "name=^nextjs-$name\$" --format '{% raw %}{{.Names}} {{.Image}} {{.Status}}{% endraw %}' >&2
+    docker logs --tail 50 "nextjs-$name" >&2 2>&1 || true
+    exit 1
+  fi
+  sleep 2
+done
+echo "$name answers on port $port with HTTP $code"
+
 # Every deploy pulls a new image, and the sworld one, with every product page in it, takes gigabytes once unpacked. Of
 # the branch's other images, the two newest stay for a quick rollback (an older one is pulled again). Docker refuses to
 # remove an image a container uses, such as production's while stage runs the same branch. A failure here never fails
