@@ -25,6 +25,7 @@
   --color-danger-hover: #bb2d3b;
   --color-light: #f8f9fa;
   --color-dark: #212529;
+  --color-toast: #5f544c; /* behind white text, the body color darkened */
 
   /* What the components shared with cartzilla use, in Singer's look: headings light and tight, as Singer's are */
   --color-heading: var(--color-body);

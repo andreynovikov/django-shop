@@ -10,6 +10,8 @@ const variants = {
   'success': 'border-success bg-success text-white hover:border-success-hover hover:bg-success-hover',
   'danger': 'border-danger bg-danger text-white hover:border-danger-hover hover:bg-danger-hover',
   'outline-success': 'border-success text-success hover:bg-success hover:text-white',
+  // in an Alert, in its ink (ui/alert.tsx): the retry button of LoadError
+  'outline-alert': 'border-(--alert-ink) text-(--alert-ink) hover:bg-(--alert-ink) hover:text-white',
   'link': 'border-transparent text-primary hover:text-primary-hover',
   'link-danger': 'border-transparent text-danger hover:underline',
   // the product's pages on the Wildberries and Ozon marketplaces
