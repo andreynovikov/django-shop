@@ -202,6 +202,23 @@ test('category without products of its own shows those of its subcategories', as
   await expect(pageLinks(page)).toBeHidden()
 })
 
+// ta and for_xml put bare titles or feed records in place of the products, and fields strips them: the catalog reads
+// its filters from its address, but never these
+test('catalog address can\'t change what the list brings of each product', async ({ page }) => {
+  const lists: URL[] = []
+  page.on('request', request => {
+    const url = new URL(request.url())
+    if (url.pathname === '/api/v0/products/')
+      lists.push(url)
+  })
+  // a filtered list is loaded in the browser
+  await page.goto(`${largeCategory}?instock=1&ta=1&for_xml=true&fields=id`)
+  await expect.poll(() => lists.filter(url => url.searchParams.get('instock') === '1').length).toBeGreaterThan(0)
+  await expect(productTitles(page).first()).toHaveText(/\S/)
+  for (const url of lists)
+    expect(['ta', 'for_xml', 'fields'].filter(name => url.searchParams.has(name)), url.search).toEqual([])
+})
+
 test('filter that matches nothing says so', async ({ page }) => {
   await gotoHydrated(page, '/catalog/sewing_machines/?cost=1-2')
   await expect(page.getByText('Нет товаров, подходящих под выбранные фильтры')).toBeVisible()
