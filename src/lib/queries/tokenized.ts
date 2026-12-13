@@ -21,7 +21,7 @@ export async function retriveIntegration(id: number) {
 }
 
 export async function retriveIntegrationByUtm(utm: string) {
-  return await tokenizedFetch<Integration>(`integrations/${utm}/byutm/`)
+  return await tokenizedFetch<Integration>(`integrations/${encodeURIComponent(utm)}/byutm/`)
 }
 
 export async function retriveIntegrationProducts(id: number) {
