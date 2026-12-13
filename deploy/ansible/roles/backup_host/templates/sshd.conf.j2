@@ -1,0 +1,11 @@
+# {{ ansible_managed }}
+# sshd keeps the first value of an option, and this file comes before the others of sshd_config.d.
+PermitRootLogin no
+# Keys only: the router lets the whole internet try passwords
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+X11Forwarding no
+AllowUsers {{ backup_host_ssh_users | join(' ') }}
+# Keepalives through the router's NAT, which drops idle connections otherwise
+ClientAliveInterval 60
+ClientAliveCountMax 8

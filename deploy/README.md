@@ -1247,6 +1247,23 @@ Open the port only to the production server. The `backup_host` role does it with
 `backup_host_rest_server_clients`, and the rest is closed. Behind a router that forwards the port, check that the
 production server's address still arrives as the source, rather than the router's.
 
+ssh stays open to everyone, because the admins log in from changing addresses, so it takes keys only.
+`/etc/ssh/sshd_config.d/10-backup-host.conf`, which sorts before the other files of `sshd_config.d`:
+
+```
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+X11Forwarding no
+AllowUsers andrey nikolays
+ClientAliveInterval 60
+ClientAliveCountMax 8
+```
+
+Authorize a key for each user in `AllowUsers` first, and keep a session open until a new login works. The role builds
+`AllowUsers` from `backup_host_ssh_users`, by default the users of `backup_host_users` and `backup_host_adm_users`,
+and stops before it changes sshd when one of them, or its own login, has no key in `~/.ssh/authorized_keys`.
+
 `/etc/default/restic-rest-server`:
 
 ```

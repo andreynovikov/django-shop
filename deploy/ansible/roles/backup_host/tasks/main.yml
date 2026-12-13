@@ -4,15 +4,6 @@
   when: backup_host_firewall
   tags: firewall
 
-- name: Configure ssh
-  ansible.builtin.copy:
-    src: sshd.conf
-    dest: /etc/ssh/sshd_config.d/10-backup-host.conf
-    mode: "0644"
-    validate: /usr/sbin/sshd -t -f %s
-  notify: Reload ssh
-  tags: ssh
-
 - name: Create users
   ansible.builtin.user:
     name: "{{ item.name }}"
@@ -38,7 +29,7 @@
 - name: Read the users
   ansible.builtin.getent:
     database: passwd
-  tags: users
+  tags: [users, ssh]
 
 - name: Check the users who read the logs
   ansible.builtin.assert:
@@ -57,6 +48,62 @@
     append: true
   loop: "{{ backup_host_adm_users }}"
   tags: users
+
+# sshd lets in only backup_host_ssh_users, by key. Before it does, check that each of them can log in with a key, and
+# Ansible's own login too, so that the run locks nobody out.
+- name: Find Ansible's login
+  ansible.builtin.command: id -un
+  become: false
+  changed_when: false
+  check_mode: false
+  register: ansible_login
+  tags: ssh
+
+- name: Check who logs in with ssh
+  ansible.builtin.assert:
+    that:
+      - backup_host_ssh_users | length > 0
+      - missing | length == 0
+      - ansible_login.stdout in backup_host_ssh_users
+    fail_msg: >-
+      backup_host_ssh_users must name existing users, Ansible's login {{ ansible_login.stdout }} among them:
+      {{ backup_host_ssh_users | join(', ') or 'none' }}{{ (', missing: ' ~ missing | join(', ')) if missing else '' }}
+    quiet: true
+  vars:
+    missing: "{{ backup_host_ssh_users | difference(ansible_facts.getent_passwd.keys()) }}"
+  tags: ssh
+
+- name: Find the authorized keys of the users who log in with ssh
+  ansible.builtin.stat:
+    path: "{{ ansible_facts.getent_passwd[item.0][4] }}/.ssh/{{ item.1 }}"
+  loop: "{{ backup_host_ssh_users | product(['authorized_keys', 'authorized_keys2']) | list }}"
+  loop_control:
+    label: "{{ item.0 }}/{{ item.1 }}"
+  register: authorized_keys
+  tags: ssh
+
+- name: Check that the users who log in with ssh have keys
+  ansible.builtin.assert:
+    that: without_keys | length == 0
+    fail_msg: >-
+      {{ without_keys | join(', ') }} would no longer log in: add a key to ssh_keys in backup_host_users, or leave the
+      user out of backup_host_ssh_users
+    quiet: true
+  vars:
+    with_keys: >-
+      {{ authorized_keys.results | selectattr('stat.exists') | selectattr('stat.size', 'gt', 0)
+      | map(attribute='item.0') | list }}
+    without_keys: "{{ backup_host_ssh_users | difference(with_keys) }}"
+  tags: ssh
+
+- name: Configure ssh
+  ansible.builtin.template:
+    src: sshd.conf.j2
+    dest: /etc/ssh/sshd_config.d/10-backup-host.conf
+    mode: "0644"
+    validate: /usr/sbin/sshd -t -f %s
+  notify: Reload ssh
+  tags: ssh
 
 - name: Install packages
   ansible.builtin.apt:
