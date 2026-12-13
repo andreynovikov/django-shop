@@ -334,9 +334,13 @@ error_log    /var/log/nginx/www.sewing-world.ru_error.log;
 nginx opens its logs as root, and on reopen gives them to `www-data`. Whoever can write the directory of a log can
 replace the log with a symbolic link, and nginx then writes to the file it points to as root (CVE-2016-1247). Only
 root can write `/var/log/nginx`, while `/www/<site>/logs` belongs to the [service user](#service-user). Debian's
-`/etc/logrotate.d/nginx` rotates `/var/log/nginx/*.log` and keeps 14 days. The files belong to the group `adm`. The
-admin site logs its requests without query strings, and the referer without its query, in the `upstream_noargs`
-format: the staff's searches hold customers' names and phone numbers. Its static files and media go unlogged.
+`/etc/logrotate.d/nginx` rotates `/var/log/nginx/*.log` and keeps 14 days. Of the people, only the group `adm` reads
+the files: they belong to `www-data:adm` with mode `0640`, as logrotate creates them. `nginx -t` creates the log of
+a new site as `root:root` with mode `0644`, and a rotated log keeps its mode, so after `nginx -t` and before the
+reload or restart the role gives every file in `/var/log/nginx` to `www-data:adm` and takes other users' access
+away. The admin site logs its requests without query strings, and the referer without its query, in the
+`upstream_noargs` format: the staff's searches hold customers' names and phone numbers. Its static files and media
+go unlogged.
 The legacy redirect log uses a `.jsonl` extension and has a [separate rotation rule](#log-rotation).
 
 The bundled `nginx.conf` sets the worker limits, shared TLS session cache, upstream log formats, gzip and Brotli
@@ -378,6 +382,8 @@ Content admins upload the files that HTML text links to (images, videos, documen
   `X-Robots-Tag: noindex`.
 - Every HTTPS response of the sites carries `X-Content-Type-Options: nosniff` (`snippets/security-headers.conf`,
   stage's `snippets/stage-headers.conf`), so that browsers never run an uploaded file as a script or a style sheet.
+  Django and Next.js send it themselves, so nginx adds it only to responses without it (`$nosniff` in `nginx.conf`),
+  such as the files it serves and its own error pages.
 
 # TLS certificates
 

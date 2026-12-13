@@ -26,8 +26,9 @@
     name: memcached
     state: restarted
 
-# Both handlers listen to "Reload nginx" and run in this order, so a failed nginx -t stops before the reload
-- name: Validate nginx before reload
+# The four handlers below run in this order for "Reload nginx", "Restart nginx" or both, so a failed nginx -t stops
+# before the reload or restart.
+- name: Validate nginx
   ansible.builtin.command:
     argv:
       - /usr/sbin/nginx
@@ -35,7 +36,22 @@
       - -c
       - "{{ server_nginx_directory }}/nginx.conf"
   changed_when: false
-  listen: Reload nginx
+  listen:
+    - Reload nginx
+    - Restart nginx
+
+# nginx -t has just opened every log that the configuration names, creating a new one as root:root 0644. Only adm
+# reads the logs, as owner www-data and mode 0640 that logrotate gives them, and a rotated log keeps its mode.
+- name: Give nginx's logs to adm
+  ansible.builtin.command:
+    argv: [find, /var/log/nginx, -maxdepth, "1", -type, f,
+           "(", "!", -user, www-data, -o, "!", -group, adm, -o, -perm, /o=rwx, ")",
+           -print, -exec, chown, "www-data:adm", "{}", "+", -exec, chmod, o-rwx, "{}", "+"]
+  register: nginx_logs_given
+  changed_when: nginx_logs_given.stdout | length > 0
+  listen:
+    - Reload nginx
+    - Restart nginx
 
 - name: Reload nginx service
   ansible.builtin.systemd_service:
@@ -43,17 +59,7 @@
     state: reloaded
   listen: Reload nginx
 
-# For a new version of a module that nginx has loaded, which a reload keeps (nginx_vts.yml). The same pair as above.
-- name: Validate nginx before restart
-  ansible.builtin.command:
-    argv:
-      - /usr/sbin/nginx
-      - -t
-      - -c
-      - "{{ server_nginx_directory }}/nginx.conf"
-  changed_when: false
-  listen: Restart nginx
-
+# For a new version of a module that nginx has loaded, which a reload keeps (nginx_vts.yml)
 - name: Restart nginx service
   ansible.builtin.systemd_service:
     name: nginx
