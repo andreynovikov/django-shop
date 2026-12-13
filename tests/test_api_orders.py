@@ -14,6 +14,7 @@ from django.contrib.auth.models import Group, Permission
 from django.contrib.sites.models import Site
 from django.db import connection, transaction
 from django.test import TestCase, TransactionTestCase
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from rest_framework.authtoken.models import Token
@@ -32,6 +33,9 @@ from .clients import StorefrontClient, add_storefront_key, api_reader, count_que
 from .fixtures import add_city, add_marketplace_sites, add_product
 
 PHONE = '+79161234567'
+# What a checkout's line costs: its item, its product's stock reset (its sets looked up, the marketplaces' receivers),
+# and the stock counted again for the response. A full save of the product, or prices and parts read line by line, cost more.
+LINE_QUERIES = 9
 # the fiscal data of a ModulPOS cash document (no registration status), and its receipt at Taxcom
 FISCAL_INFO = {'sum': 20500.0, 'fnNumber': '7380440903283577', 'fnDocNumber': 2018, 'fnDocMark': 3921617603}
 TAXCOM_URL = 'https://receipt.taxcom.ru/v01/show?fp=3921617603&s=20500.0'
@@ -260,6 +264,23 @@ class CreateTests(Base):
         self.client.post(f'/api/v0/baskets/{basket}/add/', {'product': 2}, format='json')
         return basket
 
+    def checkout_queries(self, *products):
+        """ The queries of a checkout of a basket with one of each product """
+        basket = self.client.post('/api/v0/baskets/').json()['id']
+        for product in products:
+            self.client.post(f'/api/v0/baskets/{basket}/add/', {'product': product.pk}, format='json')
+        with CaptureQueriesContext(connection) as context, self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post('/api/v0/orders/')
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(len(response.json()['items']), len(products))
+        return len(context.captured_queries)
+
+    def test_each_line_costs_a_few_queries(self):
+        products = [add_product(pk, sites=[self.site], enabled=True) for pk in range(10, 16)]
+        few = self.checkout_queries(*products[:2])
+        more = self.checkout_queries(*products[2:])
+        self.assertLessEqual(more - few, 2 * LINE_QUERIES)
+
     def test_basket_becomes_an_order(self):
         self.fill_basket()
         with self.captureOnCommitCallbacks(execute=True):
@@ -456,6 +477,23 @@ class SetOrderTests(Base):
         self.assertEqual(order.total, 2 * (1000 - 100))
         # the unit prices that bills, mails and receipts show add up to the total
         self.assertEqual([(item.cost, item.price) for item in order.items.all()], [(540, 1080), (180, 720)])
+
+    def test_each_part_costs_a_few_queries(self):
+        """
+        The parts of a set are read with the basket: a part costs its line, and its set reset once more, for the
+        marketplaces' receivers to mark it again
+        """
+        def checkout_queries(pk, parts):
+            bundle = add_product(pk, title='Набор', sites=[self.site], enabled=True, recalculate_price=True)
+            for part in range(parts):
+                ProductSet.objects.create(declaration=bundle, constituent=add_product(pk + 1 + part))
+            basket = self.client.post('/api/v0/baskets/').json()['id']
+            self.client.post(f'/api/v0/baskets/{basket}/add/', {'product': bundle.pk}, format='json')
+            with CaptureQueriesContext(connection) as context:
+                self.assertEqual(self.client.post('/api/v0/orders/').status_code, 200)
+            return len(context.captured_queries)
+
+        self.assertLessEqual(checkout_queries(20, 4) - checkout_queries(30, 2), 2 * 2 * LINE_QUERIES)
 
     def test_part_given_away_with_the_set_keeps_its_zero_price(self):
         bundle = add_product(10, title='Набор', price=600, recalculate_price=True, sites=[self.site], enabled=True)

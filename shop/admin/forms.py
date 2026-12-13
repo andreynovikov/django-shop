@@ -17,7 +17,7 @@ from filemanager.widgets import HTMLTextarea
 
 from sewingworld.widgets import AutosizedTextarea, JsonAutosizedTextarea
 
-from shop.models import Category, Supplier, Product, Order, OrderItem, Box, ActOrder, Integration, Contractor
+from shop.models import Category, Supplier, Product, ProductSet, Order, OrderItem, Box, ActOrder, Integration, Contractor
 from shop.tasks.stocks import import1c
 from shop.tidy import tidy_html5
 
@@ -350,6 +350,36 @@ class ProductKindForm(forms.ModelForm):
         widgets = {
             'comparison': FilteredSelectMultiple('свойства товара', False)
         }
+
+
+class ProductSetFormSet(forms.BaseInlineFormSet):
+    """
+    The parts of a set. None may be the set itself or contain it, however deep: stock and prices are counted down
+    through the parts, and a cycle would never end.
+    """
+    def clean(self):
+        super().clean()
+        if self.instance.pk is None:  # a new product is no part of anything yet
+            return
+        parts = {}
+        for form in self.forms:
+            constituent = getattr(form, 'cleaned_data', {}).get('constituent')
+            if constituent is not None and not self._should_delete_form(form):
+                parts[constituent.pk] = constituent
+        if self.instance.pk in parts:
+            raise forms.ValidationError('Товар не может быть составляющей самого себя')
+        # The parts of parts as saved: the other sets' parts are not on this page
+        seen = set(parts)
+        level = {pk: pk for pk in parts}  # a product reached, and the part of this set it is reached through
+        while level:
+            below = {}
+            for declaration, constituent in ProductSet.objects.filter(declaration__in=level).values_list('declaration', 'constituent'):
+                if constituent == self.instance.pk:
+                    raise forms.ValidationError(f'Составляющая {parts[level[declaration]]} сама содержит этот товар')
+                if constituent not in seen:
+                    seen.add(constituent)
+                    below[constituent] = level[declaration]
+            level = below
 
 
 class ChangedFieldsInlineFormSet(forms.BaseInlineFormSet):

@@ -151,9 +151,10 @@ class Batch:
 
         if not self.stock:
             return
+        Product.count_reset_stocks(Product.objects.filter(pk__in=self.stock))  # all at once, not one by one
         for product in Product.objects.filter(pk__in=self.stock).only('num', 'pack_factor', 'ws_pack_only'):
             previous = self.stock[product.pk]
-            current = stock_state(product.instock, product.pack_factor, product.ws_pack_only)  # counts it if reset
+            current = stock_state(product.instock, product.pack_factor, product.ws_pack_only)  # counts it if reset since
             if previous is None or stock_state(previous, product.pack_factor, product.ws_pack_only) != current:
                 if product.pk not in self.products[False]:
                     self.products[True].add(product.pk)

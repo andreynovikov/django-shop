@@ -490,6 +490,13 @@ class CloneTests(TestCase):
         self.assertIn('broken', response.content.decode())
         self.assertFalse(Product.objects.filter(code='copy').exists())
 
+    def test_set_is_priced_from_its_parts(self):
+        for pk, price in ((2, 600), (3, 200)):
+            ProductSet.objects.create(declaration=self.product, constituent=add_product(pk, price=price))
+        self.assertIn(b'dismissPopupAndReload', self.clone().content)
+        self.assertEqual(Product.objects.get(code='copy').price, 800)  # not its own 1000, saved before its parts
+        self.assertEqual(sorted(Product.objects.get(code='copy').constituents.values_list('pk', flat=True)), [2, 3])
+
     def test_code_taken(self):
         self.assertIn('Товар с таким кодом уже существует', self.clone(self.product.code).content.decode())
         self.assertEqual(Product.objects.count(), 1)
