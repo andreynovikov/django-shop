@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 
 import { basketScope } from '@/lib/basket'
 import { basketKeys, orderKeys, createOrder, HttpError } from '@/lib/queries'
+import { getSessionItem, setSessionItem } from '@/lib/session-storage'
 import { eCommerce } from '@/lib/ymec'
 
 // The order waits for the basket changes made before it, such as a quantity sent when its field lost focus
@@ -21,8 +22,10 @@ export function useCreateOrder({ inlineError = false }: { inlineError?: boolean 
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: orderKeys.lists() })
       queryClient.setQueryData(orderKeys.detail(data.id), data)
-      if (sessionStorage.getItem('lastOrder') !== String(data.id)) {
-        sessionStorage.setItem('lastOrder', String(data.id))
+      // Metrika counts each order once. Without the tab's storage, the confirmation page doesn't know the order and
+      // sends the buyer to their orders.
+      if (getSessionItem('lastOrder') !== String(data.id)) {
+        setSessionItem('lastOrder', String(data.id))
         eCommerce({
           purchase: {
             actionField: {

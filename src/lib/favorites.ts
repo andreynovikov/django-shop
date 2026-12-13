@@ -12,12 +12,15 @@ export default function useFavorites() {
   // A storefront without them doesn't ask for them.
   // Initial data would count as fresh under the App Router client's default staleTime (a minute, see query-client.ts)
   // and skip the first request,
-  // so the list is empty until it is loaded and isSuccess tells that it is
-  const { data: favorites = noFavorites, isSuccess, isLoading, isError } = useQuery({
+  // so the list is empty until it is loaded and isLoaded tells that it is. A later failed load keeps the list, with
+  // isError and error set.
+  const { data, isSuccess, isLoading, isError, error, refetch } = useQuery({
     queryKey: favoriteKeys.details(),
     queryFn: () => loadFavorites(),
     enabled: storefront.favorites,
   })
+  const favorites = data ?? noFavorites
+  const isLoaded = data !== undefined
 
   const addToFavoritesMutation = useMutation({
     mutationFn: (productId: number) => addToFavorites(productId),
@@ -42,5 +45,5 @@ export default function useFavorites() {
     removeFromFavoritesMutation.mutate(productId)
   }
 
-  return { favorites, favoritize, unfavoritize, isSuccess, isLoading, isError }
+  return { favorites, favoritize, unfavoritize, isLoaded, isSuccess, isLoading, isError, error, refetch }
 }

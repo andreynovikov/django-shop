@@ -42,10 +42,12 @@ function report(action: string, product: BasketProduct, price: number | undefine
 export default function useBasket() {
   const queryClient = useQueryClient()
 
-  const { data: baskets, isSuccess, isLoading, isError } = useQuery({
+  const { data: baskets, isSuccess, isLoading, isError, error, refetch } = useQuery({
     queryKey: basketKeys.details(),
     queryFn: () => loadBaskets()
   })
+  // Loaded once at least: a later failed load keeps the baskets, with isError and error set
+  const isLoaded = baskets !== undefined
 
   // The session has at most one basket on the site
   const isEmpty = baskets === undefined || baskets.length === 0 || baskets[0].items.length === 0
@@ -138,5 +140,5 @@ export default function useBasket() {
   // a removeItem() or setQuantity() call of this hook in progress
   const isChanging = isRemovePending || isUpdatePending
 
-  return { basket, addItem, removeItem, setQuantity, addingProductId, isChanging, isEmpty, isSuccess, isLoading, isError }
+  return { basket, addItem, removeItem, setQuantity, addingProductId, isChanging, isEmpty, isLoaded, isSuccess, isLoading, isError, error, refetch }
 }
