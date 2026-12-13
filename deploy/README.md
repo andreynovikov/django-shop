@@ -1169,8 +1169,11 @@ Use the branch, deployment name, port and directory from the table.
   package's settings, Manage Actions access.
 - [PR review](../.github/workflows/pr-review.yml) runs automated code reviews on published pull requests using the
   repository secret `GEMINI_API_KEY` (from Google AI Studio). When Critical issues are found, it posts a
-  request-changes review and fails the `review` check; when `GEMINI_API_KEY` is missing, it emits a warning and
-  passes without blocking the pull request. A separate `PR review` ruleset on `main` requires the `review` check on
+  request-changes review and fails the `review` check. A review that is empty, or doesn't end with its verdict line,
+  fails the check too, as the model may have failed or been cut short: the review posted says so, and pushing again
+  or re-running the workflow reviews it anew. When `GEMINI_API_KEY` is missing, it emits a warning and passes without
+  blocking the pull request. `run-gemini-cli` is pinned by its commit, as that step holds the API key and the token
+  that writes to the pull request: to update it, take the commit of its newest release tag. A separate `PR review` ruleset on `main` requires the `review` check on
   pull requests (with repository admins allowed to bypass so direct pushes to `main` remain possible).
 - The `Protected branches` ruleset lists the frontend branches by name. Update it when a branch is added or renamed.
 
