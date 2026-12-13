@@ -147,9 +147,10 @@ The `logrotate` tag installs the rule for the legacy redirect log alongside the 
 
 The uWSGI and Celery apps are listed in `roles/server/defaults/main.yml`. The playbook writes their configuration
 on every run, but starts their units only once the site is cloned into `/www` and has its `.venv`. That run also
-hands the site's `logs`, `media`, `static`, `.cache` and `import` to the service user, and makes `.env` and
-`.env.admin` readable by root and the service user only. It stops before that if an nginx site still writes its logs
-into `/www`: they belong in `/var/log/nginx`, see "Nginx setup" in [deploy/README.md](../README.md#nginx-setup).
+hands the site's `logs`, `media`, `static`, `.cache` and `import` to the service user, lets only the group `adm` read
+the logs, and makes `.env` and `.env.admin` readable by root and the service user only. It stops before that if an
+nginx site still writes its logs into `/www`: they belong in `/var/log/nginx`, see "Nginx setup" in
+[deploy/README.md](../README.md#nginx-setup).
 
 sshd lets in only the users of `server_users` and `server_ssh_extra_users`. If GitHub Actions deploys as another
 user (the `DEPLOY_USER` variable of the repository), add it to `server_ssh_extra_users` before the run, or the deploys stop working.
