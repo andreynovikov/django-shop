@@ -252,7 +252,9 @@ class Command(BaseCommand):
         self.restic_backup(host, ['media'], ['--exclude-caches', *excluded, '--', media])
 
     def last_full(self, host):
-        result = self.restic('snapshots', '--json', '--host', host, '--tag', 'full', '--latest', '1')
+        # Without a lock: listing needs none, and the backup host's prune or check, holding an exclusive one, would
+        # refuse it. The backup itself waits for them (RESTIC_RETRY_LOCK).
+        result = self.restic('snapshots', '--no-lock', '--json', '--host', host, '--tag', 'full', '--latest', '1')
         snapshots = json.loads(result.stdout or '[]')
         return max(snapshots, key=snapshot_time) if snapshots else None
 

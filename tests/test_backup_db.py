@@ -130,15 +130,20 @@ class PgEnvironmentTests(SimpleTestCase):
 class FakeRestic:
     """Stands in for subprocess.run, answers restic as the command expects and remembers the calls."""
 
-    def __init__(self, snapshots=(), fail=None):
+    def __init__(self, snapshots=(), fail=None, locked=False):
         self.snapshots = list(snapshots)
         self.fail = fail
+        self.locked = locked  # as while the backup host prunes: only commands without a lock or waiting for it run
         self.calls = []
 
     def __call__(self, cmd, env, **kwargs):
         passfile = env.get('PGPASSFILE')
         with open(passfile) if passfile else StringIO() as f:
             self.calls.append({'cmd': cmd, 'env': env, 'passfile': f.read()})
+        if self.locked and '--no-lock' not in cmd and '--retry-lock' not in cmd:
+            error = {'message_type': 'exit_error', 'code': 11, 'message': 'unable to create lock in backend: '
+                     'repository is already locked exclusively by PID 1 on uno by restic-rest-server'}
+            return subprocess.CompletedProcess(cmd, 11, '', json.dumps(error))
         if cmd[1] == 'snapshots':
             return subprocess.CompletedProcess(cmd, 0, json.dumps(self.snapshots), '')
         if self.fail:
@@ -206,7 +211,14 @@ class CommandTests(TestCase):
         self.assertIn('--table="shop_order"', pg_dump)
         self.assertIn('--table="shop_shopuser_groups"', pg_dump)
         snapshots = restic.calls[0]['cmd']
-        self.assertEqual(snapshots[1:], ['snapshots', '--json', '--host', 'sworld', '--tag', 'full', '--latest', '1'])
+        self.assertEqual(snapshots[1:], ['snapshots', '--no-lock', '--json', '--host', 'sworld', '--tag', 'full', '--latest', '1'])
+
+    def test_backup_host_maintenance_does_not_fail_the_run(self):
+        restic = FakeRestic([snapshot(timezone.now(), schema_tag())], locked=True)
+        self.run_command(restic)
+        [hot] = restic.backups()
+        self.assertIn('--tag=hot', hot)
+        self.assertEqual(mail.outbox, [])
 
     def test_config_only(self):
         restic = FakeRestic()
