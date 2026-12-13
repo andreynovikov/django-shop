@@ -11,6 +11,10 @@ Type=forking
 EnvironmentFile=-/etc/celery/%I_beat
 PIDFile=/run/celery/%I_beat.pid
 ExecStart=/bin/sh -c "$$VIRTUALENV/bin/celery $CELERYD_OPTS beat --detach --pidfile=/run/celery/%I_beat.pid $CELERYD_BEAT_OPTS"
+# Nothing else is scheduled while beat is down. systemd follows the process in PIDFile, so it notices when beat dies.
+# The workers' multi has no such process, and the health check reports a node that stopped.
+Restart=on-failure
+RestartSec=10
 
 [Install]
 WantedBy=multi-user.target
