@@ -17,6 +17,11 @@ backup_host_users: []
 # are in backup_host_users.
 backup_host_adm_users: []
 
+# Who may log in with ssh, by key only: the users of backup_host_users and backup_host_adm_users by default. Each must
+# have a key in ~/.ssh/authorized_keys, and Ansible's login must be one of them, or the run stops before it changes
+# sshd.
+backup_host_ssh_users: "{{ (backup_host_users | map(attribute='name') | list + backup_host_adm_users) | unique }}"
+
 # The name of the self-signed TLS certificate that the role creates, the one in the production server's
 # RESTIC_REPOSITORY
 backup_host_certificate_name: "{{ inventory_hostname }}"
