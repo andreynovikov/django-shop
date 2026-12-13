@@ -40,21 +40,24 @@
 
 # Certificates got before the shared directory renew into their site's own, which nginx no longer serves: certbot keeps
 # a directory for each name (webroot_map) and one for the rest (webroot_path). certbot reconfigure can't change the map,
-# so the lines are rewritten, for every certificate certbot renews here, also one that no enabled site names. certbot
-# reads only the .conf files, not the backups.
+# so the lines are rewritten, for every certificate certbot renews here, also one that no enabled site names. A file
+# whose lines name the shared directory already stays as it is: replace changes only what differs. certbot reads only
+# the .conf files, not the backups.
 - name: Renew into the challenge directory
   ansible.builtin.replace:
     path: "{{ item }}"
-    regexp: '^webroot_path = (?!{{ acme_webroot | regex_escape }},$).*$'
+    regexp: '^webroot_path = .*$'
     replace: "webroot_path = {{ acme_webroot }},"
     backup: true
   loop: "{{ renewal_settings.files | map(attribute='path') | sort }}"
 
+# The map is the file's last section, "name = directory" lines; after limits the replacement to the text that follows
+# its header, so no setting above it is touched
 - name: Renew each name into the challenge directory
   ansible.builtin.replace:
     path: "{{ item }}"
     after: '\[\[webroot_map\]\]'
-    regexp: '^([^\s=#]+) = (?!{{ acme_webroot | regex_escape }}$)/.*$'
+    regexp: '^([^\s=#]+) = /.*$'
     replace: '\1 = {{ acme_webroot }}'
     backup: true
   loop: "{{ renewal_settings.files | map(attribute='path') | sort }}"
