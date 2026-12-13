@@ -37,9 +37,9 @@ id=${snapshot%% *}
 path=${snapshot#* }
 
 echo "Restoring $path of snapshot $id into $PWD/media"
-install -d -o {{ server_app_user }} -g www-data -m {{ server_app_directories.media }} media
+install -d -o {{ server_app_user }} -g {{ server_app_directories.media.group }} -m {{ server_app_directories.media.mode }} media
 # Files restored before are skipped, so a restore that stopped goes on where it was
 restic restore "$id:$path" --target media
-chown -R {{ server_app_user }}:www-data media
+chown -R {{ server_app_user }}:{{ server_app_directories.media.group }} media
 rm "$marker"
 echo "media/ of $site is restored"

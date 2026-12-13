@@ -147,7 +147,8 @@ adduser maria
 adduser egor
 ```
 
-Add users `andrey` and `nikolays` to `adm` group, which reads the logs in `/var/log`, nginx's among them.
+Add users `andrey` and `nikolays` to `adm` group, which reads the logs in `/var/log`, nginx's among them, and those of
+the sites (see [Environment setup](#environment-setup)).
 Add user `andrey` to `docker` group.
 Add users `andrey` and `nikolays` to `sudo` and `www-data` groups.
 Add users `maria` and `egor` to `www-data` group.
@@ -197,7 +198,8 @@ The services run with the group `sworld` as well, which alone can read the secre
 `www-data`, because people share directories through that group, and some of them hold what the deploys run, such as
 the `docker-compose.yaml` of a frontend. nginx reaches the uWSGI sockets through the group `www-data` of the socket
 units, and reads the uploads and static files, which everyone may read. [Environment setup](#environment-setup) lists
-the directories the user writes.
+the directories the user writes. Its logs hold customers' data, so they are kept from `www-data` too: only the group
+`adm` reads them.
 
 ## ssh
 
@@ -881,9 +883,10 @@ git fetch origin main
 git switch -c main --track origin/main
 UV_PYTHON_DOWNLOADS=never uv sync --locked --no-dev --compile-bytecode --python /usr/bin/python3
 mkdir media static logs .cache import
-sudo chown -R sworld:www-data media static logs .cache import
+sudo chown -R sworld:www-data media static .cache import
+sudo chown -R sworld:adm logs
 sudo chmod 2775 media static .cache import
-sudo chmod 2755 logs
+sudo chmod 2750 logs
 sudo chown root:sworld .env*
 sudo chmod 640 .env*
 ```
@@ -1464,8 +1467,8 @@ those files monthly and keeping 12 rotations. The default application rules are:
 /www/*/logs/wb.log
 /www/*/logs/ym.log
 {
-  su sworld www-data
-  create 644 sworld www-data
+  su sworld adm
+  create 640 sworld adm
   copytruncate
   daily
   rotate 7
@@ -1475,6 +1478,9 @@ those files monthly and keeping 12 rotations. The default application rules are:
   notifempty
 }
 ```
+
+`copytruncate` leaves `create` unused and keeps each file's mode. The logs directory, `sworld:adm` with mode 2750,
+keeps the accounts outside `adm` from reading them.
 
 ## Docker cleanup
 
