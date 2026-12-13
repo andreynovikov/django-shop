@@ -42,7 +42,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ matrix.package }}
         run: |
-          sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/frontend.yml/runs?branch=$BRANCH&event=workflow_dispatch&status=success&per_page=20" \
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/frontend.yml/runs?branch=$BRANCH&event=workflow_dispatch&status=success&per_page=100" \
             --jq '[.workflow_runs[]] | max_by(.run_started_at) | .head_sha // empty')
           tags=latest
           if [ -n "$sha" ]; then

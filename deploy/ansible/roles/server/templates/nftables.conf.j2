@@ -10,7 +10,10 @@ table inet host {
 		ct state established,related accept
 		ct state invalid drop
 		iif lo accept
-		iifname "docker0" accept
+		# The storefront containers reach the API and the sites through nginx, at the server's public address. Nothing
+		# else on the server is theirs: a service that listens on every address, rather than 127.0.0.1, stays closed
+		# to them as to everyone. Their DNS goes to the hosting's resolvers, not through the server.
+		iifname "docker0" tcp dport { 80, 443 } accept
 		meta l4proto { icmp, ipv6-icmp } accept
 		# DHCP replies, IPv4 and IPv6
 		udp dport { 68, 546 } accept
