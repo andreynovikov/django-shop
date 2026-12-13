@@ -17,6 +17,8 @@ const variants = {
   'outline-secondary': 'border-gray-400 text-gray-700 hover:bg-secondary hover:text-gray-700',
   'outline-success': 'border-success/35 text-success hover:border-success hover:bg-success hover:text-white',
   'outline-danger': 'border-danger/35 text-danger hover:border-danger hover:bg-danger hover:text-white',
+  // in an Alert, in its ink (ui/alert.tsx): the retry button of LoadError
+  'outline-alert': 'border-[color-mix(in_oklab,var(--alert-ink)_35%,transparent)] text-(--alert-ink) hover:border-(--alert-ink) hover:bg-(--alert-ink) hover:text-white',
   'link': 'border-transparent text-primary hover:text-link-hover',
   'link-danger': 'border-transparent text-danger hover:text-danger/80',
 }

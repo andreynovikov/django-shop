@@ -43,6 +43,7 @@
   --color-amaranth: #e52b50;
   --color-amaranth-hover: #c41e3f;
   --color-dark-hover: #152a44;
+  --color-toast: var(--color-dark); /* behind white text, the page header's navy */
   --color-light: #fff;
   --color-topbar: #fffaee;
   /* The content pulled up over an overlapped page header (PageHeader): its text on the header's dark part,
