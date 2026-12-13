@@ -44,6 +44,7 @@
   --color-amaranth: #e52b50;
   --color-amaranth-hover: #c41e3f;
   --color-dark-hover: #586d5d;
+  --color-toast: var(--color-dark-hover); /* behind white text, the page header's sage darkened enough for it */
   --color-light: #fff;
   --color-topbar: #f3f5f9;
   /* The content pulled up over an overlapped page header (PageHeader): its text on the header's dark part,
