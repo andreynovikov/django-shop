@@ -602,12 +602,18 @@ Type=forking
 EnvironmentFile=-/etc/celery/%I_beat
 PIDFile=/run/celery/%I_beat.pid
 ExecStart=/bin/sh -c "$$VIRTUALENV/bin/celery $CELERYD_OPTS beat --detach --pidfile=/run/celery/%I_beat.pid $CELERYD_BEAT_OPTS"
+Restart=on-failure
+RestartSec=10
 
 [Install]
 WantedBy=multi-user.target
 ```
 
-systemd stops beat with SIGTERM to the process in `PIDFile`, so the unit needs no `ExecStop`.
+systemd stops beat with SIGTERM to the process in `PIDFile`, so the unit needs no `ExecStop`, and starts it again
+when it dies: nothing is scheduled while it is down. The workers' unit can't do the same, as `celery multi` leaves no
+process for systemd to follow; the [health check](#health-check) reports a node that stopped. Their `stopwait` lets
+running tasks finish for the 90 seconds of the default `TimeoutStopSec`. A longer one, up to the 300 s
+`--time-limit`, would keep every node down meanwhile, the priority queue's login codes included.
 
 The units read their settings from `/etc/celery`. `prod_worker` starts a node for each queue but `import`, see
 [The import worker](#the-import-worker):

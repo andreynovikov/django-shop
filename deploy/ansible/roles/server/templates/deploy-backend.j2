@@ -26,6 +26,7 @@ app_user={{ server_app_user | quote }}
 {% set drain_names = server_celery_drain_workers | selectattr('site', 'eq', server_backend_deploy_site) | map(attribute='name') | list %}
 # Restarted here. The uWSGI apps reload by touch-chain-reload, and the ASGI apps restart by their path units.
 restart_units=({% for name in celery_names %}celery@{{ name }}.service celery_beat@{{ name }}.service{{ ' ' if not loop.last }}{% endfor %})
+asgi_units=({% for name in asgi_names %}asgi@{{ name }}.service{{ ' ' if not loop.last }}{% endfor %})
 # Must be running, without restarts of their own, a while after the reload, with how the deploy restarts each
 declare -A watched_units=(
 {% for name in uwsgi_names %}
@@ -225,6 +226,10 @@ step "Restarting"
 declare -A restarts
 for unit in "${watched_order[@]}"; do
   restarts[$unit]=$(systemctl show -P NRestarts "$unit")
+done
+# A restart by systemctl, this one's or the path unit's try-restart, sets the count of a unit's own restarts to 0
+for unit in "${restart_units[@]}" "${asgi_units[@]}"; do
+  restarts[$unit]=0
 done
 # Reloads the uWSGI apps' workers one by one, and restarts the ASGI apps through their path units
 touch .touch_reload

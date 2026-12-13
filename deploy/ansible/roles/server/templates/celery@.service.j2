@@ -10,6 +10,9 @@ Group={{ server_app_user }}
 Type=forking
 EnvironmentFile=-/etc/celery/%i_worker
 ExecStart=/bin/sh -c "$$VIRTUALENV/bin/celery multi start $CELERYD_NODES $CELERYD_OPTS"
+# stopwait lets the running tasks finish, for the 90 s of the default TimeoutStopSec. Longer, as long as the
+# --time-limit, would keep every node down while the slowest task finishes, the priority queue's login codes waiting
+# behind it; the tasks that run longer are rare and can be run again.
 ExecStop=/bin/sh -c "$$VIRTUALENV/bin/celery multi stopwait $CELERYD_NODES"
 ExecReload=/bin/sh -c "$$VIRTUALENV/bin/celery multi restart $CELERYD_NODES $CELERYD_OPTS"
 
