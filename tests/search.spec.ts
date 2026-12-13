@@ -1,5 +1,7 @@
 import { Page } from '@playwright/test'
 
+import { NETWORK_ERROR } from '@/lib/errors'
+
 import { test, expect, openFilters } from './fixtures'
 
 import { findSewingMachines } from './api'
@@ -14,6 +16,25 @@ test('search price filter updates query', async ({ page, isMobile }) => {
   await thumbs.last().focus()
   await page.keyboard.press('PageDown')
   await expect(page).toHaveURL(/[?&]price=\d+-\d+/)
+})
+
+// The query client retries a search that got no answer for about 30 s (lib/query-client.ts), which the page's clock
+// skips; then the page says what happened and offers to search again
+test('failed search says so and offers to search again', async ({ page }) => {
+  let failing = true
+  await page.route('https://sort.diginetica.net/search**', route => failing ? route.abort() : route.fallback())
+  await page.clock.install()
+  await page.goto('/search/?text=janome')
+  const error = page.getByRole('alert').filter({ hasText: NETWORK_ERROR })
+  await expect(async () => {
+    await page.clock.fastForward(20_000)
+    await expect(error).toBeVisible({ timeout: 1000 })
+  }).toPass()
+
+  failing = false
+  await error.getByRole('button', { name: 'Повторить' }).click()
+  await expect(page.getByText(/Найден[ыо]? \d+ товар/)).toBeVisible()
+  await expect(error).toHaveCount(0)
 })
 
 test.describe('search input', () => {
