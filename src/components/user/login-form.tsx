@@ -14,6 +14,7 @@ import { checkClass, checkInputClass, checkLabelClass, feedbackClass, formTextCl
 
 import { errorMessage, fieldErrors } from '@/lib/errors'
 import { formatPhone } from '@/lib/format'
+import { localPath } from '@/lib/local-path'
 import { usePhoneInput, isValidPhone } from '@/lib/phone-input'
 import { useSession } from '@/lib/session'
 import { checkUser, normalizePhone, HttpError, LoginCredentials } from '@/lib/queries'
@@ -43,19 +44,9 @@ export function getError(field: string, error: unknown): FieldErrors {
   return { [field]: fieldErrors(error)[field]?.[0] ?? errorMessage(error) }
 }
 
-// Only paths on this site, so a link to the login page can't send the user to another site.
-// The origin is compared after parsing, because browsers drop tabs and newlines: '/\t/example.com' is //example.com
+// Only paths on this site, so a link to the login page can't send the user to another site
 export function getCallbackUrl(callbackUrl: unknown) {
-  if (typeof callbackUrl === 'string') {
-    try {
-      const url = new URL(callbackUrl, window.location.origin)
-      if (url.origin === window.location.origin)
-        return url.pathname + url.search + url.hash
-    } catch {
-      // not a URL
-    }
-  }
-  return '/'
+  return localPath(callbackUrl, window.location.origin) ?? '/'
 }
 
 // Passes the query on, the callback URL in it. The static page has the link without it until hydration
