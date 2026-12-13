@@ -55,14 +55,7 @@
   --color-danger-hover: #bb2d3b;
   --color-light: #f8f9fa;
   --color-dark: #212529;
-
-  /* message boxes, Bootstrap's subtle backgrounds, borders and texts */
-  --color-success-subtle: #cfecdc;
-  --color-success-border: #9fd9b8;
-  --color-success-emphasis: #06401f;
-  --color-info-subtle: #cff4fc;
-  --color-info-border: #9eeaf9;
-  --color-info-emphasis: #055160;
+  --color-toast: var(--color-dark); /* behind white text */
 
   --shadow-lg: 0 1rem 3rem rgb(0 0 0 / 0.175);
 

@@ -9,6 +9,8 @@ const variants = {
   'success': 'border-success bg-success text-white hover:border-success-hover hover:bg-success-hover focus-visible:ring-success/50',
   'danger': 'border-danger bg-danger text-white hover:border-danger-hover hover:bg-danger-hover focus-visible:ring-danger/50',
   'outline-success': 'border-success text-success hover:bg-success hover:text-white focus-visible:ring-success/50',
+  // in an Alert, in its ink (ui/alert.tsx): the retry button of LoadError
+  'outline-alert': 'border-(--alert-ink) text-(--alert-ink) hover:bg-(--alert-ink) hover:text-white focus-visible:ring-[color-mix(in_oklab,var(--alert-ink)_50%,transparent)]',
   'link': 'border-transparent text-primary underline hover:text-primary-hover focus-visible:ring-primary/50',
   'link-danger': 'border-transparent text-danger underline hover:no-underline focus-visible:ring-danger/50',
 }

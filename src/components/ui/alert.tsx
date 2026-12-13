@@ -1,26 +1,33 @@
 import { ReactNode } from 'react'
+import { IconAlertCircle, IconAlertTriangle, IconCircleCheck, IconInfoCircle } from '@tabler/icons-react'
 
-// Dor Tak's message boxes, with the variants of cartzilla's
+// Dor Tak's message boxes, cartzilla's in Dor Tak's colors: the variant's color, and the icon of an alert given none.
+// The accent is the success color; the secondary is Bootstrap's.
 const variants = {
-  success: 'border-success-border bg-success-subtle text-success-emphasis',
-  info: 'border-info-border bg-info-subtle text-info-emphasis',
-  accent: 'border-success-border bg-success-subtle text-success-emphasis', // the accent is the success color
-  warning: 'border-[#ffe69c] bg-[#fff3cd] text-[#664d03]',
-  danger: 'border-[#f1aeb5] bg-[#f8d7da] text-[#58151c]',
-  secondary: 'border-[#c4c8cb] bg-[#e2e3e5] text-[#2b2f32]',
+  success: { color: '[--alert-color:var(--color-success)]', Icon: IconCircleCheck },
+  danger: { color: '[--alert-color:var(--color-danger)]', Icon: IconAlertTriangle },
+  info: { color: '[--alert-color:var(--color-info)]', Icon: IconInfoCircle },
+  accent: { color: '[--alert-color:var(--color-accent)]', Icon: IconInfoCircle },
+  warning: { color: '[--alert-color:var(--color-warning)]', Icon: IconAlertCircle },
+  secondary: { color: '[--alert-color:#6c757d]', Icon: IconInfoCircle },
 }
 
-// A message box, with an icon before the text. It has no margins, the caller sets them.
+// A message box without a border: a faint tint of the variant's color, the text in the heading color, and the icon in
+// a round chip of a stronger tint. The ink, the color darkened, is that of the icon, the links and the outline-alert
+// buttons inside (ui/button.ts). The icon follows the font size.
 export function Alert({ variant, icon, className = '', children }: {
   variant: keyof typeof variants,
   icon?: ReactNode,
   className?: string,
   children: ReactNode
 }) {
+  const { color, Icon } = variants[variant]
   return (
-    <div className={`flex items-center gap-4 rounded-md border p-4 ${variants[variant]} ${className}`} role="alert">
-      {icon && <span className="flex shrink-0">{icon}</span>}
-      <div>{children}</div>
+    <div className={`flex items-start gap-3.5 rounded-xl bg-[color-mix(in_oklab,var(--alert-color)_8%,white)] px-5 py-4 leading-normal text-heading [--alert-ink:color-mix(in_oklab,var(--alert-color)_80%,black)] [&_a]:text-(--alert-ink) [&_a]:underline [&_a]:underline-offset-[.2em] [&_a]:hover:no-underline ${color} ${className}`} role="alert">
+      <div className="-my-[.25em] grid size-[2em] flex-none place-items-center rounded-full bg-[color-mix(in_oklab,var(--alert-color)_20%,white)] text-(--alert-ink) [&_svg]:size-[1.1em]">
+        {icon ?? <Icon size={18} stroke={1.5} />}
+      </div>
+      <div className="min-w-0">{children}</div>
     </div>
   )
 }
