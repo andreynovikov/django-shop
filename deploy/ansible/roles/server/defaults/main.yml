@@ -49,8 +49,6 @@ server_users:
     groups: [adm, docker, sudo, www-data, sworld]
   - name: nikolays
     groups: [adm, sudo, www-data]
-  - name: maria
-    groups: [www-data]
   - name: egor
     groups: [www-data]
 

@@ -143,7 +143,6 @@ Create users in this particular order (to preserve uids):
 ```sh
 adduser andrey
 adduser nikolays
-adduser maria
 adduser egor
 ```
 
@@ -151,7 +150,7 @@ Add users `andrey` and `nikolays` to `adm` group, which reads the logs in `/var/
 the sites (see [Environment setup](#environment-setup)).
 Add user `andrey` to `docker` group.
 Add users `andrey` and `nikolays` to `sudo` and `www-data` groups.
-Add users `maria` and `egor` to `www-data` group.
+Add user `egor` to `www-data` group.
 
 Setup correct timezone:
 
@@ -211,7 +210,7 @@ of `sshd_config.d` come first, in the order of their names. Cloud images have `5
 PermitRootLogin no
 PasswordAuthentication no
 X11Forwarding no
-AllowUsers andrey nikolays maria egor deploy
+AllowUsers andrey nikolays egor deploy
 ClientAliveInterval 60
 ClientAliveCountMax 8
 ```

@@ -20,8 +20,6 @@ all:
             password: '$6$...'
             ssh_keys:
               - ssh-ed25519 AAAA... nikolays
-          - name: maria
-            groups: [www-data]
           - name: egor
             groups: [www-data]
         # The repository the backend is cloned from, and the registry of the storefront images
