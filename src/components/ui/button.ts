@@ -7,6 +7,8 @@ const variants = {
   'dark': 'border-dark bg-dark text-white hover:border-dark-hover hover:bg-dark-hover hover:text-white',
   'secondary': 'border-secondary bg-secondary text-white hover:border-secondary-hover hover:bg-secondary-hover hover:text-white',
   'outline-secondary': 'border-secondary text-secondary hover:bg-secondary hover:text-white',
+  // in an Alert, in its ink (ui/alert.tsx): the retry button of LoadError
+  'outline-alert': 'border-(--alert-ink) text-(--alert-ink) hover:bg-(--alert-ink) hover:text-white',
   'link-danger': 'border-transparent text-danger', // a button without a frame, e.g. to remove an item
 }
 

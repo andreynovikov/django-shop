@@ -12,6 +12,7 @@ import FieldHelp from '@/components/product/field-help'
 import NoImage from '@/components/product/no-image'
 import { PageLoading } from '@/components/loading'
 import { LoadError } from '@/components/load-error'
+import { Alert } from '@/components/ui/alert'
 import { buttonClass } from '@/components/ui/button'
 
 import useComparison from '@/lib/comparison'
@@ -125,7 +126,7 @@ export default function ProductComparison() {
 
   if (isComparisonLoaded && productIds.length === 0 && kindId === null && comparisons.length === 0)
     return (
-      <div className="mb-4 border border-red-200 bg-red-50 p-4 text-red-800" role="alert">Отсутствуют товары для сравнения</div>
+      <Alert variant="danger" className="mb-4">Отсутствуют товары для сравнения</Alert>
     )
 
   if (loadError)
@@ -153,7 +154,7 @@ export default function ProductComparison() {
       )}
 
       {products.length === 1 && (
-        <div className="mb-12 border border-gray-300 bg-gray-200 p-4 text-gray-700" role="alert">Добавьте ещё как минимум один товар в сравнение</div>
+        <Alert variant="secondary" className="mb-12">Добавьте ещё как минимум один товар в сравнение</Alert>
       )}
 
       <div className="overflow-x-auto">
