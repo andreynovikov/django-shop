@@ -17,6 +17,7 @@ from django.test import RequestFactory, TestCase
 
 from sewingworld.models import SiteProfile
 from shop.models import Category, Currency, News, Product, ProductRelation, ProductSet, SalesAction, Stock, Supplier
+from shop.revalidation import revalidate_stock
 from shop.tasks.stocks import count_stocks
 from shop.tasks.workflow import StorefrontUnavailable, revalidate_nextjs
 
@@ -266,6 +267,18 @@ class StockTests(RevalidationTestCase):
 
     def test_stock_not_counted_before_is_revalidated(self):
         self.assertEqual(self.commit(lambda: count_stocks([[2, -1]])), {(self.main.domain, True): {'product:p2'}})
+
+    def test_stock_that_orders_reset_is_counted_at_once(self):
+        """ As a checkout's lines reset the stock of their products: counted at the commit, all of them together """
+        def order():
+            for product in (self.plenty, self.last):
+                revalidate_stock({product.pk: 5})
+                product.save_stock(-1)
+
+        with mock.patch.object(Product, 'get_stocks', side_effect=Product.get_stocks) as get_stocks:
+            self.assertEqual(self.commit(order), {(self.main.domain, True): {'product:p1', 'product:p2'}})
+        get_stocks.assert_called_once()
+        self.assertEqual(dict(Product.objects.values_list('pk', 'num')), {1: 8, 2: 1})
 
 
 class TaskTests(TestCase):

@@ -195,6 +195,14 @@ def adopt_order_email(request, view, order):
     queue_email_confirmation(request, view, user)
 
 
+def shown(orders):
+    """ The orders with what OrderSerializer shows: the totals and prices of items look up the site profile and the prices of the products """
+    return orders.select_related('site__profile', 'store__city__country', 'seller', 'courier__pos_terminal').prefetch_related(
+        Prefetch('items', queryset=OrderItem.objects.select_related('product').prefetch_related('product__site_prices')),
+        'seller__posterminal_set'
+    )
+
+
 @extend_schema_view(
     list=extend_schema(
         description='The caller\'s orders. The holder of the api_read_orders permission gets every order, whole '
@@ -267,10 +275,7 @@ class OrderViewSet(viewsets.ModelViewSet):
             queryset = queryset.select_related('site__profile', 'seller', 'courier__pos_terminal').prefetch_related(
                 'items', 'seller__posterminal_set')
         elif self.action == 'retrieve':
-            queryset = queryset.select_related('site__profile', 'store__city__country', 'seller', 'courier__pos_terminal').prefetch_related(
-                Prefetch('items', queryset=OrderItem.objects.select_related('product').prefetch_related('product__site_prices')),
-                'seller__posterminal_set'
-            )
+            queryset = shown(queryset)
         return queryset
 
     @extend_schema(
@@ -333,6 +338,9 @@ class OrderViewSet(viewsets.ModelViewSet):
             return Response({'detail': ORDER_FAILED}, status=error_status)
 
         request.session.pop('discount', None)  # clear promo discount
+        # The items reset the stock of their products: it is counted for all of them at once, not one by one
+        Product.count_reset_stocks(Product.objects.filter(pk__in=order.items.values('product')))
+        order = shown(Order.objects.filter(pk=order.pk)).get()
         return Response(OrderSerializer(order, context=self.get_serializer_context()).data)
 
     def update(self, request, *args, **kwargs):

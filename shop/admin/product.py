@@ -37,7 +37,7 @@ from shop.revalidation import product_tag, revalidate_products
 from shop.tasks.workflow import post_update_product
 from .forms import ProductImportForm, ProductConfirmImportForm, ProductExportForm, \
     ProductAdminForm, ProductListAdminForm, ProductKindForm, IntegrationInlineForm, \
-    ProductCloneForm, OneSImportForm, StockCorrectionFormSet, NewStockForm, ProductIntegrationsForm
+    ProductCloneForm, OneSImportForm, StockCorrectionFormSet, NewStockForm, ProductIntegrationsForm, ProductSetFormSet
 from .decorators import admin_changelist_link
 from .views import STOCK_PREFETCH, action_selection, check_permission, join_html, permitted_object, product_stock_view
 from .widgets import ImageWidget
@@ -105,6 +105,7 @@ class IntegrationInline(admin.TabularInline):
 
 class ProductSetInline(admin.TabularInline):
     model = ProductSet
+    formset = ProductSetFormSet
     fk_name = 'declaration'
     ordering = ('constituent__title',)
     autocomplete_fields = ('constituent',)
@@ -738,6 +739,8 @@ class ProductAdmin(ImportExportMixin, SortableAdminBase, admin.ModelAdmin, Dynam
         product.sales_actions.set(old_sales_actions)
         product.related.set(old_related)
         product.constituents.set(old_constituents)
+        if product.recalculate_price:  # a set priced from its parts, which set() adds without their receivers
+            product.save(update_fields=Product.CONVERTED_FIELDS)
         # copy the images there are: a field may be empty, or name a file that is gone
         for field, old in (('image', old_image), ('big_image', old_big_image)):
             if old and old.storage.exists(old.name):

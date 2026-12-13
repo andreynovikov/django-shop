@@ -4,7 +4,7 @@ from decimal import Decimal, ROUND_UP, ROUND_DOWN, ROUND_HALF_EVEN
 
 from django.contrib.sites.models import Site
 from django.db import models
-from django.db.models import Index
+from django.db.models import Index, Prefetch
 from django.db.models.functions import Upper
 from django.utils import timezone
 from django.utils.formats import date_format
@@ -348,7 +348,11 @@ class Order(models.Model):
         else:
             qnt = Decimal('1')
 
-        for item in basket.items.all():
+        # each item's prices and parts are read with the basket, not item by item
+        items = basket.items.select_related('product').prefetch_related(
+            'product__site_prices', Prefetch('product__set_constituents', queryset=ProductSet.objects.select_related('constituent')))
+        for item in items:
+            constituents = list(item.product.set_constituents.all())
             price = item.product.site_price(order.site)
             # API integrations supply the full discount as a fixed amount.
             if integration is not None and integration.uses_api:
@@ -362,7 +366,7 @@ class Order(models.Model):
             else:
                 pct_discount = basket.product_pct_discount(order.site, item.product, user_discount)
                 val_discount = item.product.site_val_discount(order.site)
-            if item.product.constituents.count() == 0:
+            if not constituents:
                 order.items.create(product=item.product,
                                    product_price=price.quantize(qnt, rounding=ROUND_UP),
                                    pct_discount=pct_discount,
@@ -375,7 +379,6 @@ class Order(models.Model):
                 # charges each part its own price less its discount in the set, a set with a price of its own is
                 # split by the shares. The set's discount is split by the shares of what the parts are charged.
                 # The last part takes the rounding.
-                constituents = list(ProductSet.objects.filter(declaration=item.product).select_related('constituent'))
                 last = len(constituents) - 1
                 unit_prices = []
                 if item.product.recalculate_price:

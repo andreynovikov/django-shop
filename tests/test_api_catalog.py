@@ -620,7 +620,8 @@ class PrivateDataTests(Base):
     def test_wholesale_site_tells_of_its_own_products_only(self):
         """ A wholesale site's prices are the dealers': it tells them of products on sale there only """
         add_product(3, ws_price=500, enabled=True, categories=[self.machines])  # in the site's catalog, on sale on no site
-        Product.objects.filter(pk=1).update(enabled=True)  # sales actions list enabled products
+        # sales actions list enabled products; the set has a price of its own, not its parts' one
+        Product.objects.filter(pk=1).update(enabled=True, recalculate_price=False)
         ProductSet.objects.create(declaration_id=1, constituent_id=3)
         ProductSet.objects.create(declaration_id=1, constituent_id=2)
         action = SalesAction.objects.create(name='Скидки', slug='sale', order=0, active=True)

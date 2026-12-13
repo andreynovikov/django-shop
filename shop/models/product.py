@@ -1,5 +1,6 @@
 import logging
 import os
+from contextvars import ContextVar
 
 from collections import defaultdict
 from itertools import batched
@@ -34,6 +35,11 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
+
+# Sets of sets nest deeper than this only in a cycle, which ProductSet's constraint and the product admin prevent
+MAX_SET_DEPTH = 10
+# The products whose update_sets() is under way, down to the one running: a set among them closes a cycle
+_updating_sets = ContextVar('updating_sets', default=frozenset())
 
 
 def product_image_path(instance, filename):
@@ -294,10 +300,11 @@ class Product(models.Model):
     def save(self, *args, **kwargs):
         """
         Converts the currency prices to roubles, or prices a set from its parts, then passes the changes on to the
-        sets the product is part of. A copy read without cur_code keeps its prices (and logs an error), one read
-        without num leaves the sets alone. Saving an image stores its size.
+        sets the product is part of. A save of other fields, such as the stock alone, leaves the prices and those of
+        the sets as they are; a copy read without cur_code keeps its prices, though its sets are priced again. One
+        read without num leaves the sets alone. Saving an image stores its size.
         """
-        deferred = self.get_deferred_fields()
+        deferred = self.get_deferred_fields()  # attnames: cur_code_id for cur_code
         update_fields = kwargs.get('update_fields')
         for field, width_field, height_field in self.IMAGE_SIZE_FIELDS:
             if field not in deferred and (update_fields is None or field in update_fields):
@@ -306,32 +313,43 @@ class Product(models.Model):
                 setattr(self, height_field, height)
                 if update_fields is not None:
                     update_fields = kwargs['update_fields'] = {*update_fields, width_field, height_field}
-        if 'cur_code' not in deferred:
-            if self.pk is None or self.constituents.count() == 0 or not self.recalculate_price:
+        prices = update_fields is None or not set(self.CONVERTED_FIELDS).isdisjoint(update_fields)
+        if prices and 'cur_code_id' not in deferred:
+            if self.pk is None or not self.recalculate_price or not self.constituents.exists():
                 self.price = self.cur_price * self.cur_code.rate
                 self.ws_price = self.ws_cur_price * self.ws_cur_code.rate
                 self.sp_price = self.sp_cur_price * self.sp_cur_code.rate
             else:
                 self.update_set_price()
-        else:
-            logger.error("Skip update price")
         super(Product, self).save(*args, **kwargs)
         if 'num' not in deferred:
-            self.update_sets()
+            self.update_sets(prices)
 
-    def update_sets(self):
-        """ The sets with this product: their stock is reset with its own, those priced from their parts get new prices """
-        product_sets = ProductSet.objects.filter(constituent=self)
-        for product_set in product_sets:
-            updated = False
-            if self.num < 0:
-                product_set.declaration.num = -1
-                updated = True
-            if product_set.declaration.recalculate_price:
-                product_set.declaration.update_set_price()
-                updated = True
-            if updated:
-                product_set.declaration.save()
+    def update_sets(self, prices=True):
+        """
+        The sets with this product: their stock is reset with its own, and, with prices, those priced from their parts
+        get new prices. Each saves only what changes. A set is saved with its stock reset even when it is reset
+        already: its sets may have been counted since, and the marketplaces' receivers mark it for a stock update
+        again. A set that contains itself, which only a change outside the admin makes, is left alone where it comes
+        round again, so that staff can still save its products.
+        """
+        updating = _updating_sets.get() | {self.pk}
+        token = _updating_sets.set(updating)
+        try:
+            for declaration in Product.objects.filter(set_constituents__constituent=self).distinct():
+                if declaration.pk in updating:
+                    logger.error('Product set %d contains itself through product %d', declaration.pk, self.pk)
+                    continue
+                fields = set()
+                if self.num < 0:
+                    declaration.num = -1
+                    fields.add('num')
+                if prices and declaration.recalculate_price:
+                    fields.update(self.CONVERTED_FIELDS)  # which save() works out from the parts
+                if fields:
+                    declaration.save(update_fields=fields)
+        finally:
+            _updating_sets.reset(token)
 
     def update_set_price(self):
         """
@@ -546,21 +564,25 @@ class Product(models.Model):
         return Product.get_stocks([self.pk], integration=integration, express=express)[self.pk]
 
     @classmethod
-    def get_stocks(cls, ids, integration=None, express=False):
+    def get_stocks(cls, ids, integration=None, express=False, depth=0):
         """
         Stock of the products, {id: stock}, counted in a few queries however many products there are. A product
         has what its suppliers hold, less what reserved orders hold of each supplier and the items of orders in
         progress on the sites that sell from them, and none when corrections or orders take more than they hold. The
         suppliers are the integration's or, without one, those that count in stock; with express, only those of them
-        that count in express stock. A set has as many as its parts make whole, each part counted the same way.
+        that count in express stock. A set has as many as its parts make whole, each part counted the same way: a set
+        nested deeper than MAX_SET_DEPTH, which only a cycle of sets can be, has none.
         """
         ids = set(ids)
         parts = defaultdict(list)
         for declaration, part, quantity in ProductSet.objects.filter(declaration__in=ids).values_list('declaration', 'constituent', 'quantity'):
             parts[declaration].append((part, quantity))
         stocks = cls._held_stocks(ids - parts.keys(), integration, express)
-        if parts:
-            part_stocks = cls.get_stocks({part for items in parts.values() for part, _ in items}, integration, express)
+        if parts and depth >= MAX_SET_DEPTH:
+            logger.error('Product sets nested deeper than %d, a cycle of sets? %s', MAX_SET_DEPTH, sorted(parts))
+            stocks.update(dict.fromkeys(parts, 0))
+        elif parts:
+            part_stocks = cls.get_stocks({part for items in parts.values() for part, _ in items}, integration, express, depth + 1)
             for declaration, items in parts.items():
                 num = 32767
                 for part, quantity in items:
@@ -709,6 +731,10 @@ class ProductSet(models.Model):
     class Meta:
         verbose_name = 'комплект'
         verbose_name_plural = 'комплекты'
+        # a longer cycle of sets is refused by the product admin, see ProductSetFormSet
+        constraints = [models.CheckConstraint(condition=~Q(declaration=F('constituent')),
+                                              name='productset_not_own_part',
+                                              violation_error_message='Товар не может быть составляющей самого себя')]
 
 
 class ProductKind(models.Model):

@@ -39,7 +39,7 @@ def order_item_saved(sender, **kwargs):
         product = order_item.product
         revalidate_stock({product.pk: product.num})  # counted again once the order is saved
         product.num = -1
-        product.save()
+        product.save(update_fields=['num'])  # and resets its sets; the rest of this copy may be older than the row
 
 
 @receiver(post_save, sender=Order, dispatch_uid='order_saved_receiver')
@@ -249,8 +249,16 @@ def product_price_changed(sender, instance, raw=False, **kwargs):
 @receiver(post_save, sender=ProductSet, dispatch_uid='product_set_saved_receiver')
 @receiver(post_delete, sender=ProductSet, dispatch_uid='product_set_deleted_receiver')
 def product_set_changed(sender, instance, raw=False, **kwargs):
-    if not raw:
-        revalidate_products([instance.declaration_id])  # its price and stock are those of its parts
+    """
+    A set priced from its parts is priced again when they change: the product admin saves a new set before its
+    parts, and saves of its parts' stock alone leave its price
+    """
+    if raw:
+        return
+    revalidate_products([instance.declaration_id])  # its price and stock are those of its parts
+    declaration = Product.objects.filter(pk=instance.declaration_id, recalculate_price=True).first()
+    if declaration is not None:
+        declaration.save(update_fields=Product.CONVERTED_FIELDS)
 
 
 @receiver(post_save, sender=ProductRelation, dispatch_uid='product_relation_saved_receiver')
