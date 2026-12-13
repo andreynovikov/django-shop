@@ -374,9 +374,12 @@ Content admins upload the files that HTML text links to (images, videos, documen
 
 # TLS certificates
 
-certbot gets the certificates of the sites from Let's Encrypt and renews them. It proves a domain through the site
-directory: it puts the challenge into `.well-known/acme-challenge/` there, and the `location /.well-known/` of the
-site's nginx server serves it. `certbot.timer` checks the certificates twice a day and renews those that expire
+certbot gets the certificates of the sites from Let's Encrypt and renews them. It proves a domain with its webroot
+method in one directory for all of them, `/var/www/letsencrypt`: it puts the challenge into
+`.well-known/acme-challenge/` there, and every port 80 server of nginx serves that path from it with
+`snippets/acme-challenge.conf`, the default server too. The other requests on port 80 are redirected to HTTPS from
+`location /`, not from the server level, where a `return` would answer before any location. The HTTPS servers don't
+serve `.well-known/` at all. `certbot.timer` checks the certificates twice a day and renews those that expire
 within 30 days. When renewal or the reload after it breaks, the [health check](#health-check) raises the certificates
 before they expire. The `certbot` tag enables the timer and installs
 `/etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh`, so that nginx serves a renewed certificate:
@@ -388,21 +391,23 @@ systemctl try-reload-or-restart nginx
 
 The playbook gets the certificates itself. Each certificate is named after its first domain, the
 `/etc/letsencrypt/live/<name>/` the nginx site names, and its other domains are aliases that the site redirects:
-`server_certificates` in the role's defaults lists the names with the directory each site serves `.well-known/` from,
-and `server_certificate_aliases` in the inventory lists the aliases. A run requests a certificate that an enabled site
-lacks, and expands one with `--expand` when the inventory lists an alias it lacks. Before that, it checks that every
-name of the certificate reaches this server over HTTP, the way Let's Encrypt asks. A name that doesn't, because its DNS
-still points at the old server, makes the run skip that certificate, and its sites stay off until a run after the DNS
-switch. A certificate that has all its names is never touched, and a run never removes a name from one.
+`server_certificates` in the role's defaults lists the names, and `server_certificate_aliases` in the inventory lists
+the aliases. A run requests a certificate that an enabled site lacks, and expands one with `--expand` when the inventory
+lists an alias it lacks. Before that, it checks that every name of the certificate reaches this server over HTTP, the
+way Let's Encrypt asks. A name that doesn't, because its DNS still points at the old server, makes the run skip that
+certificate, and its sites stay off until a run after the DNS switch. A certificate that has all its names is never
+touched, and a run never removes a name from one.
 
-Until a site has its certificate, nginx can't load its configuration, so the playbook leaves it disabled and answers
-Let's Encrypt for its names with a temporary `sites-enabled/acme-bootstrap.conf`, which it removes once the certificates
-are all present. Don't point `server_certbot_server` at a test or staging ACME server on a real server: the certificates
-it issues count as present, and the run never replaces them.
+Until a site has its certificate, nginx can't load its configuration, so the playbook leaves it disabled, and the
+default server answers Let's Encrypt for its names. Every run also points the renewal settings of all the certificates
+in `/etc/letsencrypt/renewal/` at the shared directory, keeping a backup of a changed file: those got before it renew
+into their site's own directory, for each name (`webroot_map`) and as the default (`webroot_path`), and
+`certbot reconfigure` can't change the map. Don't point `server_certbot_server` at a test or staging ACME server on a
+real server: the certificates it issues count as present, and the run never replaces them.
 
 Moving to a new server, you can also copy all of `/etc/letsencrypt`, so that the sites start before the DNS switch.
-`tar` keeps the links from `live/` to `archive/`, and the settings in `renewal/` keep working while the sites stay in
-the same directories:
+`tar` keeps the links from `live/` to `archive/`, and the next run points the settings in `renewal/` at the shared
+directory:
 
 ```sh
 sudo tar -C /etc -czf letsencrypt.tgz letsencrypt    # on the old server
@@ -412,18 +417,10 @@ sudo tar -C /etc -xzf letsencrypt.tgz                # on the new one
 A certificate by hand, the way the playbook requests it:
 
 ```sh
-certbot certonly --webroot -w /www/janome.club --cert-name janome.club -d janome.club -d www.janome.club
+certbot certonly --webroot -w /var/www/letsencrypt --cert-name janome.club -d janome.club -d www.janome.club
 ```
 
-Let's Encrypt asks over HTTP and follows the redirect to HTTPS, so on renewal the site's HTTPS server answers. A new
-site has no HTTPS server yet. Until it gets its certificate, let its port 80 server answer, with `return 301` moved
-into `location /`:
-
-```nginx
-location /.well-known/acme-challenge/ {
-  root /www/janome.club;
-}
-```
+A new site's port 80 server includes `snippets/acme-challenge.conf` and redirects from `location /`, like the others.
 
 # PostgreSql setup\*
 
