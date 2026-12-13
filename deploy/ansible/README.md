@@ -193,7 +193,8 @@ cp inventory.example.yml inventory.yml
 ```
 
 Put the real host names in place of `server.example.ru` and `backup.example.ru`, and fill in the settings it
-describes. All the commands below run in `deploy/ansible`.
+describes. All the commands below run in `deploy/ansible`, whose `ansible.cfg` sets Debian's `/usr/bin/python3` as
+the Python on every host.
 
 ## New production server
 
