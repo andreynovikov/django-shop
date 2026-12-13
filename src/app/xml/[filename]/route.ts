@@ -1,3 +1,4 @@
+import { access } from 'fs/promises'
 import path from 'path'
 import ejs from 'ejs'
 import sanitizeHtml from 'sanitize-html'
@@ -16,6 +17,26 @@ const globalXmls = [
   'products',
   'search',
 ]
+// A feed's file: an integration's utm_source, at most 20 characters in the backend, or a name above, then .xml. Other
+// names are answered at once, before any request to the backend.
+const feedFilename = /^([\w-]{1,20})\.xml$/
+// An integration's output_template, the name of a file in templates/xml
+const templateName = /^[\w-]+$/
+
+function notFound() {
+  return Response.json({ error: 'Not found' }, { status: 404 })
+}
+
+async function exists(file: string) {
+  try {
+    await access(file)
+    return true
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
+      return false
+    throw error
+  }
+}
 
 function stripTags(html: string) {
   return sanitizeHtml(html, { allowedTags: [], allowedAttributes: {} })
@@ -36,85 +57,88 @@ function topCategoryMap(categories: CategoryTree) {
   return map
 }
 
+// Only a feed that doesn't exist answers 404. Any other failure, such as a backend error, is thrown: Next then keeps the
+// last good feed and tries again on a later request, and a feed not cached yet answers 500, which isn't cached. A 404
+// or 500 response would be cached in place of the feed until revalidate runs out.
 export async function GET(request: Request, { params }: RouteContext<'/xml/[filename]'>) {
   const { filename } = await params
-  const utm = path.parse(filename).name
+  const utm = feedFilename.exec(filename)?.[1]
+  if (!utm)
+    return notFound()
 
   let integration: Integration | undefined
   let products: IntegrationProduct[] | ProductInfo[]
-  let templateName = utm
+  let template = utm
 
-  try {
-    const site = await loadCurrentSite()
-    // Custom feed names are integration UTM sources. Django selects the template for each one.
-    if (!globalXmls.includes(utm)) {
-      integration = await retriveIntegrationByUtm(utm)
-      if (!integration.enabled || !integration.output_template)
-        return Response.json({ error: 'Not found' }, { status: 404 })
-      templateName = integration.output_template
-    }
-
-    // The site's top categories marked for feeds, with their subcategories
-    const categories = integration?.output_skip_categories ? [] : await loadCategories({ feed: true })
-    const categoryMap = topCategoryMap(categories)
-
-    if (integration) {
-      // The backend picks them by the integration's settings, with stock only when the integration outputs it
-      products = await retriveIntegrationProducts(integration.id)
-    } else {
-      products = []
-      // Every enabled product in those categories without variations, page by page
-      const filters = {
-        for_xml: true,
-        enabled: true,
-        price: [0, 10000000],
-        in_category: categories.map(category => category.id),
-        variations: '',
-      }
-      const pageSize = 100
-      const order = 'id'
-      let currentPage = 1
-      while (true) {
-        const productsPage = await loadProducts(currentPage, pageSize, filters, order)
-        products.push(...productsPage.results)
-        if (productsPage.totalPages <= currentPage)
-          break;
-        currentPage++
-      }
-    }
-
-    const getTopCategories = (categories: number[]) => {
-      const topCategories = categories.map(category => categoryMap.get(category)).filter(category => category !== undefined)
-      return [...new Set(topCategories)]
-    }
-
-    const data = {
-      utm_source: utm,
-      site,
-      integration,
-      categories,
-      products,
-      getTopCategories,
-      getCategoryDescendants,
-      stripTags,
-    }
-    const template = path.join(rootDirectory, 'templates', 'xml', `${templateName}.ejs`)
-    const xml = await ejs.renderFile(template, data, { rmWhitespace: true })
-
-    return new Response(
-      xml,
-      {
-        headers: {
-          'Content-Type': 'text/xml',
-        },
-      })
-  } catch (error) {
-    console.error(error)
-    if (error instanceof HttpError || (error instanceof Error && 'code' in error && error.code === 'ENOENT'))
-      return Response.json({ error: 'Not found' }, { status: 404 })
-    else
-      return Response.json({ error: 'Internal Server Error' }, { status: 500 })
+  const site = await loadCurrentSite()
+  // Custom feed names are integration UTM sources. Django selects the template for each one.
+  if (!globalXmls.includes(utm)) {
+    integration = await retriveIntegrationByUtm(utm).catch(error => {
+      if (error instanceof HttpError && error.status === 404)
+        return undefined
+      throw error
+    })
+    if (!integration?.enabled || !integration.output_template || !templateName.test(integration.output_template))
+      return notFound()
+    template = integration.output_template
   }
+  const templateFile = path.join(rootDirectory, 'templates', 'xml', `${template}.ejs`)
+  if (!await exists(templateFile))
+    return notFound()
+
+  // The site's top categories marked for feeds, with their subcategories
+  const categories = integration?.output_skip_categories ? [] : await loadCategories({ feed: true })
+  const categoryMap = topCategoryMap(categories)
+
+  if (integration) {
+    // The backend picks them by the integration's settings, with stock only when the integration outputs it
+    products = await retriveIntegrationProducts(integration.id)
+  } else {
+    products = []
+    // Every enabled product in those categories without variations, page by page
+    const filters = {
+      for_xml: true,
+      enabled: true,
+      price: [0, 10000000],
+      in_category: categories.map(category => category.id),
+      variations: '',
+    }
+    const pageSize = 100
+    const order = 'id'
+    let currentPage = 1
+    while (true) {
+      const productsPage = await loadProducts(currentPage, pageSize, filters, order)
+      products.push(...productsPage.results)
+      if (productsPage.totalPages <= currentPage)
+        break;
+      currentPage++
+    }
+  }
+
+  const getTopCategories = (categories: number[]) => {
+    const topCategories = categories.map(category => categoryMap.get(category)).filter(category => category !== undefined)
+    return [...new Set(topCategories)]
+  }
+
+  const data = {
+    utm_source: utm,
+    site,
+    integration,
+    categories,
+    products,
+    getTopCategories,
+    getCategoryDescendants,
+    stripTags,
+  }
+  const xml = await ejs.renderFile(templateFile, data, { rmWhitespace: true })
+
+  return new Response(
+    xml,
+    {
+      headers: {
+        'Content-Type': 'text/xml',
+      },
+    })
 }
 
 // No feed is rendered at build time: the templates are mounted on the server, so that they can be edited without a new
