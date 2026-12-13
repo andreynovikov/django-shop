@@ -21,7 +21,7 @@ import { Order, ReserveAvailability } from '@/lib/types'
 
 // Fields shown under their controls; the others (store, product, non_field_errors, detail) above the button
 const FORM_FIELDS = ['quantity', 'name', 'phone', 'date']
-const PHONE_FORMAT = 'Укажите мобильный номер в формате +7 (999) 111-22-33'
+const PHONE_FORMAT = 'Укажите российский мобильный номер в формате +7 (999) 111-22-33'
 
 // The backend's messages by field, or the one telling why the request failed
 function getErrors(error: unknown): FieldErrors {

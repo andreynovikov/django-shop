@@ -147,7 +147,7 @@ export default function UpdateForm({ id, embedded = false, onReady, onUpdated }:
     if (updateUserMutation.isPending)
       return
     if (!isValidPhone(fieldValue('phone'))) {
-      setError({ phone: ["Введите корректный номер"] })
+      setError({ phone: ["Введите корректный российский номер"] })
       return
     }
     if (codeSent === undefined) {

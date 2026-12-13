@@ -26,7 +26,7 @@ const THROTTLED = 'Слишком много запросов, попробуй�
 const PHONE_TAKEN = 'Пользователь с указанным номером уже зарегистрирован'
 const EMAIL_TAKEN = 'Пользователь с указанным адресом уже зарегистрирован'
 const USERNAME_TAKEN = 'Пользователь с указанным псевдонимом уже зарегистрирован'
-const INVALID_PHONE = 'Укажите мобильный номер в формате +7 (999) 111-22-33'
+const INVALID_PHONE = 'Укажите российский мобильный номер в формате +7 (999) 111-22-33'
 const WRONG_CODE = 'Неверный или устаревший код'
 const PASSWORD_TOO_SHORT = 'Введённый пароль слишком короткий. Он должен состоять из как минимум 8 символов.'
 const NOTHING_TO_CONFIRM = 'Адрес не указан или уже подтверждён'
@@ -124,8 +124,8 @@ const retryAfter = ({ issued }: LoginCode) => Math.max(0, Math.ceil((issued - Da
 
 const newCode = () => String(100000 + Math.floor(Math.random() * 900000))
 
-// PhoneValidator: +7 and ten digits
-const phoneErrors = (phone: string): Record<string, string[]> => /^\+7\d{10}$/.test(phone) ? {} : { phone: [INVALID_PHONE] }
+// PhoneValidator: +7 and ten digits, not Kazakhstan's +7 0xx, 6xx or 7xx
+const phoneErrors = (phone: string): Record<string, string[]> => /^\+7[1-589]\d{9}$/.test(phone) ? {} : { phone: [INVALID_PHONE] }
 
 const passwordErrors = (field: string, password: string): Record<string, string[]> =>
   password.length > 0 && password.length < PASSWORD_MIN_LENGTH ? { [field]: [PASSWORD_TOO_SHORT] } : {}

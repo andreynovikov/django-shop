@@ -313,6 +313,14 @@ test.describe('phone input', () => {
     await expectPhoneChecked(page, backend)
   })
 
+  // Kazakhstan shares +7 and holds 7xx: no SMS goes there, and the shops don't deliver there
+  test('refuses a Kazakh number', async ({ page, backend }) => {
+    await typePhone(phoneInput(page), '7011234567')
+    await page.getByRole('button', { name: 'Войти' }).click()
+    await expect(page.getByText('Введите корректный российский номер')).toBeVisible()
+    expect(backend.requestsTo('POST', /\/check\/$/)).toEqual([])
+  })
+
   for (const value of ['+79161234567', '+7 (916) 123-45-67', '89161234567', '8 916 123-45-67', '9161234567']) {
     test(`takes pasted ${value}`, async ({ page, backend }) => {
       await pastePhone(page, phoneInput(page), value)

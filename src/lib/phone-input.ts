@@ -54,7 +54,9 @@ export function usePhoneInput() {
   return useMaskito({ options: phoneInputOptions })
 }
 
+// Russian numbers only, as the backend's PhoneValidator: +7 0xx, 6xx and 7xx are Kazakhstan's (parsed as KZ, or
+// invalid), and the shops don't deliver there
 export function isValidPhone(value: string) {
   const phoneNumber = parsePhoneNumber(value, 'RU')
-  return phoneNumber && phoneNumber.isValid()
+  return phoneNumber && phoneNumber.isValid() && phoneNumber.country === 'RU'
 }

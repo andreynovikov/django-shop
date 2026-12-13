@@ -82,7 +82,7 @@ test('store assistant reserves a product for a customer', async ({ page, request
   // the name and the phone are checked before sending
   await dialog.getByRole('button', { name: 'Зарезервировать' }).click()
   await expect(dialog.getByText('Укажите имя покупателя')).toBeVisible()
-  await expect(dialog.getByText('Укажите мобильный номер в формате +7 (999) 111-22-33')).toBeVisible()
+  await expect(dialog.getByText('Укажите российский мобильный номер в формате +7 (999) 111-22-33')).toBeVisible()
   expect(backend.requestsTo('POST', 'orders/reserve/')).toEqual([])
 
   await dialog.getByLabel('Имя покупателя').fill('Иван')
