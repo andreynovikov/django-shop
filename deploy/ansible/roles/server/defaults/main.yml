@@ -270,21 +270,20 @@ server_db_backup_config_deployments: []
 # "Database backups" section is skipped, so leave the group empty until the backup host is ready.
 server_backup_password_host: "{{ (groups['backup'] | default([]) | first) | default('', true) }}"
 
-# The TLS certificates of the nginx sites by name, which is the first domain of each, with the directory whose
-# .well-known/ the site serves. The other domains of a certificate, redirected to the site, are its aliases in
-# server_certificate_aliases of the inventory. A run requests a certificate an enabled site lacks, and expands one that
-# lacks an alias, see "TLS certificates" in deploy/README.md.
+# The TLS certificates of the nginx sites by name, which is the first domain of each. The other domains of a
+# certificate, redirected to the site, are its aliases in server_certificate_aliases of the inventory. A run requests a
+# certificate an enabled site lacks, and expands one that lacks an alias, see "TLS certificates" in deploy/README.md.
 server_certificates:
-  www.sewing-world.ru: /www/www.sewing-world.ru
-  admin.sewing-world.ru: /www/www.sewing-world.ru
-  api.sewing-world.ru: /www/www.sewing-world.ru
-  stage.sewing-world.ru: /www/cartzilla.sigalev.ru
-  janome.club: /www/janome.club
-  singer.ru: /www/singer.ru
-  dor-tak.ru: /www/dor-tak.ru
-  familysew.ru: /www/familysew.ru
-  dev.sigalev.ru: /www/dev.sigalev.ru
-  stats.sewing-world.ru: /www/www.sewing-world.ru
+  - www.sewing-world.ru
+  - admin.sewing-world.ru
+  - api.sewing-world.ru
+  - stage.sewing-world.ru
+  - janome.club
+  - singer.ru
+  - dor-tak.ru
+  - familysew.ru
+  - dev.sigalev.ru
+  - stats.sewing-world.ru
 server_certificate_aliases: {}
 # Let's Encrypt's account email, optional
 server_certbot_email: ""

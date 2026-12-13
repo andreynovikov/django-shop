@@ -2,6 +2,12 @@
 # certificates its file names are present. The run requests a missing certificate, and expands one that lacks an alias
 # of the inventory, but only when every name of it reaches this server: before the DNS switch of a new server, its
 # sites wait for a run after it. A certificate that has all its names is never touched, and none is ever shrunk.
+# certbot answers Let's Encrypt from one directory for all of them, which every port 80 server of nginx serves
+# (snippets/acme-challenge.conf), the default one too: a site that waits for its certificate needs nothing more.
+- name: Name the challenge directory
+  ansible.builtin.set_fact:
+    acme_webroot: /var/www/letsencrypt  # snippets/acme-challenge.conf names it too
+
 - name: Find the certificates of the enabled sites
   ansible.builtin.set_fact:
     nginx_site_certificates: >-
@@ -14,11 +20,47 @@
   ansible.builtin.set_fact:
     nginx_certificates: "{{ nginx_site_certificates.values() | flatten | unique }}"
 
-- name: Check that the certificates have webroots
+- name: Check that the certificates are known
   ansible.builtin.assert:
-    that: nginx_certificates | difference(server_certificates.keys()) | length == 0
-    fail_msg: "Add these certificates to server_certificates: {{ nginx_certificates | difference(server_certificates.keys()) }}"
+    that: nginx_certificates | difference(server_certificates) | length == 0
+    fail_msg: "Add these certificates to server_certificates: {{ nginx_certificates | difference(server_certificates) }}"
     quiet: true
+
+- name: Create the challenge directory
+  ansible.builtin.file:
+    path: "{{ acme_webroot }}/.well-known/acme-challenge"
+    state: directory
+    mode: "0755"
+
+- name: Find the renewal settings
+  ansible.builtin.find:
+    paths: /etc/letsencrypt/renewal
+    patterns: "*.conf"
+  register: renewal_settings
+
+# Certificates got before the shared directory renew into their site's own, which nginx no longer serves: certbot keeps
+# a directory for each name (webroot_map) and one for the rest (webroot_path). certbot reconfigure can't change the map,
+# so the lines are rewritten, for every certificate certbot renews here, also one that no enabled site names. A file
+# whose lines name the shared directory already stays as it is: replace changes only what differs. certbot reads only
+# the .conf files, not the backups.
+- name: Renew into the challenge directory
+  ansible.builtin.replace:
+    path: "{{ item }}"
+    regexp: '^webroot_path = .*$'
+    replace: "webroot_path = {{ acme_webroot }},"
+    backup: true
+  loop: "{{ renewal_settings.files | map(attribute='path') | sort }}"
+
+# The map is the file's last section, "name = directory" lines; after limits the replacement to the text that follows
+# its header, so no setting above it is touched
+- name: Renew each name into the challenge directory
+  ansible.builtin.replace:
+    path: "{{ item }}"
+    after: '\[\[webroot_map\]\]'
+    regexp: '^([^\s=#]+) = /.*$'
+    replace: '\1 = {{ acme_webroot }}'
+    backup: true
+  loop: "{{ renewal_settings.files | map(attribute='path') | sort }}"
 
 - name: Enable the sites whose certificates are present
   ansible.builtin.import_tasks: nginx_enable.yml
@@ -55,18 +97,6 @@
              'expand': item in certificates_lacking | default([])}] }}
   loop: "{{ nginx_certificates | difference(nginx_present_certificates) + certificates_lacking | default([]) }}"
 
-# Until a site has its certificate, this server answers Let's Encrypt for its names on port 80. An enabled site
-# does that itself.
-- name: Answer certificate requests for the sites that wait
-  ansible.builtin.template:
-    src: acme-bootstrap.conf.j2
-    dest: "{{ server_nginx_directory }}/sites-enabled/acme-bootstrap.conf"
-    mode: "0644"
-  vars:
-    acme_certificates: "{{ nginx_certificates | difference(nginx_present_certificates) }}"
-  when: acme_certificates | length > 0
-  notify: Reload nginx
-
 - name: Apply the nginx configuration before the requests
   ansible.builtin.meta: flush_handlers
 
@@ -75,19 +105,12 @@
     certificate_probe: "ansible-probe-{{ lookup('ansible.builtin.password', '/dev/null', length=24, chars=['ascii_lowercase', 'digits']) }}"
   when: certificate_requests | default([]) | length > 0
 
-- name: Create the challenge directories
-  ansible.builtin.file:
-    path: "{{ item }}/.well-known/acme-challenge"
-    state: directory
-    mode: "0755"
-  loop: "{{ certificate_requests | default([]) | map(attribute='name') | map('extract', server_certificates) | unique }}"
-
-- name: Put the probe into the webroots
+- name: Put the probe into the challenge directory
   ansible.builtin.copy:
-    dest: "{{ item }}/.well-known/acme-challenge/{{ certificate_probe }}"
+    dest: "{{ acme_webroot }}/.well-known/acme-challenge/{{ certificate_probe }}"
     content: "{{ certificate_probe }}"
     mode: "0644"
-  loop: "{{ certificate_requests | default([]) | map(attribute='name') | map('extract', server_certificates) | unique }}"
+  when: certificate_requests | default([]) | length > 0
   changed_when: false
 
 # The way Let's Encrypt asks, through public DNS, following redirects without checking the certificate
@@ -106,9 +129,9 @@
 
 - name: Remove the probe
   ansible.builtin.file:
-    path: "{{ item }}/.well-known/acme-challenge/{{ certificate_probe }}"
+    path: "{{ acme_webroot }}/.well-known/acme-challenge/{{ certificate_probe }}"
     state: absent
-  loop: "{{ certificate_requests | default([]) | map(attribute='name') | map('extract', server_certificates) | unique }}"
+  when: certificate_requests | default([]) | length > 0
   changed_when: false
 
 - name: Remember the names that don't reach this server
@@ -123,7 +146,7 @@
   ansible.builtin.command:
     argv: >-
       {{ ['certbot', 'certonly', '--non-interactive', '--agree-tos', '--keep-until-expiring',
-          '--server', server_certbot_server, '--webroot', '--webroot-path', server_certificates[item.name],
+          '--server', server_certbot_server, '--webroot', '--webroot-path', acme_webroot,
           '--cert-name', item.name, '--domains', item.domains | join(',')]
          + (['--expand'] if item.expand else [])
          + (['--email', server_certbot_email] if server_certbot_email | length > 0
@@ -142,23 +165,6 @@
 
 - name: Enable the sites whose certificates came
   ansible.builtin.import_tasks: nginx_enable.yml
-
-- name: Answer certificate requests for the sites that still wait
-  ansible.builtin.template:
-    src: acme-bootstrap.conf.j2
-    dest: "{{ server_nginx_directory }}/sites-enabled/acme-bootstrap.conf"
-    mode: "0644"
-  vars:
-    acme_certificates: "{{ nginx_certificates | difference(nginx_present_certificates) }}"
-  when: acme_certificates | length > 0
-  notify: Reload nginx
-
-- name: Stop answering certificate requests
-  ansible.builtin.file:
-    path: "{{ server_nginx_directory }}/sites-enabled/acme-bootstrap.conf"
-    state: absent
-  when: nginx_certificates | difference(nginx_present_certificates) | length == 0
-  notify: Reload nginx
 
 - name: Remember what the certificates need
   ansible.builtin.set_fact:
