@@ -6,6 +6,7 @@ import { useQuery } from '@tanstack/react-query'
 
 import { IconShoppingCart, IconTrash } from '@tabler/icons-react'
 
+import { LoadError } from '@/components/load-error'
 import { ButtonLoading, PageLoading } from '@/components/loading'
 import NoImage from '@/components/product/no-image'
 import { buttonClass } from '@/components/ui/button'
@@ -20,9 +21,10 @@ import { productKeys, loadProducts } from '@/lib/queries'
 export default function UserFavorites() {
   const { status } = useSession()
   const { addItem, addingProductId } = useBasket()
-  const { favorites, unfavoritize, isLoading } = useFavorites()
+  const { favorites, unfavoritize, isLoaded, isLoading, error, refetch } = useFavorites()
 
-  const { data: products, isSuccess } = useQuery({
+  // A failed load keeps the products loaded before
+  const { data: products, error: productsError, refetch: refetchProducts } = useQuery({
     queryKey: productKeys.list(1, 999, { id: favorites }, 'title'),
     queryFn: () => loadProducts(1, 999, { id: favorites }, 'title'),
     enabled: favorites.length > 0
@@ -30,6 +32,10 @@ export default function UserFavorites() {
 
   if (isLoading)
     return <PageLoading />
+
+  // without the list the page doesn't know whether there are favorites
+  if (!isLoaded && error)
+    return <LoadError error={error} retry={() => refetch()} />
 
   return (
     <>
@@ -39,8 +45,10 @@ export default function UserFavorites() {
           сохранились в личном кабинете и были видны на других устройствах.
         </p>
       )}
-      {favorites.length > 0 ? (
-        isSuccess && products.results.map((product, index) => (
+      {favorites.length > 0 && products === undefined ? (
+        productsError && <LoadError error={productsError} retry={() => refetchProducts()} />
+      ) : favorites.length > 0 && products !== undefined ? (
+        products.results.map((product, index) => (
           <div className={`mb-6 pb-4 sm:flex sm:justify-between sm:pb-2 lg:mt-6 ${index < products.results.length - 1 ? "border-b" : ""}`} key={product.id}>
             <div className="block text-center sm:flex sm:items-start sm:text-start">
               <Link className="mx-auto block w-40 shrink-0 sm:me-6" href={`/products/${product.code}`}>

@@ -1,6 +1,6 @@
 import { environmentManager, MutationCache, QueryClient } from '@tanstack/react-query'
 
-import { errorMessage } from '@/lib/errors'
+import { errorMessage, isTransient } from '@/lib/errors'
 import { categoryKeys, productKeys, pageKeys, userKeys } from '@/lib/queries'
 import { HttpError } from '@/lib/queries/fetch'
 import { toastManager } from '@/lib/toast'
@@ -35,7 +35,9 @@ export function makeQueryClient({ staleTime }: QueryClientOptions = {}) {
     defaultOptions: {
       queries: {
         refetchOnWindowFocus: process.env.NODE_ENV !== 'development',
-        retry: process.env.NODE_ENV === 'development' ? 1 : 5,
+        // Over about 30 s with the default backoff, and only what may succeed then. Pages show an error with a button
+        // that loads again, see components/load-error.tsx.
+        retry: (failureCount, error) => failureCount < (process.env.NODE_ENV === 'development' ? 1 : 5) && isTransient(error),
         staleTime,
       },
     },

@@ -1,5 +1,7 @@
 import { lazy, type ComponentType } from 'react'
 
+import { getSessionItem, setSessionItem } from '@/lib/session-storage'
+
 const RELOAD_KEY = 'lazyReloadAt'
 const RELOAD_INTERVAL = 60_000
 
@@ -17,13 +19,8 @@ export function isChunkLoadError(error: unknown) {
  * page over and over. Without session storage there is no such guard, so there is no reload either.
  */
 export function reloadForNewBuild() {
-  try {
-    if (Date.now() - Number(sessionStorage.getItem(RELOAD_KEY)) < RELOAD_INTERVAL)
-      return false
-    sessionStorage.setItem(RELOAD_KEY, String(Date.now()))
-  } catch {
+  if (Date.now() - Number(getSessionItem(RELOAD_KEY)) < RELOAD_INTERVAL || !setSessionItem(RELOAD_KEY, String(Date.now())))
     return false
-  }
   window.location.reload()
   return true
 }
