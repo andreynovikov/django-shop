@@ -82,18 +82,20 @@ class OneSImportForm(forms.Form):
             self.fields['file'].initial = files[0]
 
     def save(self):
-        import1c.delay(self.cleaned_data['file'])
+        import1c.delay(self.cleaned_data['file'], manual=True)
         site = Site.objects.get_current()
         return 'Импорт запущен в фоновом режиме, результат придёт на адрес %s' % site.profile.manager_emails
 
     def with_date(self, file):
+        """ The file's name with the export's date from its first line, if it can be read: the import keeps one it failed on """
         filepath = self.import_dir + '/' + file
-        with open(filepath) as csvfile:
-            line = csvfile.readline().strip()
-            if line[0] == '\ufeff':
-                line = line[1:]  # trim the BOM away
-            if self.date_reg.match(line):
-                file = '{} ({})'.format(file, line)
+        try:
+            with open(filepath) as csvfile:
+                line = csvfile.readline().strip().removeprefix('\ufeff')  # the BOM
+        except (OSError, UnicodeDecodeError):
+            return file
+        if self.date_reg.match(line):
+            file = '{} ({})'.format(file, line)
         return file
 
     class Media:

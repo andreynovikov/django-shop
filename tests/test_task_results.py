@@ -20,6 +20,7 @@ def received(task_id):
 
 class ReceivedTaskTests(TransactionTestCase):
     """ Out of a transaction, as in a worker, whose main process keeps its connection between tasks """
+    serialized_rollback = True  # the content types and the current Site from migrations, which a flush would recreate
 
     def recorded(self):
         return sorted(TaskResult.objects.values_list('task_id', 'status'))

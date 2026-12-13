@@ -1,4 +1,6 @@
-Файл {{ file }}
+{% autoescape off %}{% if failed %}Импорт не удался, остатки не заменены: причина — первая из ошибок ниже.
+
+{% endif %}Файл {{ file }}
 Дата файла: {{ date }}
 Импортировано: {{ imported }}
 Обновлено: {{ updated }}
@@ -10,4 +12,4 @@
 Ошибки:
 {% for error in errors %}{{ error }}
 {% endfor %}
-{% endif %}
+{% endif %}{% endautoescape %}
