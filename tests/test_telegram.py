@@ -379,11 +379,13 @@ class ImportNoticeTests(TestCase):
 
 class ImportFileTests(TransactionTestCase):
     """ Imports of a small file: the stock table is replaced in a transaction of its own, which a failure rolls back """
+    serialized_rollback = True  # the content types and the current Site from migrations, which a flush would recreate
 
     def setUp(self):
         mock_constance(self)
+        add_marketplace_sites()
         self.supplier = Supplier.objects.create(code='S', code1c='001', name='Склад', order=1)
-        self.stock = Stock.objects.create(product=add_product(1), supplier=self.supplier, quantity=3)
+        self.stock = Stock.objects.create(product=add_product(1, article='a1'), supplier=self.supplier, quantity=3)
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.enterContext(override_settings(SHOP_IMPORT_DIRECTORY=self.directory.name))
@@ -403,7 +405,7 @@ class ImportFileTests(TransactionTestCase):
         return [call.kwargs['stage'] for call in self.announced.call_args_list]
 
     def test_done(self):
-        self.write('27.11.2026 10:00:00\n\n//Список складов\nСклад;001\n//Остатки\n')
+        self.write('27.11.2026 10:00:00\n\n//Список складов\nСклад;001\n//Остатки\na1;0;0;0;0;0;0;5\n')
         self.assertEqual(stocks.import1c.run('stock.csv'), '27.11.2026 10:00:00')
         run = ImportRun.objects.get()
         self.assertEqual((run.stage, run.active, run.errors), (ImportRun.DONE, None, 0))
@@ -422,7 +424,7 @@ class ImportFileTests(TransactionTestCase):
         self.assertEqual(list(Stock.objects.values_list('pk', 'quantity')), [(self.stock.pk, 3)])
 
     def test_stock_survives_a_failed_copy(self):
-        self.write('27.11.2026 10:00:00\n\n//Список складов\nСклад;001\n//Остатки\n')
+        self.write('27.11.2026 10:00:00\n\n//Список складов\nСклад;001\n//Остатки\na1;0;0;0;0;0;0;5\n')
         # the cursor wrapper hands copy_from() to psycopg2's cursor, whose C type can't be patched
         with mock.patch.object(CursorWrapper, 'copy_from', create=True, side_effect=OSError('disk full')) as copy_from:
             with self.assertRaisesMessage(OSError, 'disk full'):

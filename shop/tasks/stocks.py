@@ -10,7 +10,7 @@ import re
 import tempfile
 
 from collections import defaultdict
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal, ROUND_HALF_EVEN, ROUND_HALF_UP
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -22,7 +22,7 @@ from django.conf import settings
 from django.db import connection, Error as DatabaseError
 from django.db.models import Q
 from django.template.loader import render_to_string
-from django.utils import dateparse, timezone
+from django.views.decorators.debug import sensitive_variables
 
 from celery import shared_task
 from celery.signals import worker_ready
@@ -47,27 +47,85 @@ log = logging.getLogger('shop')
 # restarts it (celery_drain@.service of the Ansible role)
 IMPORT_QUEUE = 'import'
 ABANDONED = 'обработчик Celery остановлен до его окончания'
+# 1C's export on Yandex Disk
+EXPORT_FILE = 'ВыгрузкаНаСайтПоВсемСкладамПромимпекс.csv'
+# Seconds that each request to Yandex Disk may wait; one that stalls fails the try, which is retried
+DISK_TIMEOUT = 60
+# An export lists every product, zero stock included: one with fewer of the shop's products than this share of the
+# last import that finished is taken for a broken export, which would take the others out of stock
+MIN_SHARE = 0.8
 
 
 @shared_task(name='shop.tasks.update_1c_stocks', bind=True, autoretry_for=(OSError, DatabaseError), retry_backoff=300, retry_jitter=False)
 def update_1c_stocks(self):
     """
-    Downloads 1C's export from Yandex Disk into SHOP_IMPORT_DIRECTORY, unless it is older than the file imported last,
-    and queues import1c() for it. The Disk token is constance's sw_bonuses_ydisk_token, named after the retired
-    bonus import that used it first.
+    Downloads 1C's export from Yandex Disk into SHOP_IMPORT_DIRECTORY, unless it is imported already (see
+    imported_already()), and queues import1c() for it. The Disk token is constance's sw_bonuses_ydisk_token, named
+    after the retired bonus import that used it first. Disk's documentation has the download sent with the token too.
+    The token and the signed link of the download are kept out of the log and of error records.
     """
     with health.monitor(None, health.DOWNLOAD):
         return _update_1c_stocks(self)
 
 
 def _retry(task, failure, **options):
-    """ Counts the failure in the download's health, which a Retry doesn't, and retries """
+    """
+    Counts the failure in the download's health, which a Retry doesn't, and retries. Celery keeps an explicit
+    max_retries on the task object, where the later autoretries of the worker process would take it up: it is dropped.
+    """
     health.record_failure(None, health.DOWNLOAD, failure)
-    return task.retry(**options)
+    try:
+        return task.retry(**options)
+    finally:
+        vars(task).pop('override_max_retries', None)
 
 
+def kept_copy(file, kind):
+    """ The name of an import's file as the import keeps it: kind is last for the file imported last, penult before """
+    return re.sub(r'(\..+$)', f'_{kind}\\1', file)
+
+
+# A copy that an import kept, which staff can import again in the admin
+KEPT_COPY = re.compile(r'_(last|penult)(\.|$)')
+
+
+def file_md5(path):
+    """ The MD5 of a file, None without the file """
+    try:
+        with open(path, 'rb') as f:
+            return hashlib.file_digest(f, 'md5').hexdigest()
+    except FileNotFoundError:
+        return None
+
+
+def imported_already(import_dir, file, md5):
+    """
+    Whether the export of this MD5 needs no import: the last import of the file took it (the import keeps it as
+    <name>_last), and either an import of it finished (one of the file or of <name>_last, which staff start in the
+    admin, started since it was downloaded), or it failed on it a second time (it is _penult as well). A failed export
+    is thus tried once more, and one that fails on every try is not fetched again until the next export.
+    """
+    last = os.path.join(import_dir, kept_copy(file, 'last'))
+    if not md5 or file_md5(last) != md5:
+        return False
+    downloaded = datetime.fromtimestamp(os.path.getmtime(last), UTC)  # renaming keeps the time
+    if ImportRun.objects.filter(file__in=(file, kept_copy(file, 'last')), stage=ImportRun.DONE,
+                                started_at__gte=downloaded).exists():
+        return True
+    return file_md5(os.path.join(import_dir, kept_copy(file, 'penult'))) == md5
+
+
+def copy_line(*values):
+    """ A line of the text format of PostgreSQL's COPY, which takes backslashes, tabs and line breaks as markup """
+    return '\t'.join(str(value).translate(COPY_ESCAPES) for value in values) + '\n'
+
+
+COPY_ESCAPES = str.maketrans({'\\': '\\\\', '\t': '\\t', '\n': '\\n', '\r': '\\r'})
+
+
+@sensitive_variables()  # the token, and the signed link; the frames of http.client hold the request with the token
 def _update_1c_stocks(self):
-    filename = 'ВыгрузкаНаСайтПоВсемСкладамПромимпекс.csv'
+    filename = EXPORT_FILE
     url = 'https://cloud-api.yandex.net/v1/disk/resources?path={}'.format(quote('disk:/' + filename))
     headers = {
         'Authorization': 'OAuth {token}'.format(token=config.sw_bonuses_ydisk_token),
@@ -75,7 +133,7 @@ def _update_1c_stocks(self):
     }
     request = Request(url, None, headers)
     try:
-        response = urlopen(request)
+        response = urlopen(request, timeout=DISK_TIMEOUT)
         result = json.loads(response.read().decode('utf-8'))
         import_file = result.get('file', None)
         import_md5 = result.get('md5', None)
@@ -86,20 +144,13 @@ def _update_1c_stocks(self):
 
         import_dir = getattr(settings, 'SHOP_IMPORT_DIRECTORY', 'import')
         filepath = os.path.join(import_dir, filename)
-        lastpath = os.path.join(import_dir, re.sub(r'(\..+$)', '_last\\1', filename))
-        log.info("Update1C")
-        log.info("modified: " + str(modified))
-        if modified and os.path.isfile(lastpath):
-            mdate = dateparse.parse_datetime(modified)
-            fdate = timezone.make_aware(datetime.fromtimestamp(os.path.getmtime(lastpath)))
-            log.info("diff: " + str(mdate) + " < " + str(fdate))
-            if mdate < fdate:
-                log.info('File is not modified since last update: {} < {}'.format(mdate, fdate))
-                return None
+        log.info('1C export on Yandex Disk: modified %s, md5 %s', modified, import_md5)
+        if imported_already(import_dir, filename, import_md5):
+            log.info('The export is imported already')
+            return None
 
-        log.info('Getting file %s' % import_file)
-        request = Request(import_file, None, headers)
-        response = urlopen(request)
+        request = Request(import_file, None, headers)  # the link is signed: it isn't logged
+        response = urlopen(request, timeout=DISK_TIMEOUT)
         result = response.read()
         md5 = hashlib.md5(result).hexdigest()
         if md5 != import_md5:
@@ -180,11 +231,11 @@ def notify_import(text):
 
 
 @shared_task(name='shop.tasks.import1c', time_limit=int(ImportRun.TIME_LIMIT.total_seconds()), retry_backoff=True)
-def import1c(file):
+def import1c(file, manual=False):
     """
     Runs _import1c() as an ImportRun unless another one runs, posting to the staff channel when it starts and if it
     fails. Its outcome is the health of the import (shop/health.py): an exception, or a file that left the stock
-    as it was, is a failure.
+    as it was, is a failure. manual is True when staff start it in the admin (OneSImportForm).
     """
     run = ImportRun.start(file)
     if run is None:
@@ -194,7 +245,7 @@ def import1c(file):
     notify_import(f'Импорт 1С из {file} начат')
     with health.monitor(None, health.IMPORT) as outcome:
         try:
-            date = _import1c(file, run)
+            date = _import1c(file, run, manual)
         except Exception as e:
             run.fail(f'{type(e).__name__}: {e}')
             announce_import()
@@ -202,6 +253,8 @@ def import1c(file):
             raise
         if run.stage == ImportRun.FAILED:
             outcome.fail(run.error)
+            reason = run.error.partition('\n')[0]
+            notify_import(f'Импорт 1С из {file} прерван: {reason}')
     announce_import()
     return date
 
@@ -222,7 +275,7 @@ def abandon_interrupted_import(sender, **kwargs):
         notify_import(f'Импорт 1С из {run.file} прерван: {ABANDONED}')
 
 
-def _import1c(file, run):
+def _import1c(file, run, manual=False):
     """
     Imports 1C's export of prices and stock, a file in SHOP_IMPORT_DIRECTORY, which is kept as <name>_last.csv (and
     the one before as _penult). The file has the export's date on its first line, then a skipped line,
@@ -231,10 +284,14 @@ def _import1c(file, run):
     supplier in the order of the list.
 
     Prices are saved and the storefronts revalidated for those that changed. The stock table is replaced as a whole,
-    keeping staff's corrections, and the products' stock is reset for count_stocks(). The result goes to the main
-    site's managers by mail and to the staff channel, with frozen orders whose products are in stock again. While it
-    runs, the admin shows its run's stage and can't save stock corrections (see ProductAdmin.stock_view()), and
-    another import does nothing. A file whose format stops the import before the stock table is replaced fails the run.
+    keeping staff's corrections, and the stock of its products before and after is reset for count_stocks(). The
+    result goes to the main site's managers by mail and to the staff channel, with frozen orders whose products are
+    in stock again. While it runs, the admin shows its run's stage and can't save stock corrections (see
+    ProductAdmin.stock_view()), and another import does nothing.
+
+    A file whose format stops the import before the stock table is replaced fails the run, and so does one that would
+    take the catalog out of stock: no supplier known, none of the shop's products, or fewer of them than MIN_SHARE of
+    the last import that finished, unless staff start it (manual), taking the drop as intended.
     """
     log.info('1C import started')
 
@@ -276,16 +333,18 @@ def _import1c(file, run):
     filepath = os.path.join(import_dir, file)
 
     src_file = open(filepath, mode='rt')
+    if not KEPT_COPY.search(file):
+        # Kept as the file imported last before it is read, so that one that can't be read counts as tried (see
+        # imported_already()). A kept copy, which staff import in the admin, stays as it is.
+        lastpath = os.path.join(import_dir, kept_copy(file, 'last'))
+        if os.path.isfile(lastpath):
+            os.rename(lastpath, os.path.join(import_dir, kept_copy(file, 'penult')))
+        os.rename(filepath, lastpath)
     tmp_file = tempfile.TemporaryFile(mode='r+t')
     for line in src_file:
         tmp_file.write(line)
     src_file.close()
     tmp_file.seek(0)
-    lastpath = os.path.join(import_dir, re.sub(r'(\..+$)', '_last\\1', file))
-    penultpath = os.path.join(import_dir, re.sub(r'(\..+$)', '_penult\\1', file))
-    if os.path.isfile(lastpath):
-        os.rename(lastpath, penultpath)
-    os.rename(filepath, lastpath)
 
     table_copy = tempfile.TemporaryFile(mode='r+t')
 
@@ -293,6 +352,9 @@ def _import1c(file, run):
     updated = 0
     errors = []
     products = set()
+    # The product and supplier pairs of the stock table, whose rows COPY takes once: an article listed twice, or a
+    # supplier, keeps the first of its stocks
+    written = set()
     updated_products = []
     orders = set()
     suppliers = []
@@ -321,16 +383,19 @@ def _import1c(file, run):
             name, code = line.split(';')
             try:
                 supplier = Supplier.objects.get(code1c=code)
-                if supplier.code == 'Промимпэкс':
-                    pi_pos = len(suppliers)
-                if supplier.code == 'H':
-                    n1_pos = len(suppliers)
-                suppliers.append(supplier)
             except ObjectDoesNotExist:
                 errors.append("Неизвестный поставщик с кодом %s: %s" % (code, name))
                 suppliers.append(None)
-        if not suppliers:
-            errors.append("Нет ни одного известного поставщика")
+                continue
+            if supplier in suppliers:  # a repeated stock of its is skipped, see written
+                errors.append(f'Поставщик с кодом {code} указан в выгрузке повторно: {name}')
+            if supplier.code == 'Промимпэкс':
+                pi_pos = len(suppliers)
+            if supplier.code == 'H':
+                n1_pos = len(suppliers)
+            suppliers.append(supplier)
+        if not any(suppliers):
+            errors.insert(0, "Нет ни одного известного поставщика")
             raise fragile.Break
         csv_fields = ('article', 'sp_cur_price', 'sp_cur_code', 'ws_cur_price', 'ws_cur_code', 'cur_price', 'cur_code')
         records = csv.DictReader(csvfile, delimiter=';', fieldnames=csv_fields, restkey='suppliers')
@@ -381,7 +446,12 @@ def _import1c(file, run):
                     try:
                         correction, reason = corrected_stocks.get(product.id, {}).get(suppliers[idx].id, (0, ''))
                         if (quantity or correction) and product.article != 'г66356':
-                            table_copy.write('{}\t{}\t{}\t{}\t{}\n'.format(quantity, product.id, suppliers[idx].id, correction, reason))
+                            if (product.id, suppliers[idx].id) in written:
+                                errors.append(f"{line['article']}: остаток у поставщика {suppliers[idx].code} указан в "
+                                              f"выгрузке повторно, повтор пропущен")
+                            else:
+                                written.add((product.id, suppliers[idx].id))
+                                table_copy.write(copy_line(quantity, product.id, suppliers[idx].id, correction, reason))
                         try:
                             del corrected_stocks[product.id][suppliers[idx].id]
                             if not corrected_stocks[product.id]:
@@ -411,10 +481,19 @@ def _import1c(file, run):
         if updated_products:
             post_update_products.s(updated_products).delay()
 
+        if not updated:
+            errors.insert(0, 'В выгрузке нет ни одного товара магазина')
+            raise fragile.Break
+        last = None if manual else ImportRun.objects.filter(stage=ImportRun.DONE, updated__gt=0).first()
+        if last is not None and updated < last.updated * MIN_SHARE:
+            errors.insert(0, f'Товаров магазина в выгрузке {updated}, а в последнем удачном импорте {last.updated}: '
+                             f'похоже, выгрузка неполная. Если она верна, запустите её импорт в админке')
+            raise fragile.Break
+
         # Keep manual corrections when the new 1C export omits the product or supplier.
         for product, stocks in corrected_stocks.items():
             for stock, (correction, reason) in stocks.items():
-                table_copy.write('{}\t{}\t{}\t{}\t{}\n'.format(0, product, stock, correction, reason))
+                table_copy.write(copy_line(0, product, stock, correction, reason))
         table_copy.seek(0)
         with connection.cursor() as cursor:
             log.info('Replacing the stock table')
@@ -424,7 +503,9 @@ def _import1c(file, run):
             # A failure rolls back to the old table and leaves the connection usable.
             cursor.execute("BEGIN")
             try:
-                cursor.execute("DELETE FROM shop_stock")
+                cursor.execute("DELETE FROM shop_stock RETURNING product_id")
+                # The products that had stock: those that left the export lose it, and their stock is reset too
+                had_stock = {product_id for product_id, in cursor.fetchall()}
                 # cursor.execute("TRUNCATE TABLE shop_stock RESTART IDENTITY")
                 log.info('Copying the stock table')
                 cursor.copy_from(table_copy, 'shop_stock', columns=('quantity', 'product_id', 'supplier_id', 'correction', 'reason'))
@@ -433,6 +514,7 @@ def _import1c(file, run):
                 raise
             cursor.execute("COMMIT")
             copied = True
+            products |= had_stock
             run.set_stage(ImportRun.RUNNING)
             announce_import()
             log.info('Stock table replaced')
@@ -460,14 +542,14 @@ def _import1c(file, run):
         run.fail(errors[0] if errors else 'Остатки не заменены')
     count_stocks.delay(stock)
     context = {'file': file, 'date': date, 'imported': imported, 'updated': updated, 'errors': errors, 'orders': orders,
-               'opts': Order._meta}
+               'opts': Order._meta, 'failed': not copied}
     channels = StaffNotification.channels(StaffNotification.IMPORT_RESULT)
     if StaffNotification.TELEGRAM in channels:
         notify_staff.delay(render_to_string('telegram/import1c_result.txt', {**context, 'errors': errors[:TELEGRAM_ERRORS], 'error_count': len(errors)}))
     if StaffNotification.MAIL in channels:
         msg_plain = render_to_string('mail/shop/import1c_result.txt', context)
         send_mail(
-            f'Импорт 1С из {file}',
+            f'Импорт 1С из {file}' + (' не удался' if not copied else ''),
             msg_plain,
             config.sw_email_from,
             get_default_site().profile.manager_emails.split(','),

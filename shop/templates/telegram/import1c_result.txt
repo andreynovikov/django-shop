@@ -1,4 +1,4 @@
-Импорт 1С завершён
+{% autoescape off %}{% if failed %}Импорт 1С не удался, остатки не заменены{% else %}Импорт 1С завершён{% endif %}
 Дата файла: {{ date|default:"не указана" }}
 Импортировано: {{ imported }}, обновлено: {{ updated }}
 {% if orders %}
@@ -7,4 +7,4 @@
 {% endfor %}{% endif %}{% if errors %}
 Ошибки ({{ error_count }}{% if error_count > errors|length %}, первые {{ errors|length }}, все — в письме{% endif %}):
 {% for error in errors %}{{ error }}
-{% endfor %}{% endif %}
+{% endfor %}{% endif %}{% endautoescape %}
