@@ -11,11 +11,14 @@ export default function useComparison(options?: { kind: number | null }) {
 
   // Initial data would count as fresh under the App Router client's default staleTime (a minute, see query-client.ts)
   // and skip the first request,
-  // so the list is empty until it is loaded and isSuccess tells that it is
-  const { data: comparisons = noComparisons, isSuccess, isLoading, isError } = useQuery({
+  // so the list is empty until it is loaded and isLoaded tells that it is. A later failed load keeps the list, with
+  // isError and error set.
+  const { data, isSuccess, isLoading, isError, error } = useQuery({
     queryKey: comparisonKeys.list(kind),
     queryFn: () => loadComparisons(kind),
   })
+  const comparisons = data ?? noComparisons
+  const isLoaded = data !== undefined
 
   const addToComparisonMutation = useMutation({
     mutationFn: (productId: number) => addToComparison(productId),
@@ -46,5 +49,5 @@ export default function useComparison(options?: { kind: number | null }) {
     })
   }
 
-  return { comparisons, compare, uncompare, isSuccess, isLoading, isError }
+  return { comparisons, compare, uncompare, isLoaded, isSuccess, isLoading, isError, error }
 }

@@ -15,6 +15,12 @@ export const SOMETHING_WRONG = 'Что-то пошло не так, попроб
 const isStrings = (value: unknown): value is string[] =>
   Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === 'string')
 
+// Whether a failed request may succeed when it is sent again: no answer, an error of the server or nginx, a timeout or
+// too many requests. The backend answers any other 4xx (not found, not allowed, a bad request) the same way again.
+export function isTransient(error: unknown) {
+  return !(error instanceof HttpError) || error.status >= 500 || error.status === 408 || error.status === 429
+}
+
 // The messages of the backend's answer: {"field": ["…"]}, {"detail": "…"} or a list of messages. Anything else, such as
 // the proxy's own {"error": "…"}, carries none.
 export function fieldErrors(error: unknown): FieldErrors {

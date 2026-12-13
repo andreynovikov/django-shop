@@ -11,6 +11,7 @@ import OrderPaymentButton from '@/components/order/payment-button'
 import OrderReceiptLink from '@/components/order/receipt-link'
 import OrderStatusBadge from '@/components/order/status-badge'
 import PageSelector from '@/components/page-selector'
+import { LoadError } from '@/components/load-error'
 import { PageLoading } from '@/components/loading'
 import Tooltip from '@/components/ui/tooltip'
 import { selectClass } from '@/components/ui/form'
@@ -50,14 +51,15 @@ export default function OrderList() {
   const { status } = useSession()
   const { site } = useSite()
 
-  const { data: lastOrder } = useQuery({
+  const { data: lastOrder, error: lastOrderError, refetch: refetchLastOrder } = useQuery({
     queryKey: orderKeys.last(),
     queryFn: () => getLastOrder(),
     enabled: status === 'authenticated' && track !== null
   })
+  const lastOrderFailed = track !== null && lastOrder === undefined && lastOrderError !== null
 
-  // keep showing the loader until redirected to the last order, if there is one
-  const isTracking = track !== null && !(lastOrder !== undefined && !lastOrder.id)
+  // keep showing the loader until redirected to the last order, if there is one, or the request fails
+  const isTracking = track !== null && !lastOrderFailed && !(lastOrder !== undefined && !lastOrder.id)
 
   useEffect(() => {
     if (isTracking && lastOrder?.id)
@@ -66,8 +68,9 @@ export default function OrderList() {
 
   // pending until the session and the site are loaded too, so the list doesn't say there are no orders meanwhile.
   // Only the orders made on this site are listed, the site is the same for every query of the storefront.
+  // A failed load keeps the orders loaded before, if any.
   // eslint-disable-next-line @tanstack/query/exhaustive-deps
-  const { data: orders, isSuccess, isPending } = useQuery({
+  const { data: orders, isPending, error, refetch } = useQuery({
     queryKey: orderKeys.list(page, filter),
     queryFn: () => loadOrders(page, filter, site.id),
     enabled: status === 'authenticated' && site.id !== undefined
@@ -80,7 +83,7 @@ export default function OrderList() {
     <>
       <UserTopbar>
         <div className="me-4 flex flex-nowrap items-center sm:me-6">
-          {isSuccess && !isTracking && (orders.results.length > 0 || !!filter) ? (
+          {orders !== undefined && !isTracking && (orders.results.length > 0 || !!filter) ? (
             <>
               <label className="me-2 hidden text-sm whitespace-nowrap text-overlap opacity-75 sm:block" htmlFor="sw-order-filter">Отображать:</label>
               <select className={selectClass()} id="sw-order-filter" value={filter} onChange={(e) => onFilterChanged(e.target.value)}>
@@ -96,7 +99,9 @@ export default function OrderList() {
         </div>
       </UserTopbar>
 
-      {isSuccess && !isTracking && orders.results.length > 0 ? (
+      {lastOrderFailed ? (
+        <LoadError error={lastOrderError} retry={() => refetchLastOrder()} />
+      ) : orders !== undefined && !isTracking && orders.results.length > 0 ? (
         <>
           <div className="overflow-x-auto text-md">
             <table className="w-full align-top">
@@ -150,6 +155,8 @@ export default function OrderList() {
         </>
       ) : (isPending || isTracking) ? (
         <PageLoading />
+      ) : orders === undefined ? (
+        <LoadError error={error} retry={() => refetch()} />
       ) : (
         <p className="mb-4 text-xl font-light">У вас нет {
           filter === 'active' ? "активных"

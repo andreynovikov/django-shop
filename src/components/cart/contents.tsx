@@ -8,6 +8,7 @@ import { IconBasket, IconChevronLeft, IconShoppingCart } from '@tabler/icons-rea
 import LoginForm from '@/components/user/login-form'
 import { buttonClass } from '@/components/ui/button'
 import CartItem from '@/components/cart/item'
+import { LoadError } from '@/components/load-error'
 import { PageLoading, ButtonLoading } from '@/components/loading'
 
 import useBasket from '@/lib/basket'
@@ -23,7 +24,7 @@ const backLinkClass = `${buttonClass({ variant: 'outline-primary', size: 'sm' })
 export default function CartContents() {
   const { user, registered, status, invalidate, signOut } = useSession()
   const [signOutFailed, setSignOutFailed] = useState(false)
-  const { basket, isEmpty, isLoading, isSuccess, removeItem, setQuantity, isChanging } = useBasket()
+  const { basket, isEmpty, isLoaded, error: basketError, refetch: refetchBasket, removeItem, setQuantity, isChanging } = useBasket()
 
   const { mutate, isPending, error } = useCreateOrder({ inlineError: true })
 
@@ -42,26 +43,28 @@ export default function CartContents() {
 
   const lastPage = useLastCatalog()
 
-  if (!isSuccess || isEmpty)
+  // The basket as it was last loaded: a later failed load leaves it shown, mutations report their own failures
+  if (!isLoaded || isEmpty)
     return (
       <section className="min-w-0 lg:col-span-2">
         <div className={headerClass}>
           <h2 className="mb-0 text-h6 text-overlap">
-            {isLoading ? "Загружается..." : isEmpty ? "Нет товаров" : ""}
+            {isLoaded ? "Нет товаров" : basketError ? "" : "Загружается..."}
           </h2>
           <Link className={backLinkClass} href={lastPage}>
             <IconChevronLeft size={16} stroke={1.5} className="me-2" />Продолжить покупки
           </Link>
         </div>
-        {isLoading ? (
-          <PageLoading />
-        ) : isEmpty ? (
+        {isLoaded ? (
           <div className="flex items-center">
             <IconShoppingCart size={100} stroke={1} className="m-[50px] block shrink-0 text-muted" />
             <div className="text-xl font-light">Положите в корзину товар для оформления заказа</div>
           </div>
+        ) : basketError ? (
+          // below sm the header row is only padded a little, and a box right after it covers the end of an overlapped page header
+          <LoadError error={basketError} retry={() => refetchBasket()} className="mt-overlap sm:mt-0" />
         ) : (
-          <div className="text-xl font-light">Что-то пошло не так...</div>
+          <PageLoading />
         )}
       </section>
     )
