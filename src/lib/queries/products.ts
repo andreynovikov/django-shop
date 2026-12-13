@@ -1,5 +1,5 @@
-import { PaginatedResult, Product, ProductInfo, ProductList, StoreInfo } from '@/lib/types'
-import { productFieldsSerializer, productSearchParamsSerializer, ProductSearchParamsType } from '@/lib/search-params'
+import { IntegrationProduct, PaginatedResult, Product, ProductInfo, ProductList, StoreInfo } from '@/lib/types'
+import { productFormatSerializer, productSearchParamsSerializer, ProductSearchParamsType } from '@/lib/search-params'
 import { cacheTags, productListTags, tagged } from './cache-tags'
 import { apiFetch } from './fetch'
 
@@ -31,8 +31,19 @@ export async function loadProducts(page: number | null, page_size: number, filte
     ordering,
   })
   if (fields)
-    url = productFieldsSerializer(url, { fields })
+    url = productFormatSerializer(url, { fields })
   return await apiFetch<ProductList>(url, tagged(...productListTags(filters)))
+}
+
+// The products as the feeds need them, see app/xml: the fields of the integrations' products instead of the cards'
+export async function loadFeedProducts(page: number, page_size: number, filters: ProductSearchParamsType, ordering: string) {
+  const url = 'products/' + productSearchParamsSerializer({
+    ...filters,
+    page,
+    page_size,
+    ordering,
+  })
+  return await apiFetch<PaginatedResult<IntegrationProduct>>(productFormatSerializer(url, { for_xml: true }), tagged(...productListTags(filters)))
 }
 
 /**
@@ -41,12 +52,11 @@ export async function loadProducts(page: number | null, page_size: number, filte
 export async function loadProductSuggestions(text: string) {
   const url = 'products/' + productSearchParamsSerializer({
     title: text,
-    ta: 1,
     page_size: 10,
     enabled: true,
   })
   // with ta=1 the backend returns product titles instead of products
-  return await apiFetch<PaginatedResult<string>>(url)
+  return await apiFetch<PaginatedResult<string>>(productFormatSerializer(url, { ta: 1 }))
 }
 
 export async function getProductImages(id: number) {

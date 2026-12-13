@@ -4,9 +4,9 @@ import ejs from 'ejs'
 import sanitizeHtml from 'sanitize-html'
 
 import { flattenCategoryTree, getCategoryDescendants } from '@/lib/categories'
-import { HttpError, loadCategories, loadCurrentSite, loadProducts } from '@/lib/queries'
+import { HttpError, loadCategories, loadCurrentSite, loadFeedProducts } from '@/lib/queries'
 import { retriveIntegrationByUtm, retriveIntegrationProducts } from '@/lib/queries'
-import { CategoryTree, CategoryTreeItem, Integration, IntegrationProduct, ProductInfo } from '@/lib/types'
+import { CategoryTree, CategoryTreeItem, Integration, IntegrationProduct } from '@/lib/types'
 
 export const revalidate = 3600
 export const dynamic = 'error'
@@ -67,7 +67,7 @@ export async function GET(request: Request, { params }: RouteContext<'/xml/[file
     return notFound()
 
   let integration: Integration | undefined
-  let products: IntegrationProduct[] | ProductInfo[]
+  let products: IntegrationProduct[]
   let template = utm
 
   const site = await loadCurrentSite()
@@ -97,7 +97,6 @@ export async function GET(request: Request, { params }: RouteContext<'/xml/[file
     products = []
     // Every enabled product in those categories without variations, page by page
     const filters = {
-      for_xml: true,
       enabled: true,
       price: [0, 10000000],
       in_category: categories.map(category => category.id),
@@ -107,7 +106,7 @@ export async function GET(request: Request, { params }: RouteContext<'/xml/[file
     const order = 'id'
     let currentPage = 1
     while (true) {
-      const productsPage = await loadProducts(currentPage, pageSize, filters, order)
+      const productsPage = await loadFeedProducts(currentPage, pageSize, filters, order)
       products.push(...productsPage.results)
       if (productsPage.totalPages <= currentPage)
         break;
