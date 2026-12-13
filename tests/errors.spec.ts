@@ -1,4 +1,4 @@
-import { Page } from '@playwright/test'
+import { Locator, Page } from '@playwright/test'
 
 import type { ProductInfo } from '@/lib/types'
 import { NETWORK_ERROR } from '@/lib/errors'
@@ -9,13 +9,34 @@ import { NO_PRODUCT, ORDER_FAILED, PAYMENT_FAILED } from './fake-backend'
 import { test, expect, gotoHydrated } from './fixtures'
 
 // Failed changes are told to the customer: the backend's message by the control, or in a toast (lib/errors.ts and
-// query-client.ts). The fake backend fails them with failNext().
+// query-client.ts). The fake backend fails them with failNext(). Failed loads are shown in place of what didn't load,
+// with a button that loads it again (components/load-error.tsx).
 
 const toasts = (page: Page) => page.getByLabel('Уведомления')
 
 // The cart notice is in the topbar from the lg breakpoint, below it is in the handheld toolbar; only one of them is shown
 const cartCount = (page: Page) => page.getByRole('link', { name: 'Корзина', exact: true })
   .getByTitle('Товаров в корзине')
+
+// GET requests to the API path fail as if the connection dropped, until the returned function is called. The page's
+// clock must be installed: the query client retries such a failure for about 30 s, see skipRetries().
+async function failLoading(page: Page, path: RegExp) {
+  let failing = true
+  await page.route(url => path.test(url.pathname.replace(/^\/api\/v0\//, '')), route =>
+    failing && route.request().method() === 'GET' ? route.abort() : route.fallback())
+  return () => { failing = false }
+}
+
+// Runs the page's clock past the query client's retries of a dropped connection, until the locator is shown
+async function skipRetries(page: Page, locator: Locator) {
+  await expect(async () => {
+    await page.clock.fastForward(20_000)
+    await expect(locator).toBeVisible({ timeout: 1000 })
+  }).toPass()
+}
+
+// What a page shows in place of what didn't load, see components/load-error.tsx
+const loadError = (page: Page, message: string) => page.getByRole('alert').filter({ hasText: message })
 
 let product: ProductInfo
 let other: ProductInfo
@@ -157,4 +178,128 @@ test('failed favorite shows the backend message', async ({ page, backend }) => {
   await expect(toasts(page).getByText('Товар не добавлен в избранное')).toBeVisible()
   await expect(toasts(page).getByText(NO_PRODUCT)).toBeVisible()
   await expect(page.getByRole('button', { name: 'Отложить' })).toHaveAttribute('aria-pressed', 'false')
+})
+
+test('cart that fails to load offers to load it again', async ({ page, backend }) => {
+  backend.addBasket({ product })
+  await page.clock.install()
+  const recover = await failLoading(page, /^baskets\/$/)
+  await gotoHydrated(page, '/cart/')
+  const error = loadError(page, NETWORK_ERROR)
+  await skipRetries(page, error)
+
+  // the cart doesn't say it is empty when it doesn't know
+  await expect(page.getByRole('heading', { name: 'Нет товаров' })).toHaveCount(0)
+  recover()
+  await error.getByRole('button', { name: 'Повторить' }).click()
+  await expect(page.getByRole('spinbutton')).toHaveValue('1')
+  await expect(error).toHaveCount(0)
+})
+
+test('order list that fails to load offers to load it again', async ({ page, backend }) => {
+  backend.signIn()
+  const order = backend.addOrder({ status: STATUS_COLLECTED, status_text: 'Собран', payment: PAYMENT_CARD, payment_text: 'Картой', total: 25000 })
+  await page.clock.install()
+  const recover = await failLoading(page, /^orders\/$/)
+  await gotoHydrated(page, '/user/orders/')
+  const error = loadError(page, NETWORK_ERROR)
+  await skipRetries(page, error)
+
+  // the list doesn't say there are no orders when it doesn't know
+  await expect(page.getByText('У вас нет')).toHaveCount(0)
+  recover()
+  await error.getByRole('button', { name: 'Повторить' }).click()
+  await expect(page.getByRole('link', { name: String(order.id) }).first()).toBeVisible()
+  await expect(error).toHaveCount(0)
+})
+
+test('order list that fails to find the new order offers to look again', async ({ page, backend }) => {
+  backend.signIn()
+  const order = backend.addOrder({ status: STATUS_COLLECTED, status_text: 'Собран', payment: PAYMENT_CARD, payment_text: 'Картой', total: 25000 })
+  // as a session that has expired meanwhile; the backend answers the same to the same request, it isn't retried
+  const message = 'Учетные данные не были предоставлены.'
+  backend.failNext('POST', 'orders/last/', { status: 403, body: { detail: message } })
+  await gotoHydrated(page, '/user/orders/?track=1')
+  const error = loadError(page, message)
+  await expect(error).toBeVisible()
+  expect(backend.requestsTo('POST', 'orders/last/')).toHaveLength(1)
+
+  await error.getByRole('button', { name: 'Повторить' }).click()
+  await expect(page).toHaveURL(new RegExp(`/user/orders/${order.id}/$`))
+})
+
+test('order that fails to load offers to load it again', async ({ page, backend }) => {
+  backend.signIn()
+  // a new order, which the topbar doesn't offer to pay: its button would load the order again when it shows
+  const order = backend.addOrder({ total: 25000 })
+  const message = 'Не найдено.'
+  backend.failNext('GET', `orders/${order.id}/`, { status: 404, body: { detail: message } })
+  await gotoHydrated(page, `/user/orders/${order.id}/`)
+  const error = loadError(page, message)
+  await expect(error).toBeVisible()
+  // the backend answers the same to the same request, it isn't retried
+  expect(backend.requestsTo('GET', `orders/${order.id}/`)).toHaveLength(1)
+
+  await error.getByRole('button', { name: 'Повторить' }).click()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(`Заказ №${order.id}`)
+  await expect(error).toHaveCount(0)
+})
+
+test('comparison that fails to load offers to load it again', async ({ page }) => {
+  await page.clock.install()
+  const recover = await failLoading(page, /^kinds\/\d+\/$/)
+  await gotoHydrated(page, `/compare/?product=${product.id}&product=${other.id}`)
+  const error = loadError(page, NETWORK_ERROR)
+  await skipRetries(page, error)
+
+  recover()
+  await error.getByRole('button', { name: 'Повторить' }).click()
+  await expect(page.getByRole('cell', { name: product.title }).first()).toBeVisible()
+  await expect(error).toHaveCount(0)
+})
+
+test('favorites that fail to load offer to load them again', async ({ page, backend }) => {
+  backend.addFavorites([product])
+  await page.clock.install()
+  const recover = await failLoading(page, /^favorites\/$/)
+  await gotoHydrated(page, '/favorites/')
+  const error = loadError(page, NETWORK_ERROR)
+  await skipRetries(page, error)
+
+  // the page doesn't say there are no favorites when it doesn't know
+  await expect(page.getByText('Здесь появятся ваши отложенные товары')).toHaveCount(0)
+  recover()
+  await error.getByRole('button', { name: 'Повторить' }).click()
+  await expect(page.getByRole('heading', { name: product.title })).toBeVisible()
+  await expect(error).toHaveCount(0)
+})
+
+// With the site's data blocked, or in a WebView without DOM storage, even reading window.sessionStorage throws
+test('pages and the checkout go on without the tab storage', async ({ page, backend }) => {
+  const blocked = 'Access to sessionStorage is denied for this document.'
+  await page.addInitScript(message => Object.defineProperty(window, 'sessionStorage', {
+    get() { throw new DOMException(message, 'SecurityError') },
+  }), blocked)
+  // WebKit also reports the requests that a navigation cuts off
+  const storageErrors: string[] = []
+  page.on('pageerror', error => {
+    if (error.message.includes(blocked))
+      storageErrors.push(error.message)
+  })
+  const user = backend.signIn({ name: 'Анна Иванова' })
+  backend.addBasket({ product })
+
+  // the catalog keeps its address for the cart's link back
+  await gotoHydrated(page, '/')
+  await gotoHydrated(page, '/cart/')
+  await expect(page.getByText(`Добро пожаловать, ${user.name}!`)).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Продолжить покупки' })).toHaveAttribute('href', '/')
+  await page.locator('aside').getByRole('button', { name: 'Оформить заказ' }).click()
+
+  // the confirmation doesn't know the order without the storage and sends the buyer to their orders
+  await expect(page).toHaveURL(/\/user\/orders\/$/)
+  const order = backend.lastOrder()
+  expect(order).toBeDefined()
+  await expect(page.getByRole('link', { name: String(order!.id) }).first()).toBeVisible()
+  expect(storageErrors).toEqual([])
 })

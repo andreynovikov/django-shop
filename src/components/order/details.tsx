@@ -9,6 +9,7 @@ import { orderKeys, loadOrder } from '@/lib/queries'
 import { formatPhone } from '@/lib/format'
 import { productImageAlt } from '@/lib/product-image'
 
+import { LoadError } from '@/components/load-error'
 import { Loading } from '@/components/loading'
 import NoImage from '@/components/product/no-image'
 import SizedImage from '@/components/product/sized-image'
@@ -55,7 +56,8 @@ export default function OrderDetails({ id }: { id: number }) {
   const { site } = useSite()
   const { status } = useSession()
 
-  const { data: order, isSuccess } = useQuery({
+  // A failed load keeps the order loaded before
+  const { data: order, error, refetch } = useQuery({
     queryKey: orderKeys.detail(id),
     queryFn: () => loadOrder(id),
     enabled: status === 'authenticated',
@@ -66,7 +68,7 @@ export default function OrderDetails({ id }: { id: number }) {
   })
 
   const created = useMemo(() => {
-    if (isSuccess) {
+    if (order !== undefined) {
       const c = moment(order.created)
       const n = moment()  // TODO: test time zones
       const d = n.diff(c, 'days')
@@ -80,10 +82,10 @@ export default function OrderDetails({ id }: { id: number }) {
       return null
     }
   },
-    [isSuccess, order]
+    [order]
   )
 
-  if (!isSuccess)
+  if (order === undefined)
     return (
       <div className="mb-2 pb-12 md:mb-6">
         <section>
@@ -92,7 +94,11 @@ export default function OrderDetails({ id }: { id: number }) {
               &nbsp;
             </div>
           </div>
-          <Loading className="my-4 py-4 text-center" mega />
+          {error ? (
+            <LoadError error={error} retry={() => refetch()} />
+          ) : (
+            <Loading className="my-4 py-4 text-center" mega />
+          )}
         </section>
       </div>
     )

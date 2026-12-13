@@ -15,10 +15,12 @@ import { Alert } from '@/components/ui/alert'
 import { feedbackClass, inputClass, labelClass } from '@/components/ui/form'
 import { widgetProductMetaClass, widgetProductTitleClass, widgetTitleClass } from '@/components/ui/widget'
 import { STATUS_NEW } from '@/components/order/status-badge'
+import { LoadError } from '@/components/load-error'
 import { ButtonLoading, PageLoading } from '@/components/loading'
 
 import { fieldErrors, formErrors } from '@/lib/errors'
 import { useSession } from '@/lib/session'
+import { getSessionItem } from '@/lib/session-storage'
 import { basketKeys, orderKeys, userKeys, loadOrder, updateOrder, FormDataJson } from '@/lib/queries'
 import { User } from '@/lib/types'
 import { productImageAlt } from '@/lib/product-image'
@@ -51,7 +53,7 @@ export default function OrderConfirmation() {
     if (status !== 'authenticated')
       return 0 // wait for authentication
 
-    const id = Number(sessionStorage.getItem('lastOrder')) // TODO: clean after some extent
+    const id = Number(getSessionItem('lastOrder')) // TODO: clean after some extent
     return id > 0 ? id : undefined
   }, [status])
 
@@ -60,7 +62,8 @@ export default function OrderConfirmation() {
       router.push('/user/orders') // we know nothing about last order
   }, [orderId, router])
 
-  const { data: order, isSuccess, isFetching, isError } = useQuery({
+  // A failed load keeps the order loaded before
+  const { data: order, isFetching, error, refetch } = useQuery({
     queryKey: orderKeys.detail(orderId ?? 0),
     queryFn: () => loadOrder(orderId!),
     enabled: !!orderId && status === 'authenticated',
@@ -93,16 +96,16 @@ export default function OrderConfirmation() {
     })
   }
 
-  if (!isSuccess)
+  if (order === undefined)
     return (
       <section className="min-w-0 lg:col-span-2">
         <div className="mt-1 flex items-center justify-between pt-4 pb-2 sm:pb-overlap">
           <h2 className="mb-0 text-h6 text-overlap">&nbsp;</h2>
         </div>
-        {isFetching ? (
+        {error ? (
+          <LoadError error={error} retry={() => refetch()} />
+        ) : isFetching ? (
           <PageLoading />
-        ) : isError ? (
-          <div className="text-xl font-light">Что-то пошло не так...</div>
         ) : (
           null
         )}

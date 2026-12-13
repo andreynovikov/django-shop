@@ -1,6 +1,8 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { usePathname, useSearchParams } from 'next/navigation'
 
+import { getSessionItem, setSessionItem } from '@/lib/session-storage'
+
 // Remembers the catalog page with its filters for the cart. Reads search params, so callers need a Suspense boundary
 export function useCatalog() {
   const pathname = usePathname()
@@ -8,7 +10,7 @@ export function useCatalog() {
 
   useEffect(() => {
     const query = searchParams.toString()
-    sessionStorage.setItem('lastCatalogPath', query ? `${pathname}?${query}` : pathname)
+    setSessionItem('lastCatalogPath', query ? `${pathname}?${query}` : pathname)
   }, [pathname, searchParams])
 }
 
@@ -18,7 +20,7 @@ const subscribe = () => () => {}
 export function useLastCatalog() {
   return useSyncExternalStore(
     subscribe,
-    () => sessionStorage.getItem('lastCatalogPath') || '/',
+    () => getSessionItem('lastCatalogPath') || '/',
     () => '/'
   )
 }

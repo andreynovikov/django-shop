@@ -2,6 +2,7 @@ import { MouseEvent, useEffect } from 'react'
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
 import { apiFetch, HttpError, loadOrder, orderKeys } from "@/lib/queries"
+import { getSessionItem, removeSessionItem, setSessionItem } from '@/lib/session-storage'
 import { useSite } from '@/lib/site'
 
 import { IconCreditCard, IconMoneybag } from '@tabler/icons-react'
@@ -20,7 +21,7 @@ const PAYMENT_POLL = 3000
 
 function paymentReturn(): { id: number, at: number } | null {
   try {
-    const marker = JSON.parse(sessionStorage.getItem(PAYMENT_RETURN_KEY) ?? 'null')
+    const marker = JSON.parse(getSessionItem(PAYMENT_RETURN_KEY) ?? 'null')
     return typeof marker?.id === 'number' && typeof marker?.at === 'number' ? marker : null
   } catch {
     return null
@@ -28,7 +29,7 @@ function paymentReturn(): { id: number, at: number } | null {
 }
 
 function forgetPaymentReturn() {
-  sessionStorage.removeItem(PAYMENT_RETURN_KEY)
+  removeSessionItem(PAYMENT_RETURN_KEY)
 }
 
 // Whether the page came back from paying the order a moment ago. performance.now() counts from the page's load, which
@@ -77,7 +78,7 @@ export default function OrderPaymentButton({ orderId, iconOnly = false }: { orde
     }),
     // The API returns the payment URL in JSON so the browser can navigate there.
     onSuccess: (result) => {
-      sessionStorage.setItem(PAYMENT_RETURN_KEY, JSON.stringify({ id: orderId, at: Date.now() }))
+      setSessionItem(PAYMENT_RETURN_KEY, JSON.stringify({ id: orderId, at: Date.now() }))
       window.location.assign(result.location)
     },
     // The order can't be paid online now, as when it was paid in another tab: the order and the lists that offer it

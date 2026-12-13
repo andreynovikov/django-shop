@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo } from 'react'
 import Link from 'next/link'
-import { useQuery, useQueries } from '@tanstack/react-query'
+import { useQuery, useQueries, useQueryClient } from '@tanstack/react-query'
 import { useQueryStates, parseAsInteger, parseAsNativeArrayOf } from 'nuqs'
 
 import FieldHelp from '@/components/product/field-help'
@@ -15,6 +15,7 @@ import NoImage from '@/components/product/no-image'
 import SizedImage from '@/components/product/sized-image'
 import ProductPrice from '@/components/product/price'
 import { ButtonLoading, PageLoading } from '@/components/loading'
+import { LoadError } from '@/components/load-error'
 
 import useBasket from '@/lib/basket'
 import useComparison from '@/lib/comparison'
@@ -42,48 +43,58 @@ export default function ProductComparison() {
   const [different, setDifferent] = useState(false)
 
   // if kind is passed get filtered product list...
-  const { comparisons, uncompare, isSuccess: isComparisonSuccess } = useComparison({ kind: kindId })
+  const { comparisons, uncompare, isLoaded: isComparisonLoaded, error: comparisonError } = useComparison({ kind: kindId })
 
   // ...and redirect to explicit comparison
   useEffect(() => {
-    if (kindId !== null && isComparisonSuccess)
+    if (kindId !== null && isComparisonLoaded)
       setParams({ kind: null, product: comparisons })
-  }, [comparisons, isComparisonSuccess, kindId, setParams])
+  }, [comparisons, isComparisonLoaded, kindId, setParams])
 
   // get list of comparable kinds
-  const { data: kinds, isSuccess: isKindsSuccess } = useQuery({
+  const { data: kinds, isSuccess: isKindsSuccess, error: kindsError } = useQuery({
     queryKey: kindKeys.list({ product: comparisons }),
     queryFn: () => loadKinds(comparisons),
-    enabled: isComparisonSuccess, // comparisons are empty until loaded, and the backend lists all kinds for none
+    enabled: isComparisonLoaded, // comparisons are empty until loaded, and the backend lists all kinds for none
   })
 
   // if nothing is passed, redirect to first comparable kind
   useEffect(() => {
-    if (isComparisonSuccess && comparisons.length > 0 && isKindsSuccess && kinds.length > 0 && kindId === null && productIds.length === 0)
+    if (isComparisonLoaded && comparisons.length > 0 && isKindsSuccess && kinds.length > 0 && kindId === null && productIds.length === 0)
       setParams({ kind: kinds[0].id })
-  }, [isKindsSuccess, kinds, kindId, productIds, isComparisonSuccess, comparisons, setParams])
+  }, [isKindsSuccess, kinds, kindId, productIds, isComparisonLoaded, comparisons, setParams])
 
   // if product list is passed compare them, once all of them are loaded
-  const products = useQueries({
+  const { data: products, error: productsError } = useQueries({
     queries: productIds.map((productId) => ({
       queryKey: productKeys.detail(productId),
       queryFn: () => loadProduct(productId),
     })),
-    combine: (results) => results.every((result) => result.isSuccess) ? results.map((result) => result.data) : undefined,
+    combine: (results) => ({
+      data: results.every((result) => result.isSuccess) ? results.map((result) => result.data) : undefined,
+      error: results.find((result) => result.data === undefined && result.error !== null)?.error ?? null,
+    }),
   })
 
   const currentKind = products?.[0]?.kind?.[0] ?? kindId
 
-  const { data: kind, isSuccess: isKindSuccess } = useQuery({
+  const { data: kind, isSuccess: isKindSuccess, error: kindError } = useQuery({
     queryKey: kindKeys.detail(currentKind ?? 0),
     queryFn: () => loadKind(currentKind!),
     enabled: currentKind !== null
   })
 
-  const { data: fields } = useQuery({
+  const { data: fields, error: fieldsError } = useQuery({
     queryKey: productKeys.fields(),
     queryFn: () => getProductFields()
   })
+
+  // A request that failed with nothing loaded; one that fails again later keeps what it loaded before. Retrying asks
+  // again for every request of the page that failed.
+  const queryClient = useQueryClient()
+  const loadError = (!isComparisonLoaded ? comparisonError : null) ?? (kinds === undefined ? kindsError : null) ?? productsError
+    ?? (kind === undefined ? kindError : null) ?? (fields === undefined ? fieldsError : null)
+  const retryLoad = () => queryClient.refetchQueries({ type: 'active', predicate: (query) => query.state.status === 'error' })
 
   // field names come with units after a comma
   const fieldNames = useMemo(() => {
@@ -125,9 +136,14 @@ export default function ProductComparison() {
       addItem(product)
   }
 
-  if (isComparisonSuccess && productIds.length === 0 && kindId === null && comparisons.length === 0)
+  if (isComparisonLoaded && productIds.length === 0 && kindId === null && comparisons.length === 0)
     return (
       <Alert variant="danger" className="mb-4">Отсутствуют товары для сравнения</Alert>
+    )
+
+  if (loadError)
+    return (
+      <LoadError error={loadError} retry={retryLoad} />
     )
 
   if (kindId !== null || products === undefined || !isKindsSuccess)
