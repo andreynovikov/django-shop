@@ -24,7 +24,7 @@ def github(repository, path):
 
 def deployed(repository, branch):
     runs = github(repository, f'actions/workflows/frontend.yml/runs?branch={branch}'
-                              '&event=workflow_dispatch&status=success&per_page=20')['workflow_runs']
+                              '&event=workflow_dispatch&status=success&per_page=100')['workflow_runs']
     if not runs:
         return None
     # A re-run of an older deploy, a rollback, keeps its creation time, but starts again

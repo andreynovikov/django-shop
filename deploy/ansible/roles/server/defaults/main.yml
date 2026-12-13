@@ -101,7 +101,7 @@ server_ssh_extra_users: [deploy]
 # false skips the "Firewall" section, where the hosting's firewall filters the traffic instead. It must then allow
 # what the variables below allow. The section does not undo nftables when it is turned off.
 server_firewall: true
-# Open to everyone, besides the loopback, docker0, ICMP and DHCP
+# Open to everyone, besides the loopback, ICMP and DHCP; the containers on docker0 reach 80 and 443 whatever these are
 server_firewall_tcp_ports: [22, 80, 443]
 server_firewall_udp_ports: [443]  # HTTP/3
 # More nftables rules for the input chain
@@ -207,6 +207,8 @@ server_grafana_env_names: [GRAFANA_ADMIN_EMAIL, GRAFANA_ALERTS_CHAT, GRAFANA_BOT
 # Grafana's settings over grafana.ini, as GF_<SECTION>_<KEY> variables of its unit: mail through the server's Exim,
 # from server_grafana_mail_from, or the address of DEFAULT_FROM_EMAIL in the .env of server_backend_deploy_site
 server_grafana_settings:
+  # Behind the stats site's basic auth only: not on the addresses that other hosts or the containers reach
+  GF_SERVER_HTTP_ADDR: 127.0.0.1
   GF_SMTP_ENABLED: "true"
   GF_SMTP_HOST: localhost:25
   GF_SMTP_STARTTLS_POLICY: NoStartTLS

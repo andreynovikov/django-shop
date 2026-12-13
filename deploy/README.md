@@ -248,8 +248,9 @@ password with an OTP code.
 ## Firewall
 
 Only ssh, HTTP, HTTPS and HTTP/3 are open, and the hosting's Zabbix servers may reach the agent. Everything else, such
-as Prometheus and node-exporter, is reachable from the server itself only. Skip this section where the hosting's
-firewall allows the same and nothing else. `/etc/nftables.conf`:
+as Prometheus and node-exporter, is reachable from the server itself only. The storefront containers on `docker0`
+reach the API through nginx at the server's public address, and nothing else on the server. Skip this section where
+the hosting's firewall allows the same and nothing else. `/etc/nftables.conf`:
 
 ```
 #!/usr/sbin/nft -f
@@ -263,7 +264,7 @@ table inet host {
         ct state established,related accept
         ct state invalid drop
         iif lo accept
-        iifname "docker0" accept
+        iifname "docker0" tcp dport { 80, 443 } accept
         meta l4proto { icmp, ipv6-icmp } accept
         udp dport { 68, 546 } accept
         tcp dport { 22, 80, 443 } accept
@@ -333,7 +334,9 @@ error_log    /var/log/nginx/www.sewing-world.ru_error.log;
 nginx opens its logs as root, and on reopen gives them to `www-data`. Whoever can write the directory of a log can
 replace the log with a symbolic link, and nginx then writes to the file it points to as root (CVE-2016-1247). Only
 root can write `/var/log/nginx`, while `/www/<site>/logs` belongs to the [service user](#service-user). Debian's
-`/etc/logrotate.d/nginx` rotates `/var/log/nginx/*.log` and keeps 14 days. The files belong to the group `adm`.
+`/etc/logrotate.d/nginx` rotates `/var/log/nginx/*.log` and keeps 14 days. The files belong to the group `adm`. The
+admin site logs its requests without query strings, and the referer without its query, in the `upstream_noargs`
+format: the staff's searches hold customers' names and phone numbers. Its static files and media go unlogged.
 The legacy redirect log uses a `.jsonl` extension and has a [separate rotation rule](#log-rotation).
 
 The bundled `nginx.conf` sets the worker limits, shared TLS session cache, upstream log formats, gzip and Brotli
@@ -366,12 +369,15 @@ Content admins upload the files that HTML text links to (images, videos, documen
   `/media/` and `/images/` for one hour because some filenames are reused. The media and Django static
   locations cache file metadata and open descriptors per worker, with checks every 30 seconds on access.
 - All storefronts, including stage, serve build assets from `.docker/static/` and cache successful
-  `/_next/image` responses in `next_image` for up to 30 days. `/_next/image` answers 400 to an image URL with a
+  `/_next/image` responses in `next_image` for up to 30 days, keyed by the image's `url`, `w` and `q` and the format
+  that `Accept` chooses, so that other query parameters don't add entries. `/_next/image` answers 400 to an image URL with a
   fragment or a query other than `?v=` and 16 lowercase hex digits (`$next_image_url_allowed` in `nginx.conf`).
   Made-up versions of that format would each be optimized anew, so cache misses go through a loopback server in
   `nginx.conf` (`127.0.0.1:8099`) that limits them per client address: 10 a second, a burst of 200 with the second
   half delayed, then 429 (`limit_req_zone next_image_misses`). Cache hits don't count. Stage HTTPS responses carry
   `X-Robots-Tag: noindex`.
+- Every HTTPS response of the sites carries `X-Content-Type-Options: nosniff` (`snippets/security-headers.conf`,
+  stage's `snippets/stage-headers.conf`), so that browsers never run an uploaded file as a script or a style sheet.
 
 # TLS certificates
 
@@ -1712,7 +1718,8 @@ dashboard shows no data, and the [PostgreSQL rules](#grafana-alerts) read none, 
 ## Grafana
 
 Grafana is installed by hand from [its Debian repository](https://grafana.com/docs/grafana/latest/setup-grafana/installation/debian/)
-and listens on 127.0.0.1:3000 (`http_addr` in `/etc/grafana/grafana.ini`). The stats site puts the basic auth of
+and listens on 127.0.0.1:3000 (`GF_SERVER_HTTP_ADDR` of `server_grafana_settings`, over `http_addr` in
+`/etc/grafana/grafana.ini`). The stats site puts the basic auth of
 `/etc/nginx/htpasswd` in front of Grafana's own login, as in front of Prometheus. Its users, folders' permissions, silences,
 annotations and dashboard history live in its own database, `/var/lib/grafana/grafana.db`. Its configuration is
 provisioned from files, which the playbook's `grafana` tag installs from the role's
