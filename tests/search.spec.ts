@@ -44,7 +44,8 @@ test.describe('search input', () => {
             score: 1,
             categories: [],
             attributes: {},
-            link_url: `/products/${product.code}.html`,
+            // 'off' stands for a wrong index entry that names another host
+            link_url: `${text === 'off' ? '//example.com' : ''}/products/${product.code}.html`,
             image_url: '',
             image_urls: []
           }],
@@ -106,6 +107,14 @@ test.describe('search input', () => {
     const suggestions = await search(page, 'jan')
     await suggestions.getByRole('option', { name: product.name }).click()
     await expect(page).toHaveURL(`/products/${product.code}/`)
+  })
+
+  test('a product link to another host is not followed', async ({ page }) => {
+    await page.route(/^https?:\/\/example\.com\//, route => route.fulfill({ body: 'Another site' }))
+    const suggestions = await search(page, 'off')
+    await suggestions.getByRole('option', { name: product.name }).click()
+    await expect(page.waitForURL(/example\.com/, { timeout: 2_000 })).rejects.toThrow()
+    await expect(page).toHaveURL('/cart/')
   })
 
   test('choosing a frequent search opens its results', async ({ page }) => {

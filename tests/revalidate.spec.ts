@@ -67,6 +67,14 @@ test('only staff may revalidate a page', async ({ request }) => {
   expect(anonymous.status()).toBe(403)
   expect(await anonymous.json()).toEqual({ revalidated: false, message: 'Staff only' })
 
-  const elsewhere = await request.get('/api/revalidate/?path=//example.com/', { maxRedirects: 0 })
-  expect(elsewhere.status()).toBe(400)
+  // browsers drop the tab, and the URL parser removes the dot segment: both leave //example.com/
+  for (const path of ['//example.com/', '/\t/example.com/', '/.//example.com/', 'https://example.com/']) {
+    const elsewhere = await request.get(`/api/revalidate/?path=${encodeURIComponent(path)}`, { maxRedirects: 0 })
+    expect(elsewhere.status(), path).toBe(400)
+  }
+
+  // staff type or bookmark the URL, a page of another site can't make their browser ask for it
+  const crossSite = await request.get('/api/revalidate/?all', { headers: { 'sec-fetch-site': 'cross-site' }, maxRedirects: 0 })
+  expect(crossSite.status()).toBe(403)
+  expect(await crossSite.json()).toEqual({ revalidated: false, message: 'Cross-site request' })
 })

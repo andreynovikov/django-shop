@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server'
 import { revalidatePath, revalidateTag } from 'next/cache'
 
+import { localPath } from '@/lib/local-path'
 import { apiFetch } from '@/lib/queries'
 import { AnonymousUser, User } from '@/lib/types'
 
@@ -45,10 +46,16 @@ export async function POST(request: Request) {
 // of the site. Next keeps pages under their route files, not their urls, so a part of the site can't be asked for:
 // /catalog/sewing/2/ is a page of its own. Django tells from the session cookie who it is.
 export async function GET(request: NextRequest) {
+  // Staff type or bookmark the URL. A request that a page of another site makes in their browser, through an image or
+  // a link, carries their session too, and could have the whole site rendered again and again.
+  const fetchSite = request.headers.get('sec-fetch-site')
+  if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none')
+    return respond({ revalidated: false, message: 'Cross-site request' }, 403)
+
   const all = request.nextUrl.searchParams.has('all')
-  const path = request.nextUrl.searchParams.get('path') ?? (all ? '/' : null)
   // a path of this site only, the answer redirects to it
-  if (!path || !path.startsWith('/') || path.startsWith('//') || path.includes('\\'))
+  const path = localPath(request.nextUrl.searchParams.get('path') || (all ? '/' : null), request.nextUrl.origin)
+  if (!path)
     return respond({ revalidated: false, message: 'Path missing' }, 400)
 
   const user = await apiFetch<AnonymousUser | User>('users/current/', {
@@ -61,10 +68,12 @@ export async function GET(request: NextRequest) {
   if (all) {
     revalidatePath('/', 'layout') // the root layout is in every page
   } else {
-    // pages are cached under the path as it was requested, which encodes letters other than Latin
-    const variants = new Set([path])
+    // pages are cached under the path as it was requested, which encodes letters other than Latin; localPath() has
+    // encoded them, the query and fragment select no page of their own
+    const pathname = path.replace(/[?#].*$/, '')
+    const variants = new Set([pathname])
     try {
-      variants.add(encodeURI(decodeURI(path)))
+      variants.add(decodeURI(pathname))
     } catch {
       // a malformed escape, the path as it is
     }

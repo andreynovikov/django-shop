@@ -87,12 +87,13 @@ test('registration does not follow off-site callback', async ({ page, backend })
   await expect(page).toHaveURL('/')
 })
 
-// Browsers drop tabs and newlines from URLs, so the last two turn into //example.com/
-for (const callbackUrl of ['https://example.com/', '//example.com/', '/\t/example.com/', '/\n/example.com/']) {
-  test(`login does not follow off-site callback ${JSON.stringify(callbackUrl)}`, async ({ page, backend }) => {
+// Browsers drop tabs and newlines from URLs, so '/\t/' and '/\n/' turn into //example.com/. The last two are paths of
+// this site that start with //, which router.push takes for another host.
+for (const callbackUrl of ['https://example.com/', '//example.com/', '/\t/example.com/', '/\n/example.com/', '/.//example.com/', '{origin}//example.com/']) {
+  test(`login does not follow off-site callback ${JSON.stringify(callbackUrl)}`, async ({ page, backend, baseURL }) => {
     await page.route(/^https?:\/\/example\.com\//, route => route.fulfill({ body: 'Another site' }))
     const user = backend.addUser()
-    await page.goto(`/login/?callbackUrl=${encodeURIComponent(callbackUrl)}`)
+    await page.goto(`/login/?callbackUrl=${encodeURIComponent(callbackUrl.replace('{origin}', new URL(baseURL!).origin))}`)
 
     await loginWithCode(page, backend, user.phone)
     await expect(page).toHaveURL('/')

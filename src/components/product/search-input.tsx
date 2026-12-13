@@ -11,6 +11,7 @@ import { inputClass } from '@/components/ui/form'
 import NoImage from '@/components/product/no-image'
 import { AutocompletePopup, AutocompleteStatus, AutocompleteGroup, AutocompleteItem, Highlighter } from '@/components/ui/autocomplete'
 
+import { localPath } from '@/lib/local-path'
 import { productKeys } from '@/lib/queries'
 import { loadProductSuggestions, ProductResult } from '@/lib/diginetica'
 
@@ -104,7 +105,12 @@ export default function ProductSearchInput({ mobile = false }: { mobile?: boolea
                   <AutocompleteItem
                     key={`products:${item.product.id}`}
                     value={item}
-                    onClick={() => router.push(item.product.link_url.replace('.html', '/'))}>
+                    onClick={() => {
+                      // Diginetica's link, a path on this site unless its index is wrong
+                      const path = localPath(item.product.link_url.replace('.html', '/'), window.location.origin)
+                      if (path)
+                        router.push(path)
+                    }}>
                     <div className="flex items-center gap-2">
                       <div className="w-16 shrink-0">
                         {/* Diginetica's image host isn't in images.remotePatterns, the name next to it describes the product */}
