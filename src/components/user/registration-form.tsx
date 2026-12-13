@@ -85,7 +85,7 @@ export default function RegistrationForm({ embedded = '', onComplete }: Registra
     const formData = new FormData(e.currentTarget)
     const phone = formData.get('phone') as string
     if (!isValidPhone(phone)) {
-      setError({ 'phone': ["Введите корректный номер"] })
+      setError({ 'phone': ["Введите корректный российский номер"] })
       return
     }
     if (!consent) {
