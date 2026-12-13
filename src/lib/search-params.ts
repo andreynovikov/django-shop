@@ -101,19 +101,19 @@ export const productSearchParams = {
   page: parseAsInteger.withDefault(1),
   page_size: parseAsInteger,
   ordering: parseAsString,
-  for_xml: parseAsBoolean,  // the products as the feeds need them, see app/xml
-
-  ta: parseAsInteger,  // any value: the products' titles, for typeahead, instead of the products
 }
 
 export type ProductSearchParamsType = Partial<inferParserType<typeof productSearchParams>>
 export const productSearchParamsSerializer = createSerializer(productSearchParams)
 export const productSearchParamsLoader = createLoader(productSearchParams)
 
-// Fields of each product that the list brings, fields=id,code. Not among productSearchParams, which the catalog
-// reads from its address: there it would leave the product cards without their fields.
-export const productFieldsSerializer = createSerializer({
-  fields: parseAsArrayOf(parseAsString),
+// What the list brings of each product, rather than which products. Not among productSearchParams, which the catalog
+// reads from its address: there fields would leave the product cards without their fields, and for_xml or ta would
+// put feed records or bare titles in their place.
+export const productFormatSerializer = createSerializer({
+  fields: parseAsArrayOf(parseAsString),  // only these fields of each product, fields=id,code
+  for_xml: parseAsBoolean,  // the products as the feeds need them, see app/xml
+  ta: parseAsInteger,  // any value: the products' titles, for typeahead, instead of the products
 })
 
 export const orderSearchParams = {
