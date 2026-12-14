@@ -397,9 +397,11 @@ class OrderAdmin(admin.ModelAdmin):
     def changelist_view(self, request, extra_context=None):
         if 'action' in request.POST and request.POST['action'] == 'order_product_list_action':
             if not request.POST.getlist(admin.helpers.ACTION_CHECKBOX_NAME):
+                # Nothing checked lists the products of the orders the list shows, as "select all" does: its filters,
+                # active orders by default. The admin runs no action without an id checked, which this one ignores.
                 post = request.POST.copy()
-                # '0' is special case for 'all'
-                post.update({admin.helpers.ACTION_CHECKBOX_NAME: '0'})
+                post['select_across'] = '1'
+                post.setlist(admin.helpers.ACTION_CHECKBOX_NAME, ['0'])
                 request._set_post(post)
         return super().changelist_view(request, extra_context)
 
@@ -563,25 +565,23 @@ class OrderAdmin(admin.ModelAdmin):
 
     def order_product_list(self, request):
         """
-        Products of the orders with the ids in 'orders', 0 for all orders, or of those the list of orders shows with
-        the query string in 'filters'
+        Products of the orders the list of orders shows the staff member with the query string in 'filters' (its
+        default without one), or of those with the ids in 'orders' that the list could show them
         """
         check_permission(self, request)
         filters = request.GET.get('filters')
-        if filters is not None:
-            order_ids = self.listed_orders(request, filters).values('pk')
-            query = urlencode({'filters': filters})
+        ids = request.GET.get('orders')
+        if filters is None and ids is not None:
+            order_ids = parse_ids(ids.split(','))
+            orders = self.get_queryset(request).filter(pk__in=order_ids)
+            query = f"orders={','.join(map(str, order_ids))}"
         else:
-            ids = request.GET.get('orders', '0')
-            order_ids = None
-            if ids != '0':
-                order_ids = parse_ids(ids.split(','))
-                ids = ','.join(map(str, order_ids))
-            query = f'orders={ids}'
+            orders = self.listed_orders(request, filters or '')
+            query = urlencode({'filters': filters or ''})
         sort = request.GET.get('o')
         return render(request, 'admin/shop/order/products.html', {
             'title': 'Товары для заказов',
-            'products': order_products(order_ids, sort),
+            'products': order_products(orders.values('pk'), sort),
             'query': query,  # of the page, which its sort links keep
             'o': sort,
             'cl': self,

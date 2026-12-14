@@ -14,16 +14,15 @@ from shop.models import Stock, Order, OrderItem
 
 @staff_member_required
 def goto_order(request):
-    order_id = request.GET.get('order', None)
-    if order_id is not None:
-        try:
-            order = Order.objects.get(pk=order_id)
-            return HttpResponseRedirect(reverse('admin:shop_order_change', args=[order.id]))
-        except Order.DoesNotExist:
-            messages.add_message(request, messages.ERROR, 'Заказ №{} отсутствует'.format(order_id))
-        except ValueError:
-            messages.add_message(request, messages.WARNING, 'Укажите номер заказа')
-    return HttpResponseRedirect(request.META.get('HTTP_REFERER', '/'))
+    """
+    The page of the order with the number in 'order'. Its change view tells a missing order, and one the staff member
+    may not see, apart from none.
+    """
+    number = request.GET.get('order', '').strip()
+    if number.isascii() and number.isdigit():
+        return HttpResponseRedirect(reverse('admin:shop_order_change', args=[int(number)]))
+    messages.add_message(request, messages.WARNING, 'Укажите номер заказа')
+    return HttpResponseRedirect(reverse('admin:index'))
 
 
 def check_permission(model_admin, request, obj=None, change=False):

@@ -1,7 +1,6 @@
 from django import template
 
 from shop.admin.product import product_stock_view
-from shop.models import Order
 
 register = template.Library()
 
@@ -12,5 +11,6 @@ def product_stock(product, order=None):
 
 
 @register.simple_tag
-def get_alert_orders():
-    return Order.objects.filter(alert__gt='').order_by('-id')
+def get_alert_orders(orders):
+    """ The orders with an alert among those of the list (its root queryset), which the staff member may see """
+    return orders.filter(alert__gt='').prefetch_related(None).only('pk', 'alert').order_by('-id')

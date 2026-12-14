@@ -3,15 +3,16 @@ Products of orders and where to take them: the list to collect orders by, and sp
 to ship what the shop's own warehouse lacks.
 """
 import io
-
+from collections import defaultdict
 from decimal import Decimal, ROUND_UP
 
 from django.db.models import F, Sum
 from django.template.defaultfilters import floatformat
+from django.utils.html import format_html, format_html_join
 
 import xlsxwriter
 
-from shop.models import Order, OrderItem, Stock, Supplier
+from shop.models import Order, OrderItem, Stock
 
 OWN_WAREHOUSE = 'Ур'  # code of the shop's warehouse, taken from first
 DEFAULT_SUPPLIER = 'С3'  # code of the supplier offered first
@@ -30,14 +31,10 @@ PRODUCT_LIST_SORT = {
 
 def order_products(order_ids, sort):
     """
-    Products of the orders, all orders when order_ids is None: a row for each product of each order with its quantity,
-    status of the order, and stock of the suppliers shown in orders, in HTML
+    Products of the orders, a queryset of their ids: a row for each product of each order with its quantity, status
+    of the order, and the stock that the suppliers shown in orders have of it, in HTML
     """
-    suppliers = Supplier.objects.filter(show_in_order=True)
-    items = OrderItem.objects.all()
-    if order_ids is not None:
-        items = items.filter(order__in=order_ids)
-    items = items.values(
+    items = list(OrderItem.objects.filter(order__in=order_ids).values(
         'product_id',
         'order_id',
         article=F('product__article'),
@@ -45,29 +42,30 @@ def order_products(order_ids, sort):
         title=F('product__title'),
         comment_packer=F('product__comment_packer'),
         order_status=F('order__status'),
-    ).annotate(total_quantity=Sum('quantity')).order_by(PRODUCT_LIST_SORT.get(sort, 'title'))
-    products = []
+    ).annotate(total_quantity=Sum('quantity')).order_by(PRODUCT_LIST_SORT.get(sort, 'title')))
+    stocks = defaultdict(list)
+    for stock in (Stock.objects.filter(product__in={item['product_id'] for item in items}, supplier__show_in_order=True)
+                  .select_related('supplier').order_by('supplier__order')):
+        stocks[stock.product_id].append(stock)
+    statuses = dict(Order.STATUS_CHOICES)
+    colors = dict(Order.STATUS_COLORS)
     for product in items:
         product['quantity'] = product.pop('total_quantity')
-        product['order_status_value'] = dict(Order.STATUS_CHOICES)[product['order_status']]
-        product['order_status_color'] = dict(Order.STATUS_COLORS)[product['order_status']]
-        stock = ''
-        stock_items = Stock.objects.filter(product_id=product['product_id'], supplier__in=suppliers) \
-            .select_related('supplier').order_by('supplier__order')
-        if stock_items:
-            for stock_item in stock_items:
-                stock = stock + ('%s:&nbsp;' % stock_item.supplier.code)
-                if stock_item.quantity == 0:
-                    stock = stock + '<span style="color: var(--error-fg)">'
-                stock = stock + ('%s' % floatformat(stock_item.quantity))
-                if stock_item.quantity == 0:
-                    stock = stock + '</span>'
-                stock = stock + '<br/>'
-        else:
-            stock = '<span style="color: var(--error-fg)">отсутствует</span>'
-        product['stock'] = stock
-        products.append(product)
-    return products
+        product['order_status_value'] = statuses[product['order_status']]
+        product['order_status_color'] = colors[product['order_status']]
+        product['stock'] = stock_html(stocks[product['product_id']])
+    return items
+
+
+def stock_html(stocks):
+    """ The stock of a product: each supplier's code and quantity, those without any in red """
+    if not stocks:
+        return format_html('<span style="color: var(--error-fg)">{}</span>', 'отсутствует')
+    return format_html_join('', '{}:&nbsp;{}<br/>', (
+        (stock.supplier.code,
+         format_html('<span style="color: var(--error-fg)">{}</span>', floatformat(stock.quantity)) if stock.quantity == 0
+         else floatformat(stock.quantity))
+        for stock in stocks))
 
 
 def allocate_stock(order_ids, own, supplier, aux_supplier=None):
