@@ -53,14 +53,15 @@ class EntryViewSet(viewsets.ReadOnlyModelViewSet):
             if field == 'tags':
                 queryset = queryset.filter(tags__name__in=values)
             elif field == 'categories':
-                queryset = queryset.filter(categories__in=values)
+                # ids only: any other value finds no entries, as an unknown category does
+                queryset = queryset.filter(categories__in=[int(value) for value in values if value.isascii() and value.isdigit()])
 
         return queryset
 
     def get_object(self):
         """
         Retrieves an entry by its short link (the base36 pk of Entry.short_url) or by its full link,
-        year/month/day/slug. A key of digits is a short link too, never a pk: "12" is entry 38.
+        year/month/day/slug. A key of digits is a short link too, never a pk: "12" is entry 38. Any other key finds none.
         """
         key = self.kwargs.get(self.lookup_field)
         if key.isascii() and key.isalnum():  # short link
@@ -78,12 +79,11 @@ class EntryViewSet(viewsets.ReadOnlyModelViewSet):
                     "slug": slug
                 }
                 obj = self.get_queryset().filter(**lookup_kwargs).first()
-                if obj is not None:
-                    return obj
-                else:
-                    raise Http404
-            except (IndexError, ValueError):
-                pass  # let DRF issue the error
+            except (ValueError, OverflowError):  # not four parts, no date, or the last day of the calendar
+                raise Http404
+            if obj is None:
+                raise Http404
+            return obj
 
     def _make_date_lookup_arg(self, value):
         value = datetime.datetime.combine(value, datetime.time.min)

@@ -1,4 +1,4 @@
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Comment
 
 from django.utils.functional import cached_property
 from django.utils.html import strip_tags
@@ -73,13 +73,19 @@ class HTMLPreview(object):
 
     def split(self, splitter):
         """
-        Split the HTML content with a marker
-        without breaking closing markups.
+        The HTML content before the marker, its open tags closed, with the more string right after its last text, as a
+        truncated preview has it: the storefronts replace its <!--more--> comment with a link to the entry. Content
+        without text before the marker, an image say, gets the more string at its end.
         """
         soup = BeautifulSoup(self.content.split(splitter)[0], 'html.parser')
-        last_string = soup.find_all(text=True)[-1]
-        last_string.replace_with(last_string.string + self.more_string)
-        return soup
+        # nodes, not text: a text node would escape the comment
+        more = list(BeautifulSoup(self.more_string, 'html.parser').contents)
+        texts = [text for text in soup.find_all(string=True) if text.strip() and not isinstance(text, Comment)]
+        if texts:
+            texts[-1].insert_after(*more)
+        else:
+            soup.extend(more)
+        return str(soup)
 
     @cached_property
     def total_words(self):
@@ -92,9 +98,9 @@ class HTMLPreview(object):
     @cached_property
     def displayed_words(self):
         """
-        Return the number of words displayed in the preview.
+        Return the number of words displayed in the preview, without the more string: it follows the last word.
         """
-        return (len(strip_tags(self.preview).split()) - (len(self.more_string.split()) * int(not bool(self.lead))))
+        return len(strip_tags(str(self.preview).replace(self.more_string, '')).split())
 
     @cached_property
     def remaining_words(self):
@@ -106,13 +112,13 @@ class HTMLPreview(object):
     @cached_property
     def displayed_percent(self):
         """
-        Return the percentage of the content displayed in the preview.
+        Return the percentage of the content displayed in the preview, none of an entry without words.
         """
-        return (self.displayed_words / self.total_words) * 100
+        return (self.displayed_words / self.total_words) * 100 if self.total_words else 0
 
     @cached_property
     def remaining_percent(self):
         """
-        Return the percentage of the content remaining after the preview.
+        Return the percentage of the content remaining after the preview, none of an entry without words.
         """
-        return (self.remaining_words / self.total_words) * 100
+        return (self.remaining_words / self.total_words) * 100 if self.total_words else 0
