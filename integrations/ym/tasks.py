@@ -421,7 +421,11 @@ def notify_order_status(self, order_id, status, substatus):
     if (status, substatus) != READY_TO_SHIP:
         return None
 
-    lock = Lock('ym.notify_order_status', order_id, wait=True)
+    # A second notification of the order waits for the first without holding a worker, as Market calls take longer
+    # than lock_timeout: its retry finds the order sent.
+    lock = Lock('ym.notify_order_status', order_id)
+    if not lock.locked:
+        raise MarketUnavailable(f'Yandex.Market order {order_id} is already being sent')
     try:
         order = Order.objects.select_related('integration').get(pk=order_id)
         integration = order.integration

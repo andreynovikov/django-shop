@@ -33,7 +33,7 @@ from shop.models import Act, ActOrder, Box, Contractor, Courier, Integration, Ma
 from sewingworld.models import SiteProfile
 
 from .clients import count_queries
-from .fixtures import add_city, add_marketplace_sites, add_product
+from .fixtures import add_city, add_product
 
 # The admin is served by a process of its own (ADMIN=True), its views and templates need its URLs
 urlpatterns = [path('admin/', admin_site.urls)]
@@ -60,7 +60,6 @@ class FakeFormset(list):
 @override_settings(ROOT_URLCONF=__name__)
 class Base(TestCase):
     def setUp(self):
-        add_marketplace_sites()
         self.site = Site.objects.get_current()
         self.seller = Contractor.objects.create(code='seller', name='ООО Продавец')
         for target, new in (

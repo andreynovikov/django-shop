@@ -1,6 +1,5 @@
 import logging
 
-from django.contrib.sites.models import Site
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 
@@ -11,15 +10,12 @@ logger = logging.getLogger('ozon')
 
 
 @receiver(post_save, sender=Product, dispatch_uid='product_saved_ozon_receiver')
-def product_saved(sender, **kwargs):
-    product = kwargs['instance']
-    if product.num >= 0:  # report new stock only if stock is reset (this disables double renew on stocks import)
+def product_saved(sender, instance, **kwargs):
+    """
+    A product whose stock is reset has it sent to Ozon by the next run. The stock import resets every product it
+    touches, so this is a single query.
+    """
+    if instance.num >= 0:  # report new stock only if stock is reset (this disables double renew on stocks import)
         return
 
-    for integration in product.integrations.filter(pk__in=Site.objects.get(domain='ozon.ru').source_integrations.all()):
-        try:
-            product_integration = ProductIntegration.objects.get(product=product, integration=integration)
-            product_integration.notify_stock = True
-            product_integration.save()
-        except Exception:
-            pass
+    ProductIntegration.objects.filter(product=instance, integration__source_site__domain='ozon.ru').update(notify_stock=True)

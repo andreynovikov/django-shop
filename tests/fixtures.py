@@ -45,7 +45,7 @@ def add_city(name='Москва'):
 
 
 def add_marketplace_sites():
-    """ Saving a product with stock to report, as adding it to an order does, looks up the Ozon and Wildberries sites """
+    """ The Ozon and Wildberries sites, which their integrations name as their source """
     for domain in ('ozon.ru', 'wildberries.ru'):
         Site.objects.get_or_create(domain=domain, defaults={'name': domain})
 

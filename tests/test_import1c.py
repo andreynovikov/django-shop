@@ -25,7 +25,7 @@ from shop.models import HealthCheck, ImportRun, Product, ProductSet, Stock, Supp
 from shop.tasks import stocks
 from shop.tasks.admin import notify_staff
 
-from .fixtures import add_marketplace_sites, add_product, mock_constance
+from .fixtures import add_product, mock_constance
 
 FILE = 'stock.csv'
 HEADER = '27.11.2026 10:00:00\n\n//Список складов\nСклад;001\n//Остатки\n'
@@ -41,7 +41,6 @@ class ImportStockTests(TransactionTestCase):
 
     def setUp(self):
         mock_constance(self)
-        add_marketplace_sites()
         self.supplier = Supplier.objects.create(code='S', code1c='001', name='Склад', order=1)
         self.product = add_product(1, article='a1')
         Stock.objects.create(product=self.product, supplier=self.supplier, quantity=3)

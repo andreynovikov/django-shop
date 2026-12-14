@@ -10,7 +10,7 @@ from django.test.utils import CaptureQueriesContext
 from shop.models import Integration, Order, OrderItem, Product, ProductSet, ShopUser, Stock, Supplier
 from shop.tasks.stocks import count_stocks
 
-from .fixtures import add_marketplace_sites, add_product
+from .fixtures import add_product
 
 
 class StockTests(TestCase):
@@ -66,7 +66,6 @@ class StockTests(TestCase):
         self.assertEqual(Product.objects.get(pk=1).num, 0)  # counted, not reset again
 
     def test_set_counts_whole_sets(self):
-        add_marketplace_sites()  # the set, reset, is saved as its parts change: see shop.signals.product_set_changed()
         table, bundle = add_product(2, num=-1), add_product(3, num=-1)
         ProductSet.objects.create(declaration=bundle, constituent=self.machine)
         ProductSet.objects.create(declaration=bundle, constituent=table, quantity=2)

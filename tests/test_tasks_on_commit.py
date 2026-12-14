@@ -17,7 +17,7 @@ from shop.tasks import admin, metrika, user_interaction
 from shop.tasks.admin import notify_manager_sms
 from shop.tasks.user_interaction import notify_user_order_collected
 
-from .fixtures import add_marketplace_sites, add_product
+from .fixtures import add_product
 
 
 class Rollback(Exception):
@@ -26,7 +26,6 @@ class Rollback(Exception):
 
 class OrderStatusTests(TestCase):
     def setUp(self):
-        add_marketplace_sites()  # saving a product put in an order looks them up
         self.user = ShopUser.objects.create(phone='+79161234567')
 
     def order(self, **fields):
