@@ -80,8 +80,9 @@ class Basket(models.Model):
             # no lower than sp_price: a discount that would go below it shrinks to what keeps the price there
             pdp = round(product.ws_price * Decimal((100 - pd) / 100))
             if pdp < product.sp_price:
+                # none at all when the wholesale price is already no higher than sp_price, or missing
                 d = product.ws_price - product.sp_price
-                pd = int(d / product.ws_price * 100)
+                pd = int(d / product.ws_price * 100) if d > 0 else 0
         else:
             if pd > product.max_discount:
                 pd = product.max_discount

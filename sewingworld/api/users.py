@@ -379,7 +379,7 @@ class UserViewSet(viewsets.ModelViewSet):
             raise serializers.ValidationError({'phone': [PhoneValidator.message]})
         # By phone only: anyone can call this, so accepting user id would reveal phones of all customers
         user = get_object_or_404(self.get_queryset(), phone=phone)
-        reset = request.data.get('reset', False)
+        reset = request.data.get('reset', False) if hasattr(request.data, 'get') else False  # a JSON list or string has no fields
         login_code = None
         if not user.permanent_password or reset:
             # A page reload lands here too: it should not send a code or lose attempts of the one being typed
