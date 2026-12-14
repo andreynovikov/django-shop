@@ -8,7 +8,7 @@ import time
 from unittest import mock
 
 from django.contrib.sites.models import Site
-from django.db import DatabaseError, connection, transaction
+from django.db import DatabaseError, IntegrityError, connection, transaction
 from django.test import TestCase, TransactionTestCase
 
 from integrations.orders import OrderExchange
@@ -52,6 +52,24 @@ class RegistrationTests(ExchangeSetup, TestCase):
         self.assertEqual(order.items.get().product, self.product)
         self.assertIsNone(self.exchange.register(self.integration, '555', self.lines))
         self.assertEqual(self.orders().count(), 1)
+
+    def test_the_database_refuses_a_number_the_integration_has(self):
+        other = Integration.objects.create(name='Ozon', utm_source='ozon', source_site=self.integration.source_site,
+                                           target_site=self.integration.target_site, uses_api=True)
+        user = ShopUser.objects.get(phone='0003')
+
+        def order(integration, number):
+            return Order.objects.create(site=integration.target_site, user=user, integration=integration,
+                                        integration_number=number)
+
+        order(self.integration, '555')
+        with transaction.atomic(), self.assertRaises(IntegrityError):
+            order(self.integration, '555')
+        # the same number in another integration, and orders without a number
+        order(other, '555')
+        for _ in range(2):
+            order(self.integration, '')
+        self.assertEqual(Order.objects.filter(integration_number='555').count(), 2)
 
 
 class RegistrationRaceTests(ExchangeSetup, TransactionTestCase):

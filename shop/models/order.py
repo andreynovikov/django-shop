@@ -468,6 +468,12 @@ class Order(models.Model):
             # Granted to an account or its group, never implied by superuser, see sewingworld/api/common.py
             ('api_read_orders', "Может читать все заказы через API"),
         )
+        constraints = [
+            # A marketplace's order is registered once: integrations/orders.py looks the number up under a lock
+            models.UniqueConstraint(fields=['integration', 'integration_number'], condition=~models.Q(integration_number=''),
+                                    name='shop_order_integration_number_unique',
+                                    violation_error_message='Заказ с таким номером в этой интеграции уже есть.'),
+        ]
 
 
 class Box(models.Model):
