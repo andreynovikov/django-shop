@@ -7,20 +7,19 @@ from .tasks import notify_order_status
 
 
 @receiver(post_save, sender=Product, dispatch_uid='product_saved_ym_receiver')
-def product_saved(sender, **kwargs):
-    product = kwargs['instance']
-    if product.num >= 0:  # report new stock only if stock is reset (this disables double renew on stocks import)
+def product_saved(sender, instance, **kwargs):
+    """
+    A product whose stock is reset has it sent to Yandex.Market by the next run, by the integrations with a campaign
+    (which makes them Market's) and a warehouse. The stock import resets every product it touches, so this is a single
+    query.
+    """
+    if instance.num >= 0:  # report new stock only if stock is reset (this disables double renew on stocks import)
         return
 
-    # Yandex.Market integrations are the ones with a campaign in their settings
-    for integration in product.integrations.filter(settings__has_key='ym_campaign'):
-        if integration.settings.get('warehouse_id', '') != '':
-            try:
-                product_integration = ProductIntegration.objects.get(product=product, integration=integration)
-                product_integration.notify_stock = True
-                product_integration.save()
-            except Exception:
-                pass
+    (ProductIntegration.objects
+     .filter(product=instance, integration__settings__has_keys=['ym_campaign', 'warehouse_id'])
+     .exclude(integration__settings__warehouse_id='')
+     .update(notify_stock=True))
 
 
 @receiver(post_save, sender=Order, dispatch_uid='order_saved_ym_receiver')

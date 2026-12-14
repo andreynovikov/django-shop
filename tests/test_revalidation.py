@@ -21,7 +21,7 @@ from shop.revalidation import revalidate_stock
 from shop.tasks.stocks import count_stocks
 from shop.tasks.workflow import StorefrontUnavailable, revalidate_nextjs
 
-from .fixtures import add_marketplace_sites, add_product
+from .fixtures import add_product
 
 
 class Rollback(Exception):
@@ -174,7 +174,6 @@ class CategoryTests(RevalidationTestCase):
 class ProductTests(RevalidationTestCase):
     def setUp(self):
         super().setUp()
-        add_marketplace_sites()  # integrations look them up when a product is saved
         self.machines = Category.objects.create(name='Машины', slug='machines', parent=self.main_root)
         self.product = add_product(1, sites=[self.main, self.other], categories=[self.machines], firstpage=True)
         self.action = SalesAction.objects.create(name='Скидки', slug='discounts', active=True, notice='Скидка', order=1)
@@ -252,7 +251,6 @@ class ProductTests(RevalidationTestCase):
 class StockTests(RevalidationTestCase):
     def setUp(self):
         super().setUp()
-        add_marketplace_sites()
         self.supplier = Supplier.objects.create(code='s1', code1c='s1', name='Склад', order=1, count_in_stock=Supplier.COUNT_STOCK)
         self.plenty = add_product(1, sites=[self.main], num=-1)
         self.last = add_product(2, sites=[self.main], num=-1)

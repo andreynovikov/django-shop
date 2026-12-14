@@ -41,7 +41,7 @@ from integrations.yookassa.tasks import (
 )
 
 from .clients import StorefrontClient, add_storefront_key, signed_in
-from .fixtures import add_marketplace_sites, add_product
+from .fixtures import add_product
 
 PREFIX = '/integrations/yookassa/'
 PAYMENT_ID = '2f1a3c44-000f-5000-9000-1b2c3d4e5f60'
@@ -66,7 +66,6 @@ def locked_elsewhere():
 
 class Base(TestCase):
     def setUp(self):
-        add_marketplace_sites()
         self.site = Site.objects.get_current()
         SiteProfile.objects.update_or_create(site=self.site, defaults={'yookassa_id': 'site-shop', 'yookassa_key': 'site-key'})
         self.seller = Contractor.objects.create(code='seller', name='ООО Продавец', vat_rate=Contractor.VAT_RATE_20,

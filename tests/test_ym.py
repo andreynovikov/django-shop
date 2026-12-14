@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from django.contrib.admin.models import LogEntry
 from django.contrib.sites.models import Site
+from django.db import connections
 from django.test import Client, TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -24,7 +25,7 @@ from sewingworld.models import SiteProfile
 from shop import health
 from shop.models import Basket, Box, Contractor, HealthCheck, Integration, Order, ProductIntegration, ShopUser
 
-from .fixtures import add_marketplace_sites, add_product, add_products
+from .fixtures import add_product, add_products
 from .marketplace_api import OpenAPIMock, load_spec, validate_json
 
 
@@ -77,7 +78,6 @@ def ready_response():
 class YandexMarketOrderTests(TestCase):
     @classmethod
     def setUpTestData(cls):
-        add_marketplace_sites()  # Saving order items may mark marketplace stock for notification.
         site = Site.objects.create(domain='market.yandex.ru', name='Яндекс Маркет')
         SiteProfile.objects.create(site=site)
         seller = Contractor.objects.create(code='ym-seller', name='Продавец')
@@ -184,6 +184,20 @@ class YandexMarketOrderTests(TestCase):
             with self.assertRaises(MarketUnavailable):
                 sync_integration_order.run(self.integration.pk, 123, 789)
         lock.assert_called_once_with('ym.get_integration_orders', self.integration.pk)
+        retry.assert_called_once()
+
+    def test_a_second_status_notification_retries_rather_than_waits_for_the_first(self):
+        order = self.pack_order()
+        first = connections.create_connection('default')  # the worker sending the first notification
+        try:
+            with first.cursor() as cursor:
+                cursor.execute('SELECT pg_advisory_lock(hashtext(%s), %s)', ['ym.notify_order_status', order.pk])
+            # a wait would run into lock_timeout and fail with an OperationalError
+            with patch.object(notify_order_status, 'retry', side_effect=lambda *, exc, **kw: exc) as retry:
+                with self.assertRaises(MarketUnavailable):
+                    self.send_ready(order)  # and asks Market nothing
+        finally:
+            first.close()
         retry.assert_called_once()
 
     def test_paginates_and_imports_valid_lines_with_discounts_and_an_alert(self):

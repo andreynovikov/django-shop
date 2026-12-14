@@ -1,6 +1,5 @@
 import logging
 
-from django.contrib.sites.models import Site
 from django.db import transaction
 from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
@@ -13,19 +12,18 @@ logger = logging.getLogger('wb')
 
 
 @receiver(post_save, sender=Product, dispatch_uid='product_saved_wb_receiver')
-def product_saved(sender, **kwargs):
-    product = kwargs['instance']
-    if product.num >= 0:  # report new stock only if stock is reset (this disables double renew on stocks import)
+def product_saved(sender, instance, **kwargs):
+    """
+    A product whose stock is reset has it sent to Wildberries by the next run, by the integrations with a warehouse.
+    The stock import resets every product it touches, so this is a single query.
+    """
+    if instance.num >= 0:  # report new stock only if stock is reset (this disables double renew on stocks import)
         return
 
-    for integration in product.integrations.filter(pk__in=Site.objects.get(domain='wildberries.ru').source_integrations.all()):
-        if integration.settings.get('warehouse_id', 0) != 0:
-            try:
-                product_integration = ProductIntegration.objects.get(product=product, integration=integration)
-                product_integration.notify_stock = True
-                product_integration.save()
-            except Exception:
-                pass
+    (ProductIntegration.objects
+     .filter(product=instance, integration__source_site__domain='wildberries.ru', integration__settings__has_key='warehouse_id')
+     .exclude(integration__settings__warehouse_id=0)
+     .update(notify_stock=True))
 
 
 @receiver(post_delete, sender=ProductIntegration, dispatch_uid='product_integration_deleted_wb_receiver')

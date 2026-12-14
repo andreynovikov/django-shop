@@ -16,7 +16,7 @@ from django.test import TestCase
 from shop.models import Contractor, Courier, Order, PosTerminal, ShopUser
 from shop.tasks.integrations import ModulPOSError, create_modulpos_order, delete_modulpos_order
 
-from .fixtures import add_marketplace_sites, add_product
+from .fixtures import add_product
 
 # The fiscal data of a cash document as ModulPOS gives it (the values are made up): order.meta['fiscalInfo'] keeps it as
 # it is, see test_receipt_url.py for what receipt links need of it
@@ -64,7 +64,6 @@ class TaskTests(Base):
         A line whose price doesn't divide evenly by its quantity, a set's part, becomes two positions a kopeck apart, and
         the delivery keeps its kopecks
         """
-        add_marketplace_sites()
         order = self.order(status=Order.STATUS_COLLECTED, document='')
         Order.objects.filter(pk=order.pk).update(delivery_price=Decimal('345.50'))
         order.items.create(product=add_product(1, title='Машина'), product_price=600, quantity=2, val_discount=60)

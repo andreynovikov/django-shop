@@ -28,7 +28,7 @@ from shop.models import HealthCheck, ImportRun, Order, ShopUser, Stock, Supplier
 from shop.tasks import stocks
 from shop.tasks.admin import notify_alerts, notify_manager_telegram, notify_staff
 
-from .fixtures import add_marketplace_sites, add_product, mock_constance
+from .fixtures import add_product, mock_constance
 
 TOKEN = '123456:secret-token'
 
@@ -263,7 +263,6 @@ class NotifyAlertsTests(SimpleTestCase):
 
 class OrderNoticeTests(TestCase):
     def setUp(self):
-        add_marketplace_sites()  # saving a product put in an order looks them up
         self.user = ShopUser.objects.create(phone='+79161234567', email='buyer@shop.test')
         self.main_site = Site.objects.get_current()
 
@@ -383,7 +382,6 @@ class ImportFileTests(TransactionTestCase):
 
     def setUp(self):
         mock_constance(self)
-        add_marketplace_sites()
         self.supplier = Supplier.objects.create(code='S', code1c='001', name='Склад', order=1)
         self.stock = Stock.objects.create(product=add_product(1, article='a1'), supplier=self.supplier, quantity=3)
         self.directory = tempfile.TemporaryDirectory()

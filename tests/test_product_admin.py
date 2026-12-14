@@ -40,7 +40,6 @@ class ProductSaveTests(TestCase):
         The task reads the sites that save_related() sets after save_model(). Queued inside the admin's transaction,
         the worker could read the old ones, and its insert of the task's row waited for that transaction.
         """
-        add_marketplace_sites()  # integrations look them up when a product is saved
         product = add_product(1)
         with mock.patch.object(post_update_product, 'delay') as delay:
             with self.captureOnCommitCallbacks(execute=True):
@@ -50,7 +49,6 @@ class ProductSaveTests(TestCase):
             delay.assert_called_once_with(1, 'admin')
 
     def test_sites_are_those_whose_catalogs_have_its_categories(self):
-        add_marketplace_sites()
         add_storefront_key()  # the site's profile, whose root category add_catalog() sets
         site = Site.objects.get_current()
         catalog = add_catalog()

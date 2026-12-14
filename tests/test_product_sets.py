@@ -76,7 +76,6 @@ class CycleTests(TestCase):
         self.assertIn(f'nested deeper than {MAX_SET_DEPTH}', logs.output[0])
 
     def test_staff_can_take_apart_a_cycle_made_otherwise(self):
-        add_marketplace_sites()
         ProductSet.objects.create(declaration=self.machine, constituent=self.big)
         machine = Product.objects.get(pk=1)
         machine.num = -1  # as the product admin saves it, see ProductAdmin.save_model()
