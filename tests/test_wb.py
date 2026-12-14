@@ -6,6 +6,7 @@ on how to run.
 from datetime import UTC, datetime
 from unittest.mock import patch
 
+from django.contrib.admin.models import LogEntry
 from django.contrib.sites.models import Site
 from django.test import TestCase
 
@@ -49,6 +50,7 @@ class WildberriesTests(TestCase):
             manager_phones='+79990000002, +79990000001',
         )
         cls.user = ShopUser.objects.create(phone='0003')
+        ShopUser.objects.create(phone='000')  # the system user, under whom the marketplace's changes are recorded
         cls.product = add_product(1, article='machine', gtin='4603743187500', gtins=['4603743187517'])
         cls.product_link = ProductIntegration.objects.create(product=cls.product, integration=cls.integration, notify_stock=True)
 
@@ -79,7 +81,7 @@ class WildberriesTests(TestCase):
         add_product(2, gtin=self.product.gtin)
         self.expect_warehouses()
         self.market.expect(ORDERS, NEW_ORDERS, 'GET', {'orders': [main, detached]})
-        with self.assertLogs('wb', 'ERROR'):
+        with self.assertLogs('wb', 'WARNING'):
             self.assertEqual(self.run_task(tasks.get_integration_new_orders), 2)
 
         first = Order.objects.get(integration=self.integration, integration_number='555')
@@ -91,7 +93,7 @@ class WildberriesTests(TestCase):
         self.assertEqual((second.status, second.manager_comment, second.comment),
                          (Order.STATUS_DELIVERED_STORE, 'Другой склад', 'Комментарий'))
         self.assertEqual(second.items.get().product, self.product)
-        self.assertTrue(second.alert)
+        self.assertEqual(second.alert, 'Wildberries: не удалось добавить товары: 4603743187524')
 
         self.expect_warehouses()
         self.market.expect(ORDERS, NEW_ORDERS, 'GET', {'orders': [main, detached]})
@@ -143,38 +145,66 @@ class WildberriesTests(TestCase):
             self.run_task(tasks.get_integration_new_orders)
         self.assertFalse(Order.objects.exists())
 
-    def expect_status(self, status):
+    def expect_status(self, status, *order_ids):
+        order_ids = order_ids or (555,)
         self.market.expect(ORDERS, STATUSES, 'POST', {
-            'orders': [{'id': 555, 'supplierStatus': 'complete', 'wbStatus': status}],
-        }, body={'orders': [555]})
+            'orders': [{'id': order_id, 'supplierStatus': 'complete', 'wbStatus': status} for order_id in order_ids],
+        }, body={'orders': list(order_ids)})
 
-    def test_polls_open_orders_and_queues_completion_or_cancellation(self):
-        order = self.local_order(555)
-        self.local_order(556, status=Order.STATUS_DONE)
+    def test_applies_statuses_to_open_orders(self):
+        self.local_order(554, status=Order.STATUS_CANCELED)  # closed: not polled
         cases = (
-            (Order.STATUS_NEW, 'sold', {'status': Order.STATUS_DONE}),
-            (Order.STATUS_NEW, 'canceled_by_client', {'status': Order.STATUS_CANCELED}),
-            (Order.STATUS_COLLECTING, 'canceled_by_client', {'alert': 'canceled_by_client'}),
-            (Order.STATUS_COLLECTING, 'waiting', None),
+            (Order.STATUS_NEW, 'sold', Order.STATUS_DONE, '', 1),
+            (Order.STATUS_NEW, 'canceled_by_client', Order.STATUS_CANCELED, '', 1),
+            (Order.STATUS_COLLECTING, 'canceled_by_client', Order.STATUS_COLLECTING, tasks.WB_CANCELLATIONS['canceled_by_client'], 1),
+            (Order.STATUS_COLLECTING, 'ready_for_pickup', Order.STATUS_DELIVERED_STORE, '', 1),
+            (Order.STATUS_DELIVERED, 'ready_for_pickup', Order.STATUS_DELIVERED, '', 0),  # statuses only move forward
+            (Order.STATUS_COLLECTING, 'waiting', Order.STATUS_COLLECTING, '', 0),
         )
-        for local, remote, update in cases:
+        for number, (local, remote, status, alert, changed) in enumerate(cases, start=555):
             with self.subTest(local=local, remote=remote):
-                order.status = local
-                order.save(update_fields=['status'])
-                self.expect_status(remote)
-                with patch('integrations.wb.tasks.update_order.delay') as enqueue:
-                    self.assertEqual(self.run_task(tasks.get_integration_order_statuses), int(update is not None))
-                if update is None:
-                    enqueue.assert_not_called()
-                else:
-                    enqueue.assert_called_once_with(order.pk, update)
+                order = self.local_order(number, status=local)
+                self.expect_status(remote, number)
+                self.assertEqual(self.run_task(tasks.get_integration_order_statuses), changed)
+                order.refresh_from_db()
+                self.assertEqual((order.status, order.alert), (status, alert))
+                Order.objects.filter(pk=order.pk).update(status=Order.STATUS_DONE)  # out of the next cases' polls
 
-    def test_queues_arrival_for_the_documented_pickup_status(self):
+    def test_flags_a_cancellation_during_fulfillment_once_and_records_it(self):
         order = self.local_order(555, status=Order.STATUS_COLLECTING)
-        self.expect_status('ready_for_pickup')
-        with patch('integrations.wb.tasks.update_order.delay') as enqueue:
-            self.run_task(tasks.get_integration_order_statuses)
-        enqueue.assert_called_once_with(order.pk, {'status': Order.STATUS_DELIVERED_STORE})
+        order.alert = 'Ошибка при добавлении товара в заказ'
+        order.save(update_fields=['alert'])
+        reason = tasks.WB_CANCELLATIONS['canceled_by_client']
+        for changed in (1, 0):
+            self.expect_status('canceled_by_client')
+            self.assertEqual(self.run_task(tasks.get_integration_order_statuses), changed)
+        order.refresh_from_db()
+        self.assertEqual(order.alert.splitlines(), [reason, 'Ошибка при добавлении товара в заказ'])
+        self.assertEqual(order.delivery_info, reason)
+        entry = LogEntry.objects.get(object_id=str(order.pk))
+        self.assertEqual(entry.user.phone, '000')
+        self.assertIn('Wildberries', entry.change_message)
+
+        # an alert the manager cleared isn't raised again
+        order.alert = ''
+        order.save(update_fields=['alert'])
+        self.expect_status('canceled_by_client')
+        self.assertEqual(self.run_task(tasks.get_integration_order_statuses), 0)
+        order.refresh_from_db()
+        self.assertEqual(order.alert, '')
+
+    def test_polls_open_orders_in_batches_and_skips_numbers_that_are_no_ids(self):
+        Order.objects.bulk_create(
+            Order(user=self.user, site=self.integration.source_site, integration=self.integration, integration_number=str(number))
+            for number in range(1, 1002)
+        )
+        self.local_order('', status=Order.STATUS_COLLECTING)  # as an edit in the admin can leave it
+        self.local_order(1002, status=Order.STATUS_CANCELED)
+        self.expect_status('waiting', *range(1, 1001))
+        self.expect_status('waiting', 1001)
+        with self.assertLogs('wb', 'WARNING') as logs:
+            self.assertEqual(self.run_task(tasks.get_integration_order_statuses), 0)
+        self.assertIn("Order number '' of integration", logs.output[0])
 
     def expect_card_lookup(self, response, *, status=200):
         query = {'settings': {'filter': {'textSearch': self.product.gtin, 'withPhoto': -1}}}

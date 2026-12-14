@@ -1,0 +1,93 @@
+"""
+The order exchange that the marketplaces share (integrations/orders.py): an order is registered once and never
+without its items. The marketplaces' own tests (test_ozon.py, test_wb.py, test_ym.py) cover the rest through their
+tasks. See settings.py on how to run.
+"""
+import threading
+import time
+from unittest import mock
+
+from django.contrib.sites.models import Site
+from django.db import DatabaseError, connection, transaction
+from django.test import TestCase, TransactionTestCase
+
+from integrations.orders import OrderExchange
+from sewingworld.models import SiteProfile
+from shop.models import Basket, Integration, Order, OrderItem, ShopUser
+
+from .fixtures import add_marketplace_sites, add_product
+
+
+class ExchangeSetup:
+    def set_up_exchange(self):
+        add_marketplace_sites()
+        site = Site.objects.get(domain='wildberries.ru')
+        SiteProfile.objects.create(site=site)
+        self.integration = Integration.objects.create(
+            name='Wildberries', utm_source='wb', source_site=site,
+            target_site=Site.objects.get_current(), uses_api=True, enabled=True,
+        )
+        ShopUser.objects.create(phone='0003')
+        self.product = add_product(1, article='machine')
+        self.exchange = OrderExchange('Wildberries', 'Wildberries', user_phone='0003', logger='wb')
+
+    def lines(self):
+        return {self.product: (1, 0)}, []
+
+    def orders(self):
+        return Order.objects.filter(integration=self.integration, integration_number='555')
+
+
+class RegistrationTests(ExchangeSetup, TestCase):
+    def setUp(self):
+        self.set_up_exchange()
+
+    def test_an_order_that_fails_to_be_placed_leaves_nothing_and_is_placed_next_time(self):
+        with mock.patch.object(OrderItem, 'save', side_effect=DatabaseError('lost connection')), self.assertRaises(DatabaseError):
+            self.exchange.register(self.integration, 555, self.lines)
+        self.assertFalse(self.orders().exists())
+        self.assertFalse(Basket.objects.exists())
+
+        order = self.exchange.register(self.integration, 555, self.lines)
+        self.assertEqual(order.items.get().product, self.product)
+        self.assertIsNone(self.exchange.register(self.integration, '555', self.lines))
+        self.assertEqual(self.orders().count(), 1)
+
+
+class RegistrationRaceTests(ExchangeSetup, TransactionTestCase):
+    serialized_rollback = True  # the current Site from migrations, which an earlier TransactionTestCase flushes
+
+    def setUp(self):
+        self.set_up_exchange()
+
+    def waiting_for_a_lock(self):
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT pg_stat_clear_snapshot()')  # a transaction would see the activity of its start
+            cursor.execute("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")
+            return cursor.fetchone()[0] > 0
+
+    def test_an_overlapping_import_waits_and_finds_the_order(self):
+        # An import placing the order (a retry, or the import of other warehouses' orders) has not committed yet,
+        # when another one looks for it
+        result = {}
+
+        def other_import():
+            try:
+                result['order'] = self.exchange.register(self.integration, 555, self.lines)
+            except Exception as error:  # reported by the test's thread
+                result['error'] = error
+            finally:
+                connection.close()
+
+        other = threading.Thread(target=other_import)
+        with transaction.atomic():
+            self.assertIsNotNone(self.exchange.register(self.integration, 555, self.lines))
+            other.start()
+            deadline = time.monotonic() + 5
+            while other.is_alive() and not self.waiting_for_a_lock() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertTrue(other.is_alive(), f'The other import did not wait for the first one: {result}')
+        other.join(10)
+        self.assertFalse(other.is_alive())
+        self.assertEqual(result, {'order': None})
+        self.assertEqual(self.orders().count(), 1)
