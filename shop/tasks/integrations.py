@@ -31,6 +31,7 @@ from .workflow import update_order
 
 
 log = logging.getLogger('shop')
+TIMEOUT = 30  # seconds a call to another service may wait for its answer
 
 
 class DecimalEncoder(json.JSONEncoder):
@@ -41,6 +42,7 @@ class DecimalEncoder(json.JSONEncoder):
 
 
 @shared_task(name='shop.tasks.update_user_bonuses', bind=True, autoretry_for=(OSError, DatabaseError), retry_backoff=600, retry_jitter=False)
+@sensitive_variables()
 def update_user_bonuses(self):
     """
     Bonus balances of the customers from 1C's file on Yandex Disk, by phone (the card's barcode), creating accounts
@@ -55,8 +57,8 @@ def update_user_bonuses(self):
     }
     request = Request(url, None, headers)
     try:
-        response = urlopen(request)
-        result = json.loads(response.read().decode('utf-8'))
+        with urlopen(request, timeout=TIMEOUT) as response:
+            result = json.loads(response.read().decode('utf-8'))
         bonus_file = result.get('file', None)
         bonus_md5 = result.get('md5', None)
         if not bonus_file:
@@ -64,8 +66,8 @@ def update_user_bonuses(self):
             raise self.retry(countdown=3600, max_retries=4)  # 1 hour
         log.info('Getting file %s' % bonus_file)
         request = Request(bonus_file, None, headers)
-        response = urlopen(request)
-        result = response.read()
+        with urlopen(request, timeout=TIMEOUT) as response:
+            result = response.read()
         md5 = hashlib.md5(result).hexdigest()
         if md5 != bonus_md5:
             log.error('MD5 checksums differ')
@@ -114,6 +116,7 @@ def update_user_bonuses(self):
 
 
 @shared_task(name='shop.tasks.update_user_birthday_bonuses', bind=True, autoretry_for=(OSError, DatabaseError), retry_backoff=600, retry_jitter=False)
+@sensitive_variables()
 def update_user_birthday_bonuses(self):
     """ SMS about birthday bonuses to the phones in 1C's file on Yandex Disk. Retired with the bonus program. """
     # bonused_users = set(ShopUser.objects.filter(bonuses__gt=0).values_list('id', flat=True))
@@ -125,8 +128,8 @@ def update_user_birthday_bonuses(self):
     }
     request = Request(url, None, headers)
     try:
-        response = urlopen(request)
-        result = json.loads(response.read().decode('utf-8'))
+        with urlopen(request, timeout=TIMEOUT) as response:
+            result = json.loads(response.read().decode('utf-8'))
         bonus_file = result.get('file', None)
         bonus_md5 = result.get('md5', None)
         if not bonus_file:
@@ -134,8 +137,8 @@ def update_user_birthday_bonuses(self):
             raise self.retry(countdown=3600, max_retries=4)  # 1 hour
         log.info('Getting file %s' % bonus_file)
         request = Request(bonus_file, None, headers)
-        response = urlopen(request)
-        result = response.read()
+        with urlopen(request, timeout=TIMEOUT) as response:
+            result = response.read()
         md5 = hashlib.md5(result).hexdigest()
         if md5 != bonus_md5:
             log.error('MD5 checksums differ')
@@ -174,9 +177,8 @@ def update_user_birthday_bonuses(self):
 def update_cbrf_currencies(self):
     """ Sets the Central Bank's dollar rate on currency 998; saving it converts the prices of its products again """
     url = 'https://www.cbr-xml-daily.ru/daily_json.js'
-    request = Request(url)
-    response = urlopen(request)
-    result = json.loads(response.read().decode('utf-8'))
+    with urlopen(url, timeout=TIMEOUT) as response:
+        result = json.loads(response.read().decode('utf-8'))
     rate = result.get('Valute', {}).get('USD', {}).get('Value', None)
     if rate:
         usd_cbrf = Currency.objects.get(code=998)
@@ -229,57 +231,28 @@ def create_modulpos_order(self, order_id):
         'prepaid': order.paid,
         'inventPositions': items
     }
-    data_encoded = json.dumps(data, cls=DecimalEncoder).encode('utf-8')
-
     pos_terminal = order.courier.pos_terminal
-    seller = pos_terminal.seller
-    url = 'https://service.modulpos.ru/api/v2/retail-point/{}/order'.format(pos_terminal.id)
-    headers = {
-        'Authorization': 'Basic {token}'.format(token=base64.standard_b64encode('{}:{}'.format(seller.modulkassa_login, seller.modulkassa_password).encode('utf-8')).decode('utf-8')),
-        'Content-Type': 'application/json; charset=utf-8'
-    }
-    request = Request(url, data_encoded, headers, method='POST')
     try:
-        response = urlopen(request)
-        result = json.loads(response.read().decode('utf-8'))
-        order_id = result.get('id', '')
-        update_order.delay(order.pk, {'hidden_tracking_number': order_id})
-        return order_id
-    except HTTPError as e:
-        content = e.read()
-        error = json.loads(content.decode('utf-8'))
-        """
-        {
-            'errors': [
-                {
-                    'defaultMessage': 'Переданное значение не соответствует допустимому формату',
-                    'rejectedValue': '+375298882111',
-                    'code': 'Contact',
-                    'objectName': 'orderDto',
-                    'field': 'customerContact'
-                }
-            ],
-            'status': 400,
-            'error': 'Bad Request',
-            'path': '/v2/retail-point/c3b58ef5-5d26-482f-8f25-b92c33302e1f/order',
-            'message': "Validation failed for object='orderDto'. Error count: 1",
-            'timestamp': '2022-03-04T11:25:22+00:00'
-        }
-        """
-        log.error(error)
-        message = error.get('message', 'Неизвестная ошибка взаимодействия с МодульКасса')
-        update = {}
-        if message != 'object-already-exists':
-            update['status'] = Order.STATUS_PROBLEM
-        update_order.delay(order.pk, update, append={'manager_comment': message})
-        if message == 'object-already-exists':
-            return message
+        result = modulpos_request(pos_terminal, 'POST', f'v2/retail-point/{pos_terminal.id}/order', data)
+    except ModulPOSError as e:
+        # Such as HTTP 400 "Validation failed for object='orderDto'. Error count: 1" for a customerContact of another
+        # country; the order taken already is no error
+        log.error('ModulPOS refused order %s: HTTP %s %s', order.pk, e.status, e.message)
+        already = e.message == MODULPOS_ALREADY_EXISTS
+        update_order.delay(order.pk, {} if already else {'status': Order.STATUS_PROBLEM}, append={'manager_comment': e.message})
+        if already:
+            return e.message
         raise self.retry(countdown=60 * 10, max_retries=12, exc=e)  # 10 minutes
+    document_id = (result or {}).get('id', '')
+    update_order.delay(order.pk, {'hidden_tracking_number': document_id})
+    return document_id
 
 
 MODULPOS_API = 'https://service.modulpos.ru/api'
 # ModulPOS's answer to the removal of an order that its terminal doesn't have
 MODULPOS_NOT_FOUND = 'order-not-found'
+# and to an order that its terminal has already
+MODULPOS_ALREADY_EXISTS = 'object-already-exists'
 
 
 class ModulPOSError(Exception):
@@ -290,16 +263,19 @@ class ModulPOSError(Exception):
 
 
 @sensitive_variables()
-def modulpos_request(pos_terminal, method, path):
+def modulpos_request(pos_terminal, method, path, data=None):
     """
-    Sends a request to ModulPOS's API, path under MODULPOS_API, with the credentials of the terminal's seller, and
-    returns the JSON answer, None for an empty one. An error answer raises ModulPOSError.
+    Sends a request to ModulPOS's API, path under MODULPOS_API, with the credentials of the terminal's seller and the
+    data as JSON, and returns the JSON answer, None for an empty one. An error answer raises ModulPOSError; a lost
+    connection or a stall raises an OSError, which the tasks retry.
     """
     seller = pos_terminal.seller
     token = base64.standard_b64encode(f'{seller.modulkassa_login}:{seller.modulkassa_password}'.encode('utf-8')).decode('utf-8')
     headers = {'Authorization': f'Basic {token}', 'Content-Type': 'application/json; charset=utf-8'}
+    body = json.dumps(data, cls=DecimalEncoder).encode('utf-8') if data is not None else None
     try:
-        content = urlopen(Request(f'{MODULPOS_API}/{path}', None, headers, method=method)).read()
+        with urlopen(Request(f'{MODULPOS_API}/{path}', body, headers, method=method), timeout=TIMEOUT) as response:
+            content = response.read()
     except HTTPError as e:
         try:
             answer = json.loads(e.read().decode('utf-8'))

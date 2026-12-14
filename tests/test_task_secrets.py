@@ -4,24 +4,31 @@ codes, the SMS text (it carries the admin's login tokens) and the storefronts' r
 sewingworld/task_secrets.py. Tasks are published to the in-memory broker of the test settings and run as a worker runs
 them. See settings.py on how to run.
 """
+import base64
 import json
+import socket
 from io import StringIO
+from types import SimpleNamespace
 from unittest import mock
 
 from celery.app.trace import build_tracer
 from celery.signals import before_task_publish
 
 from django.core.management import CommandError, call_command
-from django.test import TestCase
+from django.contrib.sites.models import Site
+from django.test import TestCase, override_settings
 from django.utils.functional import SimpleLazyObject
 from django.views.debug import ExceptionReporter
 
 from django_celery_results.models import TaskResult
 from errors.models import ErrorTrace
 
+from integrations.unisender.unisender import Unisender
 from sewingworld.signals import create_task_result_on_publish
+from sewingworld.sms import send_sms
 from sewingworld.task_secrets import HIDDEN
-from shop.models import ShopUser
+from shop.models import Contractor, Courier, Order, PosTerminal, ShopUser
+from shop.tasks.integrations import create_modulpos_order, update_user_bonuses
 from shop.tasks.user_interaction import send_email_confirmation, send_message, send_password, send_phone_code
 from shop.tasks.workflow import revalidate_nextjs
 
@@ -150,6 +157,50 @@ class ReportTests(TestCase):
             exception = error
         frames = ExceptionReporter(None, type(exception), exception, exception.__traceback__).get_traceback_frames()
         self.assertIn('_setup', [frame['function'] for frame in frames])  # the lazy object's own frames are reported
+
+
+class OutboundCallTests(TestCase):
+    """
+    Calls to other services that fail on the way, as in a stall: the frames of urllib, http.client and urllib3 below
+    them hold what they send, the keys among it, and so do the frames of the functions that build the request
+    """
+    def setUp(self):
+        self.enterContext(mock.patch('socket.getaddrinfo', side_effect=socket.gaierror(-3, 'no network')))
+
+    def assertHidden(self, call, *secrets):
+        try:
+            call()
+        except OSError as error:  # reported here: assertRaises clears the frames' variables when it ends
+            frames = ExceptionReporter(None, type(error), error, error.__traceback__).get_traceback_frames()
+        else:
+            self.fail('The call went through')
+        frames = [frame for frame in frames if frame.get('filename') != __file__]  # this test's own hold the secrets
+        self.assertIn('create_connection', [frame.get('function') for frame in frames])  # the library's frames are reported
+        variables = repr([frame.get('vars') for frame in frames])
+        for secret in secrets:
+            self.assertNotIn(secret, variables)
+
+    @override_settings(SMSRU_KEY='smsru-secret')
+    def test_sms_key_and_text(self):
+        # As the order notifications send it, through no task that gets secrets
+        with mock.patch('sewingworld.sms.config', SimpleNamespace(sw_sms_provider='smsru')):
+            self.assertHidden(lambda: send_sms(PHONE, f'Код подтверждения: {CODE}'), 'smsru-secret', CODE)
+
+    def test_unisender_key(self):
+        self.assertHidden(lambda: Unisender(api_key='unisender-secret').run('sendEmail', {'email': 'buyer@example.com'}),
+                          'unisender-secret')
+
+    def test_modulpos_credentials(self):
+        seller = Contractor.objects.create(code='s', name='Продавец', modulkassa_login='login', modulkassa_password='modulpos-secret')
+        courier = Courier.objects.create(name='Курьер', pos_terminal=PosTerminal.objects.create(id='t1', seller=seller))
+        order = Order.objects.create(user=ShopUser.objects.create(phone=PHONE), site=Site.objects.get_current())
+        Order.objects.filter(pk=order.pk).update(courier=courier)
+        token = base64.standard_b64encode(b'login:modulpos-secret').decode()
+        self.assertHidden(lambda: create_modulpos_order.run(order.pk), 'modulpos-secret', token)
+
+    def test_disk_token_of_the_bonus_import(self):
+        with mock.patch('shop.tasks.integrations.config', SimpleNamespace(sw_bonuses_ydisk_token='disk-secret')):
+            self.assertHidden(lambda: update_user_bonuses.run(), 'disk-secret')
 
 
 class RerunTests(Published):

@@ -3,9 +3,11 @@ Yandex.Market (ym): orders polled and pushed by notifications, their statuses an
 the operations of the bundled API schemas in tests/data/marketplaces, so nothing reaches the marketplace. See
 settings.py on how to run.
 """
+import json
 import uuid
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
+from io import BytesIO
 from unittest.mock import patch
 
 from django.contrib.admin.models import LogEntry
@@ -476,6 +478,21 @@ class YandexMarketOrderTests(TestCase):
         self.assertIsNotNone(check.last_success_at)
         order.refresh_from_db()
         self.assertEqual(order.status, Order.STATUS_PROBLEM)
+
+    def test_label_data_of_an_order(self):
+        """ The operation is not in the bundled schema: Market's reply is given here """
+        order = self.local_order(status=Order.STATUS_COLLECTED)
+        reply = {'status': 'OK', 'result': {'orderId': 789, 'parcelBoxLabels': [{'fulfilmentId': 'F1', 'place': '1/1'}]}}
+        with patch('integrations.ym.tasks.urlopen', return_value=BytesIO(json.dumps(reply).encode())) as urlopen:
+            self.assertEqual(tasks.get_labels_data(order.pk), reply['result'])
+        request = urlopen.call_args.args[0]
+        self.assertEqual((request.get_method(), request.full_url),
+                         ('GET', 'https://api.partner.market.yandex.ru/v2/campaigns/123/orders/789/delivery/labels/data'))
+        self.assertEqual(request.get_header('Api-key'), 'test-api-key')
+        self.assertGreater(urlopen.call_args.kwargs['timeout'], 0)
+
+        with patch('integrations.ym.tasks.urlopen', side_effect=TimeoutError('timed out')), self.assertRaises(OSError):
+            tasks.get_labels_data(order.pk)  # the labels page shows it
 
     def send_stock(self):
         with patch('integrations.ym.tasks.datetime') as clock:
