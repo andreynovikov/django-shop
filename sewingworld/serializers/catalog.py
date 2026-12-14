@@ -4,6 +4,7 @@ from django.conf import settings
 from django.contrib.sites.models import Site
 from django.core.files.storage import default_storage
 from django.db.models import Prefetch
+from django.utils.html import format_html
 
 from rest_framework import serializers
 from rest_framework.exceptions import NotFound
@@ -403,10 +404,8 @@ class ProductSerializer(NonNullModelSerializer):
         filepath = 'images/{manufacturer}/stitches/{code}_stitches.jpg'.format(manufacturer=obj.manufacturer.code, code=obj.code)
         if default_storage.exists(filepath):
             request = self.context.get('request')
-            img = '<div><img class="img-fluid" src="{src}" alt="Строчки швейной машины {title}" /></div>'.format(
-                src=versioned_url(request.build_absolute_uri(settings.MEDIA_URL + filepath), filepath),
-                title=obj.title
-            )
+            img = format_html('<div><img class="img-fluid" src="{}" alt="Строчки швейной машины {}" /></div>',
+                              versioned_url(request.build_absolute_uri(settings.MEDIA_URL + filepath), filepath), obj.title)
             if obj.stitches:
                 return obj.stitches + img
             else:

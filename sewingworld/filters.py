@@ -124,16 +124,31 @@ class ProductFilterSet(filters.FilterSet):
         model = Product
         fields = BOOLEAN_FIELDS
 
+    @staticmethod
+    def stock_last(data):
+        """ The parameters as given, instock last: it counts the reset stock of what the others find, see filter_instock() """
+        return sorted(data.items(), key=lambda item: item[0] == 'instock')
+
+    def filter_queryset(self, queryset):
+        for name, value in self.stock_last(self.form.cleaned_data):
+            queryset = self.filters[name].filter(queryset, value)
+        return queryset
+
     def search(self, queryset, name, value):
         query = SearchQuery(value, config='russian')
         rank = SearchRank(F('fts_vector'), query, weights=[0.1, 0.2, 0.4, 1.0])
         return queryset.annotate(rank=rank).filter(fts_vector=query, rank__gte=0.001).order_by('-enabled', '-rank')
 
     def filter_instock(self, queryset, name, value):
-        # products whose stock is reset (num < 0, after an order or an import) are counted first, or they would match
-        # neither value
-        Product.count_reset_stocks(queryset)
-        return queryset.filter(num__gt=0) if value > 0 else queryset.filter(num=0)
+        """
+        Products whose stock is reset (num < 0, after an order or an import) match neither value until counted. They
+        are counted here, those that the other parameters find, and not saved: count_stocks() and check_stock() save
+        them. A list that saved them made the first requests after an import slow.
+        """
+        in_stock = value > 0
+        reset = set(queryset.filter(num__lt=0).order_by().values_list('pk', flat=True))
+        counted = [pk for pk, stock in Product.get_stocks(reset).items() if (int(stock) > 0) == in_stock] if reset else []
+        return queryset.filter((Q(num__gt=0) if in_stock else Q(num=0)) | Q(pk__in=counted))
 
     def filter_in_categories(self, queryset, name, value):
         # categories asked for, even inactive ones, and their active descendants; unknown ones find no products
@@ -167,7 +182,7 @@ class ProductFilterSet(filters.FilterSet):
             return None
 
         products = self.queryset.all()
-        for name, value in data.items():
+        for name, value in self.stock_last(data):
             if name not in names:
                 products = self.filters[name].filter(products, value)
         return {name: FACETS.get(name, BOOLEAN_FACET).values(name, self.facet_products(name, products)) for name in names}

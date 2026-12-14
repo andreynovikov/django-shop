@@ -23,6 +23,9 @@ tests check this API's schema.
   strings; `text` with `ta` keeps relevance order, and empty `ordering=` must not discard it.
 - `price` is list price, `cost` includes site discounts. Keep `Product.site_cost()` and SQL `Product.with_site_cost()`
   consistent for filtering, facets and ordering; keep `price` compatibility and price bounds in sitemap/XML feeds.
+- `instock` is applied after the other parameters (`ProductFilterSet.filter_queryset()`, facets too) and counts the reset
+  stock (`num < 0`) of what they find without saving it; `count_stocks()` and `check_stock()` save it. Counted first and
+  saved, it wrote every reset product of the site, which made the first lists after an import take seconds.
 - `Category.filters` selects visible filters. Their metadata: `id`, `label`, `unit`, `choices`,
   `attrs.step/min_value/max_value`, `class`, `widget`. Preserve the strings `NullBooleanField`, `ChoiceField`,
   `MultipleChoiceField`, `ShopRangeWidget` and `ShopSliderWidget`, though the Django widgets are gone. Facets reflect

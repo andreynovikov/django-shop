@@ -1,9 +1,13 @@
 """
 The catalog: categories, product kinds and products. See settings.py on how to run.
 """
+import os
+import tempfile
+from unittest import mock
+
 from django.contrib.sites.models import Site
 from django.db.models import F
-from django.test import TestCase
+from django.test import TestCase, override_settings
 
 from shop.models import Category, Favorites, Manufacturer, Order, OrderItem, Product, ProductImage, ProductKind, ProductPrice, ProductRelation, \
     ProductSet, SalesAction, ShopUser, Stock, Store, Supplier
@@ -191,12 +195,28 @@ class ProductListTests(Base):
         return sorted(product['id'] for product in response.json()['results'])
 
     def test_instock_counts_reset_stock(self):
+        """ Reset stock (num < 0) is counted for the filter and not saved: count_stocks() saves it """
         supplier = Supplier.objects.create(code='s1', code1c='s1', name='Склад', order=1, count_in_stock=Supplier.COUNT_STOCK)
         Stock.objects.create(product=add_product(10, num=-1, sites=[self.site]), supplier=supplier, quantity=2)
         add_product(11, num=-1, sites=[self.site])
-        self.assertEqual(self.ids(instock=1), [1, 10])
-        self.assertEqual(self.ids(instock=0), [2, 11])
-        self.assertEqual(dict(Product.objects.filter(pk__in=(10, 11)).values_list('pk', 'num')), {10: 2, 11: 0})
+        # without instock among the fields, as the list counts and saves the stock that it shows
+        self.assertEqual(self.ids(instock=1, fields='id'), [1, 10])
+        self.assertEqual(self.ids(instock=0, fields='id'), [2, 11])
+        self.assertEqual(dict(Product.objects.filter(pk__in=(10, 11)).values_list('pk', 'num')), {10: -1, 11: -1})
+
+    def test_instock_counts_only_what_the_other_parameters_find(self):
+        add_product(10, num=-1, sites=[self.site], categories=[self.janome])
+        add_product(11, num=-1, sites=[self.site], categories=[self.machines])
+        counted = []
+        get_stocks = Product.get_stocks.__func__
+
+        def counting(cls, ids, *args, **kwargs):
+            counted.append(set(ids))
+            return get_stocks(cls, ids, *args, **kwargs)
+
+        with mock.patch.object(Product, 'get_stocks', classmethod(counting)):
+            self.assertEqual(self.ids(categories=self.janome.pk, instock=0, fields='id'), [10])
+        self.assertEqual(counted, [{10}])
 
     def test_products_of_the_site_in_pages(self):
         self.assertEqual(self.ids(), [1, 2])
@@ -537,6 +557,17 @@ class ProductTests(Base):
     def test_outside_the_sites_catalog_is_not_found(self):
         self.assertEqual(self.get('products/2/').status_code, 404)
         self.assertEqual(self.get('products/999/').status_code, 404)
+
+    def test_title_in_the_stitches_image_is_escaped(self):
+        media = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(override_settings(MEDIA_ROOT=media))
+        os.makedirs(os.path.join(media, 'images/test/stitches'))
+        with open(os.path.join(media, 'images/test/stitches/p1_stitches.jpg'), 'wb') as file:
+            file.write(b'stitches')
+        Product.objects.filter(pk=1).update(title='Janome "Sew" <Mini>', stitches='<p>Строчки</p>')
+        stitches = self.get('products/1/').json()['stitches']
+        self.assertTrue(stitches.startswith('<p>Строчки</p><div><img class="img-fluid" src="http://testserver/media/'), stitches)
+        self.assertIn('alt="Строчки швейной машины Janome &quot;Sew&quot; &lt;Mini&gt;"', stitches)
 
     def test_by_code(self):
         self.assertEqual(self.get('products/p1/bycode/').json()['id'], 1)
