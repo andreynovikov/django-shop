@@ -450,17 +450,39 @@ class OrderMailTests(TestCase):
             self.assertEqual(later.call_count, 2)
         self.assertEqual(len(mail.outbox), 0)
 
+    def notify(self, task, order):
+        """ The task on the order, and the run of its mail that it queues as a worker would take it """
+        with mock.patch.object(task, 'apply_async', side_effect=lambda args, kwargs: task.apply(args, kwargs)):
+            return task.apply((order.id,))
+
     def test_status_mail_to_confirmed_address(self):
         order = self.order(delivery=Order.DELIVERY_TRANSPORT)
-        user_interaction.notify_user_order_collected(order.id)
-        user_interaction.notify_user_order_delivered(order.id)
+        self.notify(user_interaction.notify_user_order_collected, order)
+        self.notify(user_interaction.notify_user_order_delivered, order)
         self.assertEqual([message.to for message in mail.outbox], [[EMAIL], [EMAIL]])
+
+    def test_a_mail_failure_repeats_the_mail_not_the_sms(self):
+        order = self.order(delivery=Order.DELIVERY_TRANSPORT)
+        for task in (user_interaction.notify_user_order_collected, user_interaction.notify_user_order_delivered):
+            with self.subTest(task.name):
+                self.sms.reset_mock()
+                with mock.patch('shop.tasks.user_interaction.send_mail', side_effect=OSError('SMTP down')) as send:
+                    self.notify(task, order)  # applied, its retries run at once
+                self.assertGreater(send.call_count, 1)
+                self.sms.assert_called_once()
+
+    def test_no_mail_to_send_queues_none(self):
+        order = self.order(email='')
+        with mock.patch.object(user_interaction.notify_user_order_collected, 'apply_async') as later:
+            user_interaction.notify_user_order_collected(order.id)
+        self.sms.assert_called_once()
+        later.assert_not_called()
 
     def test_links_lead_to_the_storefront_of_the_order(self):
         other = Site.objects.create(domain='janome.example', name='Janome')
         SiteProfile.objects.create(site=other, title='Janome', frontend_key='other-key')
         order = self.order(site=other)
-        user_interaction.notify_user_order_collected(order.id)
+        self.notify(user_interaction.notify_user_order_collected, order)
         self.assertIn(f'https://janome.example/user/orders/{order.id}/', self.sms.call_args.args[1])
         self.assertIn(f'https://janome.example/user/orders/{order.id}/', mail.outbox[0].body)
         self.assertIn('"Janome"', mail.outbox[0].body)

@@ -80,6 +80,15 @@ def postpone_mail(task, order, since):
     return True
 
 
+def mail_apart(task, order):
+    """
+    Queues the mail of an order's status as a run of the task of its own, after the task sent the SMS: a run with since
+    sends no SMS, so a failure of the mail, which the task retries, doesn't repeat the SMS
+    """
+    if order.email:
+        task.apply_async((order.id,), {'since': timezone.now().isoformat()})
+
+
 @shared_task(name='shop.tasks.send_message', autoretry_for=(Exception,), default_retry_delay=60, retry_backoff=True)
 def send_message(phone, message):
     return send_sms(phone, message)
@@ -171,9 +180,11 @@ def notify_user_order_collected(order_id, since=None):
     if order is None:
         return None
     site = order.storefront
-    if since is None:  # not again when the mail was postponed
-        send_sms(order.phone, "Заказ №%s собран и ожидает оплаты. Перейдите по ссылке, чтобы оплатить заказ: https://%s/user/orders/%s/"
-                              % (order_id, site.domain, order_id))
+    if since is None:  # the SMS, once; the mail follows apart
+        sent = send_sms(order.phone, "Заказ №%s собран и ожидает оплаты. Перейдите по ссылке, чтобы оплатить заказ: https://%s/user/orders/%s/"
+                                     % (order_id, site.domain, order_id))
+        mail_apart(notify_user_order_collected, order)
+        return sent
 
     email = confirmed_email(order)
     if email is None:
@@ -214,12 +225,14 @@ def notify_user_order_delivered(order_id, since=None):
     order = existing_order(order_id)
     if order is None:
         return None
-    if since is None:  # not again when the mail was postponed
+    if since is None:  # the SMS, once; the mail follows apart
         if order.delivery == Order.DELIVERY_PICKPOINT:
             title = 'PickPoint'
         else:
             title = 'ТК'
-        send_sms(order.phone, "Заказ №%s доставлен в %s: %s" % (order_id, title, order.delivery_info))
+        sent = send_sms(order.phone, "Заказ №%s доставлен в %s: %s" % (order_id, title, order.delivery_info))
+        mail_apart(notify_user_order_delivered, order)
+        return sent
 
     email = confirmed_email(order)
     if email is None:
