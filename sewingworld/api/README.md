@@ -37,7 +37,9 @@ tests check this API's schema.
   build their baskets directly, without it.
 - On a wholesale site a pack-only product goes into baskets in whole packs (`Product.whole_packs()`), and a basket
   item's product tells its `pack` (`Product.pack()`), which the storefronts' cart steps by. A cart that rounds by
-  another rule resends its own quantity after every refetch.
+  another rule resends its own quantity after every refetch. The product list tells `pack` too, and `pack_instock`,
+  whether a whole pack is in stock (any stock for a product sold singly): a card offers a product only then, as
+  `instock` stops at 10 and a pack may be larger. It tells no more of the stock than that.
 - Checkout also refuses parts of packs, which an item holds from before its product was sold in packs or its pack
   grew. It returns its refusals as responses: an exception inside its `try` becomes `ORDER_FAILED`, a 500 with an
   idempotency key, which the storefront retries.

@@ -209,6 +209,24 @@ class ProductListTests(Base):
         [product] = self.get('products/', id=1).json()['results']
         self.assertEqual((product['price'], product['cost'], product['instock']), (20000, 20000, 5))
 
+    def test_pack_and_whether_one_is_in_stock(self):
+        """ A wholesale site sells a pack-only product in whole packs: how many, and whether a whole pack is in stock """
+        add_product(4, num=12, ws_pack_only=True, pack_factor=25, sites=[self.site])
+        add_product(5, num=30, ws_pack_only=True, pack_factor=25, sites=[self.site])
+        add_product(6, num=3, ws_pack_only=True, pack_factor=0, sites=[self.site])
+
+        def packs():
+            entries = {product['id']: (product['instock'], product['pack'], product['pack_instock'])
+                       for product in self.get('products/', id=[2, 4, 5, 6]).json()['results']}
+            self.assertEqual(self.get('products/4/info/').json()['pack_instock'], entries[4][2])
+            return entries
+
+        # a retail site sells them singly
+        self.assertEqual(packs(), {2: (0, 1, False), 4: (10, 1, True), 5: (10, 1, True), 6: (3, 1, True)})
+        # whatever the pack, the stock stops at 10
+        SiteProfile.objects.filter(site=self.site).update(wholesale=True)
+        self.assertEqual(packs(), {2: (0, 1, False), 4: (10, 25, False), 5: (10, 25, True), 6: (3, 1, True)})
+
     def test_chosen_fields(self):
         self.assertEqual(self.get('products/', id=1, fields='id,title').json()['results'], [{'id': 1, 'title': 'Janome 1225s'}])
         self.assertEqual(self.get('products/', id=1, fields='code,descr,unknown').json()['results'], [{'code': 'p1'}])
