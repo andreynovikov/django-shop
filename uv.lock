@@ -502,16 +502,16 @@ wheels = [
 
 [[package]]
 name = "django-import-export"
-version = "4.4.6"
+version = "4.4.7"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "diff-match-patch" },
     { name = "django" },
     { name = "tablib" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ae/be/925c17cf9aab449c9f6eb798c9710e398a78a763d862c44367fd65f51a6f/django_import_export-4.4.6.tar.gz", hash = "sha256:b56c22bab6ff192a4cb788492ff15deb0163a603fb19ad2bd7ec9b182b26520e", size = 2261770, upload-time = "2026-11-19T18:12:50.109Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/86/20/b0ac9b2bc6c694db888d4117c83c8a66873e154debd5183520618c914f3d/django_import_export-4.4.7.tar.gz", hash = "sha256:529c4d886c62946da2ff8a7cf5e925c05f91f5ea6b7b1b5a476f3cb0e359edcb", size = 2266517, upload-time = "2026-12-09T17:07:43.416Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/4f/45/9ed19ba3d5be2ae93c518db7a9682df3944f66836cf85c24c81f2589001f/django_import_export-4.4.6-py3-none-any.whl", hash = "sha256:cd847cb7db0cb76dcd5d129263b9a8630062c2f7d849183a7303ee1e1e0f9ab4", size = 162200, upload-time = "2026-11-19T18:12:48.212Z" },
+    { url = "https://files.pythonhosted.org/packages/19/ee/b87ca09c859275996328e7bdcaab00a7ff8e672c3952063e34395d15a8c1/django_import_export-4.4.7-py3-none-any.whl", hash = "sha256:c034cb46086a1ae9446489d59c14d7fd92d24b7492e5ca81b39903e04fb09bc4", size = 163291, upload-time = "2026-12-09T17:07:41.714Z" },
 ]
 
 [package.optional-dependencies]
@@ -601,14 +601,14 @@ wheels = [
 
 [[package]]
 name = "django-otp"
-version = "1.7.5"
+version = "1.8.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "django" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d0/e9/db4349d7a866e6d5153b31fa740b17f5893723715edf7d1673615d9f462c/django_otp-1.7.5.tar.gz", hash = "sha256:7f554d21dcd035550c3b8e3f154b1f422fee71fdc75c8a3bf96e42a2ea6dafcc", size = 79637, upload-time = "2026-10-16T14:48:48.98Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d5/34/8ec9d133837f37021c4f6ec6b45e8256694031c3d544d31bbf4fed56b8c3/django_otp-1.8.1.tar.gz", hash = "sha256:284cd8cc79a05cbcf7fc38cef93414d824a9422c88381e15f227afa94382554c", size = 80768, upload-time = "2026-12-10T16:55:36.728Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a3/bc/bda771669006e7e112bed31a330636ff0b3c3407b053c10c492368c35f6f/django_otp-1.7.5-py3-none-any.whl", hash = "sha256:475d4111e07d61616996f098d08d29884da6397273a11f53c1b8e8c75d27e1dc", size = 73805, upload-time = "2026-10-16T14:48:47.793Z" },
+    { url = "https://files.pythonhosted.org/packages/7f/0a/6c1a178cff0972c8efd762887cc0f854585648b3e17a94eca5610ab36a25/django_otp-1.8.1-py3-none-any.whl", hash = "sha256:983f1417df45bca6d3003ded6ecfe9b5d87b34dd09d1393aa4ce79acb476b03b", size = 73939, upload-time = "2026-12-10T16:55:38.294Z" },
 ]
 
 [[package]]
@@ -741,14 +741,14 @@ requires-dist = [
     { name = "django-datetime-widget", specifier = ">=0.9.3" },
     { name = "django-environ", specifier = ">=0.14.0" },
     { name = "django-filter", specifier = ">=26.2" },
-    { name = "django-import-export", extras = ["ods", "xlsx"], specifier = ">=4.4.6" },
+    { name = "django-import-export", extras = ["ods", "xlsx"], specifier = ">=4.4.7" },
     { name = "django-loginas", specifier = ">=0.3.14" },
     { name = "django-mass-edit", specifier = ">=3.5.0" },
     { name = "django-mflf", specifier = ">=1.0.0" },
     { name = "django-model-utils", specifier = ">=5.0.0" },
     { name = "django-more-admin-filters", git = "https://github.com/andreynovikov/django-more-admin-filters?branch=simple-list-filter" },
     { name = "django-mptt", specifier = ">=0.22.0" },
-    { name = "django-otp", specifier = ">=1.7.5" },
+    { name = "django-otp", specifier = ">=1.8.1" },
     { name = "django-prometheus", specifier = ">=2.5.0" },
     { name = "django-rated-reviews", extras = ["api"], specifier = ">=2.1.0" },
     { name = "django-server-errors", specifier = ">=1.0.0" },
