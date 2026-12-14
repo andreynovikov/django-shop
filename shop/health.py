@@ -238,6 +238,14 @@ class IntegrationFailure(Exception):
         self.body = body
 
 
+def retryable(status):
+    """
+    Whether an API's error reply with the HTTP status may go well later: a timeout, a rate limit (Yandex's 420 among
+    them) or a server error. A marketplace's request raises an OSError for it, which the tasks retry, whatever the body.
+    """
+    return status in (408, 420, 429) or status >= 500
+
+
 def read_body(error):
     """ The text of an HTTPError's reply, empty once read """
     try:

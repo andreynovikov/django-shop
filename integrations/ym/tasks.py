@@ -30,7 +30,7 @@ from celery import shared_task
 from integrations.orders import RETRYABLE_ERRORS, OrderExchange, advance, cancellation, find_product, positive_id
 from sewingworld.lock import Lock
 
-from shop.health import IntegrationFailure, monitor, read_body
+from shop.health import IntegrationFailure, monitor, read_body, retryable
 from shop.models import Integration, Order, Product, ProductIntegration
 
 logger = logging.getLogger('ym')
@@ -51,6 +51,7 @@ class PackingFailure(TaskFailure):
 
 
 MARKET_URL = 'https://api.partner.market.yandex.ru'
+STOCK_REQUEST_LIMIT = 2000  # SKUs in a request of the stocks, the schema's maxItems
 ORDER_SYNC_LOCK = 'ym.get_integration_orders'
 READY_TO_SHIP = ('PROCESSING', 'READY_TO_SHIP')
 AWAITING_PACKING = ('PROCESSING', 'STARTED')
@@ -117,7 +118,7 @@ def _market_request(integration, method, path, data=None, params=None):
         # The message goes into orders' delivery_info, the reply's body only into the integration's health.
         # MarketUnavailable is an OSError, which the tasks retry; TaskFailure fails them.
         message = f'Яндекс Маркет вернул HTTP {status} для {method} {path}'
-        if status in (408, 420, 429) or status >= 500:
+        if retryable(status):
             raise MarketUnavailable(message, status=status, body=body) from None
         raise TaskFailure(message, status=status, body=body) from None
     except (json.JSONDecodeError, UnicodeDecodeError):
@@ -556,9 +557,9 @@ def notify_marked_stocks(self):
     for integration in Integration.objects.filter(settings__has_key='ym_campaign', enabled=True):
         products = ProductIntegration.objects.order_by().filter(integration=integration, notify_stock=True)
         products = list(products.values_list('product_id', flat=True).distinct())
-        if products:
-            notify_product_stocks.s(products, integration.utm_source, target_site_id=integration.target_site_id).apply_async()
-            total += len(products)
+        for chunk in batched(products, STOCK_REQUEST_LIMIT):
+            notify_product_stocks.s(chunk, integration.utm_source, target_site_id=integration.target_site_id).apply_async()
+        total += len(products)
     return total
 
 

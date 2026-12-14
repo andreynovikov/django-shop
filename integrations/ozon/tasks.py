@@ -15,6 +15,7 @@ import logging
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from functools import partial
+from itertools import batched
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -29,7 +30,7 @@ from celery import shared_task
 from constance import config
 
 from integrations.orders import RETRYABLE_ERRORS, OrderExchange, advance, cancellation, cancelled, find_product
-from shop.health import IntegrationFailure, monitor, read_body
+from shop.health import IntegrationFailure, monitor, read_body, retryable
 from shop.models import Integration, Order, Product, ProductIntegration
 from shop.tasks.common import get_default_site
 
@@ -43,6 +44,7 @@ class TaskFailure(IntegrationFailure):
 
 
 OZON_API = 'https://api-seller.ozon.ru'
+STOCK_REQUEST_LIMIT = 100  # pairs of offer and warehouse in a request of the stocks, as Ozon documents it
 
 
 FBS_IMPORT_STATUSES = (
@@ -74,7 +76,7 @@ def _ozon_request(integration, endpoint, data):
     except HTTPError as error:
         # An HTTPError is an OSError, which the tasks retry; the 404 of a single posting is left to the caller.
         # Other errors fail the task with Ozon's message, and the integration's health keeps the whole reply.
-        if error.code == 429 or error.code >= 500 or (error.code == 404 and endpoint == '/v3/posting/fbs/get'):
+        if retryable(error.code) or (error.code == 404 and endpoint == '/v3/posting/fbs/get'):
             raise
         body = read_body(error)
         logger.error('Ozon request to %s failed with HTTP %s for integration %s: %s', endpoint, error.code, integration.pk, body)
@@ -266,17 +268,19 @@ def notify_product_stocks(self, products, account, target_site_id=None):
     # offer and warehouse goes once: of a repeated pair Ozon updates one row and answers the others not updated, with
     # no error. A pair that repeats with another stock (a warehouse listed twice in the settings, once as express, or
     # products sharing an article) goes not at all and is the integration's failure.
+    warehouses = integration.settings.get('warehouses', [])
     for product in products:
+        # The products that don't fit in the request keep notify_stock for the next run
+        if stocks and len(stocks) + len(warehouses) > STOCK_REQUEST_LIMIT:
+            break
         stock = max(0, min(20, int(counted[product.pk])))
         express_stock = max(0, min(20, int(counted_express[product.pk])))
-        for warehouse in integration.settings.get('warehouses', []):
+        for warehouse in warehouses:
             warehouse_stock = express_stock if warehouse.get('is_express', False) else stock
             pair = (product.article, warehouse.get('id', 0))
             if stocks.setdefault(pair, warehouse_stock) != warehouse_stock:
                 conflicts.setdefault(pair, {stocks[pair]}).add(warehouse_stock)
         sent.append(product)
-        if len(stocks) > 99:
-            break
 
     data = {'stocks': [{'offer_id': offer_id, 'stock': stock, 'warehouse_id': warehouse_id}
                        for (offer_id, warehouse_id), stock in stocks.items() if (offer_id, warehouse_id) not in conflicts]}
@@ -364,11 +368,13 @@ def mail_detached_products(integration_id, rows):
 
 @shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, retry_backoff=300, retry_jitter=False)
 def notify_marked_stocks(self):
+    """ Sends the stock of the products marked in each Ozon integration, in chunks that fill a request each """
     total = 0
     for integration in Integration.objects.filter(source_site__domain='ozon.ru', enabled=True):
         products = ProductIntegration.objects.order_by().filter(integration=integration, notify_stock=True)
         products = list(products.values_list('product_id', flat=True).distinct())
-        if products:
-            notify_product_stocks.s(products, integration.utm_source, target_site_id=integration.target_site_id).apply_async()
-            total += len(products)
+        size = max(1, STOCK_REQUEST_LIMIT // max(1, len(integration.settings.get('warehouses', []))))
+        for chunk in batched(products, size):
+            notify_product_stocks.s(chunk, integration.utm_source, target_site_id=integration.target_site_id).apply_async()
+        total += len(products)
     return total
