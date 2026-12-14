@@ -835,6 +835,30 @@ class IntegrationNumberTests(Base):
         order.refresh_from_db()
         self.assertEqual((order.integration_number, order.delivery_tracking_number), ('790', 'TRACK1'))
 
+    def test_a_number_the_integration_has_is_refused(self):
+        other = Integration.objects.create(name='Другая', utm_source='other', source_site=self.site, target_site=self.site)
+        for integration in (self.market, other):  # the form of the other has no integration field
+            with self.subTest(integration=integration.utm_source):
+                taken = self.order(integration=integration, integration_number='789')
+                order = self.order(integration=integration, integration_number='790')
+                _, _, data = self.open(order)
+                response = self.admin.change_view(self.request({**data, '_continue': 'yes', 'integration_number': ['789']}), str(order.pk))
+                self.assertEqual(response.status_code, 200)
+                errors = response.context_data['adminform'].form.errors
+                self.assertEqual(errors, {'integration_number': [f'Этот номер в интеграции {integration.name} уже у заказа {taken.pk}.']})
+                order.refresh_from_db()
+                self.assertEqual(order.integration_number, '790')
+                taken.delete()
+
+        # a number of another integration is free
+        self.order(integration=other, integration_number='789')
+        order = self.order(integration=self.market, integration_number='791')
+        _, _, data = self.open(order)
+        response = self.admin.change_view(self.request({**data, '_continue': 'yes', 'integration_number': ['789']}), str(order.pk))
+        self.assertEqual(response.status_code, 302)
+        order.refresh_from_db()
+        self.assertEqual(order.integration_number, '789')
+
     def test_empty_number_or_one_of_an_integration_without_an_api_is_not_locked(self):
         other = Integration.objects.create(name='Другая', utm_source='other', source_site=self.site, target_site=self.site)
         for order in (self.order(integration=self.market), self.order(integration=other, integration_number='789')):

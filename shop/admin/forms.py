@@ -491,6 +491,15 @@ class OrderAdminForm(ChangedFieldsFormMixin, forms.ModelForm):
         # OrderAdmin.change_view() sets it when the page doesn't hold the lock on the order (shop/order_lock.py)
         if self.lock_error:
             raise forms.ValidationError(self.lock_error)
+        # The form checks the model's constraint only when it has both fields, and an order of an integration without
+        # an API has no integration field; the field's error also skips the model's check, not to say it twice
+        if {'integration', 'integration_number'} & set(self.changed_data):
+            integration, number = (cleaned_data.get(name) if name in self.fields else getattr(self.instance, name)
+                                   for name in ('integration', 'integration_number'))
+            other = (Order.objects.filter(integration=integration, integration_number=number).exclude(pk=self.instance.pk)
+                     .values_list('pk', flat=True).first() if integration and number else None)
+            if other is not None:
+                self.add_error('integration_number', f'Этот номер в интеграции {integration} уже у заказа {other}.')
         return cleaned_data
 
     class Meta:
