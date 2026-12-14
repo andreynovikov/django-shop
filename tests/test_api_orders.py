@@ -12,7 +12,7 @@ from unittest import mock
 from django.contrib.admin.models import LogEntry
 from django.contrib.auth.models import Group, Permission
 from django.contrib.sites.models import Site
-from django.db import connection, transaction
+from django.db import connection
 from django.test import TestCase, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
@@ -1315,8 +1315,43 @@ class SerialTests(Base):
     def test_registered_once(self):
         self.register('SN8')
         other = signed_in(ShopUser.objects.create(phone='+79160000000'))
-        # Serial.register() relies on autocommit to go on after the failed insert, the test runs in a transaction
-        with transaction.atomic():
-            response = self.register('SN8', client=other)
-        self.assertEqual(response.status_code, 400)
+        for number in ('SN8', ' sn8 '):
+            with self.subTest(number=number):
+                self.assertEqual(self.register(number, client=other).status_code, 400)
         self.assertEqual(Serial.objects.get().user, self.user)
+
+    def fbo_sale(self, number):
+        """ A machine with the serial number sold on a marketplace's own warehouse, as staff record it """
+        seller = ShopUser.objects.create(phone='+74950000000')
+        order = Order.objects.create(user=seller, name='Озон FBO', site=self.site, status=Order.STATUS_FINISHED)
+        order.items.create(product=self.machine, product_price=20000, serial_number=number)
+        return order
+
+    def test_an_fbo_sale_is_copied_to_the_customer_once(self):
+        sale = self.fbo_sale('FBO1')
+        with mock.patch('shop.models.serial.current_app.send_task') as send_task:
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.register(' FBO1 ')
+            self.assertEqual(response.status_code, 201)
+            self.assertEqual(self.register('fbo1').status_code, 400)
+        copy = Order.objects.get(user=self.user)
+        self.assertEqual((copy.status, copy.items.get().serial_number), (Order.STATUS_DONE, 'FBO1'))
+        self.assertEqual(Serial.objects.get().number, 'FBO1')  # stripped
+        send_task.assert_called_once_with('shop.tasks.update_order', (sale.pk, {}),
+                                          {'append': {'manager_comment': f'Товар с серийным номером FBO1 перенесён в заказ №{copy.pk}'}})
+
+    def test_a_submit_that_loses_the_race_leaves_no_copy_of_the_order(self):
+        self.fbo_sale('FBO2')
+        card = Serial._card.__func__
+
+        def racing(cls, sn, user, item):
+            made = card(cls, sn, user, item)
+            Serial.objects.create(number=sn, user=user)  # the other submit, saved first
+            return made
+
+        with mock.patch.object(Serial, '_card', classmethod(racing)), \
+                mock.patch('shop.models.serial.current_app.send_task') as send_task, \
+                self.captureOnCommitCallbacks(execute=True):
+            self.assertIsNone(Serial.register('FBO2', self.user))
+        self.assertFalse(Order.objects.filter(user=self.user).exists())
+        send_task.assert_not_called()
