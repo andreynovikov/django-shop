@@ -152,12 +152,17 @@ class SWTreeNodeMultipleChoiceField(TreeNodeMultipleChoiceField):
         return self._paths.get(obj.pk, obj.name)
 
 
+# The product fields an import can match the file's rows by
+PRODUCT_IMPORT_ID_FIELDS = (('id', 'ID'), ('code', 'идентификатор'), ('article', 'код 1С'), ('partnumber', 'partnumber'), ('gtin', 'GTIN'))
+
+
 class ProductImportForm(ImportForm):
-    id_field = forms.ChoiceField(label='Идентификационное поле', choices=(('id', 'ID'), ('code', 'идентификатор'), ('article', 'код 1С'), ('partnumber', 'partnumber'), ('gtin', 'GTIN')))
+    id_field = forms.ChoiceField(label='Идентификационное поле', choices=PRODUCT_IMPORT_ID_FIELDS)
 
 
 class ProductConfirmImportForm(ConfirmImportForm):
-    id_field = forms.CharField(widget=forms.HiddenInput())
+    """ The confirmation carries the import form's choice, and refuses a field the import form doesn't offer """
+    id_field = forms.ChoiceField(choices=PRODUCT_IMPORT_ID_FIELDS, widget=forms.HiddenInput())
 
 
 class ProductExportForm(ExportForm):

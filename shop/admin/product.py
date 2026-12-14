@@ -134,6 +134,13 @@ class ProductResource(resources.ModelResource):
     def get_import_id_fields(self):
         return (self.id_field,)
 
+    def get_instance(self, instance_loader, row):
+        # article, partnumber and gtin may be blank: a row without a value would match a product whose field is blank
+        field = self.fields[self.id_field]
+        if self.id_field != 'id' and field.column_name in row and not field.clean(row):
+            raise ValueError(f'В строке нет значения поля {self.id_field}, по которому ищутся товары')
+        return super().get_instance(instance_loader, row)
+
     def export(self, queryset=None, **kwargs):
         kwargs.update(export_fields=self.product_fields)
         return super().export(queryset, **kwargs)
@@ -283,6 +290,8 @@ class ProductAdmin(ImportExportMixin, SortableAdminBase, admin.ModelAdmin, Dynam
     # change_list_template = 'admin/shop/product/change_list.html'
     import_export_change_list_template = 'admin/shop/product/change_list.html'
     resource_classes = [ProductResource]
+    import_form_class = ProductImportForm
+    confirm_form_class = ProductConfirmImportForm
     export_form_class = ProductExportForm
     list_display = ['product_codes', 'title', 'combined_price', 'combined_discount', 'enabled', 'show_on_sw',
                     'integrations', 'product_stock', 'orders_link', 'product_link']
@@ -557,28 +566,23 @@ class ProductAdmin(ImportExportMixin, SortableAdminBase, admin.ModelAdmin, Dynam
             LogEntry.objects.log_actions(request.user.pk, Product.objects.filter(pk__in=pks).only('title'), CHANGE, [
                 {kind: {'name': IntegrationInline.verbose_name, 'object': str(integration)}} for integration in product_integrations])
 
-    def get_import_form(self):
-        return ProductImportForm
+    def get_confirm_form_initial(self, request, import_form):
+        initial = super().get_confirm_form_initial(request, import_form)
+        if import_form is not None:
+            initial['id_field'] = import_form.cleaned_data['id_field']
+        return initial
 
-    def get_confirm_import_form(self):
-        return ProductConfirmImportForm
-
-    """
-    def get_form_kwargs(self, form, *args, **kwargs):
-        if not isinstance(form, type) and form.is_valid():
-            kwargs.update({'id_field': form.cleaned_data['id_field']})
+    def get_import_resource_kwargs(self, request, **kwargs):
+        """
+        The field chosen in the import form, and carried by the confirmation, to match the file's rows to products.
+        When the import page opens, the form is unbound and has no cleaned_data: the page lists the fields of a
+        resource matching by id.
+        """
+        kwargs = super().get_import_resource_kwargs(request, **kwargs)
+        id_field = getattr(kwargs.get('form'), 'cleaned_data', {}).get('id_field')
+        if id_field:
+            kwargs['id_field'] = id_field
         return kwargs
-    """
-
-    """
-    def get_import_resource_kwargs(self, request, *args, **kwargs):
-        if request.POST:
-            form = self.get_confirm_import_form()(request.POST)
-            form.full_clean()
-            return {'id_field': form.cleaned_data['id_field']}
-        else:
-            return {}
-    """
 
     def get_export_resource_kwargs(self, request, *args, **kwargs):
         export_form = kwargs.get('export_form')
