@@ -32,7 +32,7 @@
     {% if store.url %}
     <info-page>{{ store.url }}</info-page>
     {% endif %}
-    <info-page>{% site_url_prefix %}{% url 'store' store.id %}</info-page>
+    <info-page>{{ url_prefix }}/stores/{{ store.id }}/</info-page>
     {% if store.hours %}
     <working-time lang="ru">{{ store.hours }}</working-time>
     {% endif %}
@@ -42,7 +42,7 @@
     <rubric-id>42959413904</rubric-id>
     <actualization-date>{% now 'd-m-Y' %}</actualization-date>
     {% if store.images.all %}
-    <photos gallery-url="{% site_url_prefix %}{% url 'store' store.id %}">
+    <photos gallery-url="{{ url_prefix }}/stores/{{ store.id }}/">
       {% for image in store.images.all %}
       <photo url="{% site_url_prefix %}{% get_media_prefix %}{{ image.image }}" type="{{ image.kind }}"/>
       {% endfor %}

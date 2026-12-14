@@ -63,9 +63,11 @@ class StoreAdmin(SortableAdminBase, admin.ModelAdmin):
 
     def yandex_map_feed_view(self, request):
         check_permission(self, request)
-        stores = Store.objects.filter(enabled=True, publish=True)
+        stores = Store.objects.filter(enabled=True, publish=True).select_related('city__country').prefetch_related('images')
         context = {
             'stores': stores,
+            # the storefront's pages of the stores, as view_on_site() gives them
+            'url_prefix': SHOP_INFO.get('url_prefix', ''),
             'cl': self,
             **self.admin_site.each_context(request)
         }
