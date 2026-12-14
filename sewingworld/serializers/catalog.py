@@ -207,6 +207,8 @@ COMPUTED_FIELD_COLUMNS = {
     'cost': ('price', 'ws_price', 'pct_discount', 'val_discount', 'ws_pct_discount'),
     'discount': ('price', 'pct_discount', 'val_discount'),
     'instock': ('num',),
+    'pack': ('ws_pack_only', 'pack_factor'),
+    'pack_instock': ('num', 'ws_pack_only', 'pack_factor'),
 }
 
 
@@ -229,6 +231,9 @@ class ProductListSerializer(DynamicFieldsModelSerializer):
     price = serializers.SerializerMethodField()
     cost = serializers.SerializerMethodField()
     instock = serializers.SerializerMethodField()
+    pack = serializers.SerializerMethodField(help_text='How many a basket of the site takes at a time: whole packs of a product sold in packs')
+    pack_instock = serializers.SerializerMethodField(
+        help_text='Whether a whole pack is in stock, or for a product sold singly whether any is: whether it can be bought')
     sales = serializers.SerializerMethodField()
     rank = NumberReadOnlyField()  # annotated by the product search
 
@@ -236,7 +241,7 @@ class ProductListSerializer(DynamicFieldsModelSerializer):
         model = Product
         fields = ('id', 'code', 'article', 'partnumber', 'order', 'whatis', 'whatisit', 'type_prefix', 'title', 'variations',
                   'price', 'cost', 'discount', 'instock', 'image', 'enabled', 'isnew', 'recomended',
-                  'ws_pack_only', 'pack_factor', 'sales', 'sales_notes', 'shortdescr', 'rank',
+                  'ws_pack_only', 'pack_factor', 'pack', 'pack_instock', 'sales', 'sales_notes', 'shortdescr', 'rank',
                   'wb_link', 'ozon_link')
 
     @classmethod
@@ -274,6 +279,13 @@ class ProductListSerializer(DynamicFieldsModelSerializer):
 
     def get_instock(self, obj) -> int:
         return public_stock(obj.instock)
+
+    def get_pack(self, obj) -> int:
+        return obj.pack(self.context.get('request').site)
+
+    def get_pack_instock(self, obj) -> bool:
+        # tells no more of the stock than whether the product can be bought: instock stops at 10, a pack may be larger
+        return obj.instock >= obj.pack(self.context.get('request').site)
 
     def get_sales(self, obj) -> list[str] | None:
         # the notices of the request site's sales actions
