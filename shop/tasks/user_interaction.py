@@ -300,7 +300,9 @@ def notify_user_review_products(self, order_id, since=None):
 
 @shared_task(name='shop.tasks.notify_abandoned_basket', bind=True, autoretry_for=(EnvironmentError, DatabaseError), retry_backoff=3, retry_jitter=False)
 def notify_abandoned_basket(self, basket_id, email, phone):
-    basket = Basket.objects.get(id=basket_id)
+    basket = Basket.objects.filter(id=basket_id).first()
+    if basket is None:  # ordered or cleared since the batch queued the notice
+        return None
 
     # Pages of the basket's storefront, which send the link's data to BasketViewSet.restore and clear: a basket
     # belongs to the site it was filled on, and restoring it elsewhere would fill another site's basket
@@ -371,8 +373,8 @@ def notify_abandoned_baskets(first_try=True):
 
         session = SessionStore(session_key=basket.session_id).load()
         uid = session.get('_auth_user_id')
-        if uid:
-            user = ShopUser.objects.get(id=uid)
+        user = ShopUser.objects.filter(id=uid).first() if uid else None  # a deleted account leaves its sessions
+        if user is not None:
             if user.email and user.email_verified:  # not postponed: the second pass, 3 days later, sees it confirmed
                 email = user.email
             if user.phone:

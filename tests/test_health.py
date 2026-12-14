@@ -38,6 +38,7 @@ from sewingworld.models import SiteProfile
 from sewingworld.signals import create_task_result_on_publish
 from shop import health
 from shop.models import HealthCheck, ImportRun, Integration, ShopUser, StaffNotification
+from shop.tasks import common
 from shop.tasks.admin import notify_health
 from shop.tasks.monitoring import heartbeat
 
@@ -280,6 +281,14 @@ class NoticeTests(HealthTestCase):
         self.assertEqual(mail.outbox[0].to, ['main@shop.test'])
         self.assertEqual(mail.outbox[0].subject, 'Восстановлено: Wildberries, получение новых заказов')
         self.assertIn('Не работала с', post.call_args.args[0])
+
+    def test_the_main_site_managers_as_last_set(self):
+        """ Workers run for weeks: a change of the main site's manager emails reaches their next mail """
+        main, _ = Site.objects.get_or_create(domain='www.sewing-world.ru', defaults={'name': 'Швейный Мир'})
+        SiteProfile.objects.update_or_create(site=main, defaults={'manager_emails': 'old@shop.test'})
+        self.assertEqual(common.get_default_site().profile.manager_emails, 'old@shop.test')
+        SiteProfile.objects.filter(site=main).update(manager_emails='new@shop.test')
+        self.assertEqual(common.get_default_site().profile.manager_emails, 'new@shop.test')
 
     def test_the_system_is_posted_only_and_left_out_of_the_managers_mail(self):
         main = Site.objects.get_current()

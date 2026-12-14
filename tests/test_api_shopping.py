@@ -165,6 +165,18 @@ class BasketTests(Base):
         self.assertEqual((response.status_code, response.json()), (400, {'product': [PRODUCT_NOT_ORDERABLE]}))
         self.assertEqual(self.post('add', product=2).status_code, 204)
 
+    def test_wholesale_discount_where_sp_price_leaves_no_room(self):
+        """ No discount, rather than a 500 or a surcharge, when the wholesale price is missing or no higher than sp_price """
+        SiteProfile.objects.filter(site=self.site).update(wholesale=True)
+        Product.objects.filter(pk=2).update(ws_price=100)
+        self.post('add', product=2)
+        site = Site.objects.select_related('profile').get(pk=self.site.pk)
+        for ws_price, sp_price, discount in ((0, 50, 0), (40, 50, 0), (100, 95, 5)):
+            with self.subTest(ws_price=ws_price, sp_price=sp_price):
+                Product.objects.filter(pk=2).update(ws_price=ws_price, sp_price=sp_price, ws_pct_discount=10)
+                self.assertEqual(Basket.product_pct_discount(site, Product.objects.get(pk=2), 0), discount)
+                self.assertEqual(self.client.get(f'/api/v0/baskets/{self.basket}/').status_code, 200)
+
     def test_item_taken_off_sale_can_still_change_and_go(self):
         """ Checkout names it; the cart must not get stuck on it meanwhile """
         self.post('add', product=1, quantity=2)

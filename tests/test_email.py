@@ -502,9 +502,9 @@ class OrderMailTests(TestCase):
             later.assert_called_once()
             unisender.return_value.sendEmail.assert_not_called()
 
-    def abandoned_basket(self):
+    def abandoned_basket(self, user_id=None):
         session = SessionStore()
-        session['_auth_user_id'] = str(self.user.id)
+        session['_auth_user_id'] = str(user_id or self.user.id)
         session.create()
         basket = Basket.objects.create(site=self.site, session_id=session.session_key)
         Basket.objects.filter(pk=basket.pk).update(created=timezone.now() - timedelta(hours=3, minutes=30))
@@ -525,6 +525,22 @@ class OrderMailTests(TestCase):
             self.user.save()
             self.assertEqual(user_interaction.notify_abandoned_baskets(), 1)
             notify.assert_called_once_with(basket.id, EMAIL, PHONE)
+
+    def test_abandoned_baskets_past_a_deleted_account(self):
+        self.abandoned_basket(user_id=self.user.id + 1000)  # its session outlives the account
+        basket = self.abandoned_basket()
+        self.user.email_verified = True
+        self.user.save()
+        with mock.patch.object(user_interaction.notify_abandoned_basket, 'delay') as notify:
+            self.assertEqual(user_interaction.notify_abandoned_baskets(), 1)
+        notify.assert_called_once_with(basket.id, EMAIL, PHONE)
+
+    def test_abandoned_basket_gone_by_its_notice(self):
+        basket = self.abandoned_basket()
+        Basket.objects.filter(pk=basket.pk).delete()  # ordered or cleared meanwhile
+        with mock.patch('shop.tasks.user_interaction.Unisender') as unisender:
+            self.assertIsNone(user_interaction.notify_abandoned_basket(basket.id, EMAIL, PHONE))
+        unisender.assert_not_called()
 
 
 class StorefrontTests(TestCase):

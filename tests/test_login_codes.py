@@ -213,6 +213,16 @@ class ResendTests(Base):
         self.assertGreater(response['retry_after'], 0)
         self.assertEqual(response['attempts_left'], LoginCode.MAX_ATTEMPTS)
 
+    def test_a_body_that_is_not_an_object_asks_no_reset(self):
+        self.permanent()
+        for body in ([], ['reset'], 'reset', 1):
+            with self.subTest(body=body):
+                response = self.client.post(f'/api/v0/users/{PHONE}/check/', body, format='json')
+                self.assertEqual(response.json(), {
+                    'phone': PHONE, 'permanent_password': True, 'retry_after': 0, 'attempts_left': 0
+                })
+        self.sms.delay.assert_not_called()
+
     def test_password_step_ignores_pending_reset(self):
         self.permanent()
         self.check(reset=True)
