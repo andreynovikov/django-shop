@@ -4,7 +4,8 @@ Ozon FBS postings (orders) and stocks.
 get_unfulfilled_orders polls the postings of the last week of every enabled Ozon integration and registers the new ones.
 An integration with a push_token in its settings also takes Ozon's push notifications (views.notifications), each
 of which syncs one posting. For such an integration polling and pushes also "reconcile": they apply cancellations,
-delivery statuses and the shipment date to the orders already registered.
+delivery statuses and the shipment date to the orders already registered. Orders are registered and changed by
+EXCHANGE, as those of the other marketplaces are (integrations/orders.py); Ozon's integrations may share an account.
 
 Stocks go to Ozon for the products whose ProductIntegration.notify_stock is set, see notify_marked_stocks. A product
 that Ozon has archived or doesn't know is taken out of the integration, and the managers get the list by mail.
@@ -13,28 +14,28 @@ import json
 import logging
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
-from importlib import import_module
+from functools import partial
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from django.conf import settings
-from django.contrib import auth
 from django.core.mail import send_mail
-from django.db import Error as DatabaseError, transaction
+from django.db import transaction
 from django.template.loader import render_to_string
 from django.utils import timezone
-from django.utils.functional import SimpleLazyObject
 from django.views.decorators.debug import sensitive_variables
 
 from celery import shared_task
 
 from constance import config
 
+from integrations.orders import RETRYABLE_ERRORS, OrderExchange, advance, cancellation, cancelled, find_product
 from shop.health import IntegrationFailure, monitor, read_body
-from shop.models import Integration, Basket, Order, Product, ProductIntegration, ShopUser
+from shop.models import Integration, Order, Product, ProductIntegration
 from shop.tasks.common import get_default_site
 
 logger = logging.getLogger('ozon')
+
+EXCHANGE = OrderExchange('Ozon', 'Ozon', user_phone='0002', logger='ozon', shared_accounts=True)
 
 
 class TaskFailure(IntegrationFailure):
@@ -54,11 +55,6 @@ FBS_DELIVERY_STATUSES = {
     'sent_by_seller': Order.STATUS_SENT,
     'delivered': Order.STATUS_DELIVERED,
 }
-FULFILLMENT_STATUSES = (
-    Order.STATUS_NEW, Order.STATUS_ACCEPTED, Order.STATUS_WAITING, Order.STATUS_COLLECTING,
-    Order.STATUS_COLLECTED, Order.STATUS_DELIVERED_STORE, Order.STATUS_SENT,
-)
-RETRYABLE_ERRORS = (OSError, DatabaseError, json.JSONDecodeError)
 # The stock errors of an offer that Ozon has archived or doesn't know: no failure of the integration, the product is
 # taken out of it instead
 DETACHING_ERRORS = {'PRODUCT_IS_ARCHIVED', 'NOT_FOUND_ERROR'}
@@ -89,67 +85,76 @@ def _ozon_request(integration, endpoint, data):
         raise TaskFailure(message or f'Ошибка взаимодействия с Ozon (HTTP {error.code})', status=error.code, body=body) from error
 
 
-def _order_session():
-    """ A session of the service user of Ozon orders: Order.register() takes the buyer from the basket's session """
-    user = ShopUser.objects.get(phone='0002')
-    session = import_module(settings.SESSION_ENGINE).SessionStore()
-    session[auth.SESSION_KEY] = user._meta.pk.value_to_string(user)
-    session[auth.BACKEND_SESSION_KEY] = settings.AUTHENTICATION_BACKENDS[0]
-    session[auth.HASH_SESSION_KEY] = user.get_session_auth_hash()
-    session.save()
-    return session
-
-
-@sensitive_variables()
-def _register_posting(integration, posting, session):
-    basket = Basket.objects.create(
-        site=integration.source_site, session_id=session.session_key, utm_source=integration.utm_source, secondary=True,
-    )
+def _posting_lines(integration, posting):
+    """ The basket's lines of the posting, with Ozon's discounts, and the offers that no product was found for """
+    products = {}
+    unresolved = []
     for ozon_item in posting.get('products') or []:
-        article = ozon_item.get('offer_id', '#NO_OFFER_ID#')
+        article = ozon_item.get('offer_id')
+        product = find_product(integration, article=article) if article else None
+        price = ozon_item.get('price')
+        # The list returns an amount object, while the detail endpoint returns a string.
+        if isinstance(price, dict):
+            price = price.get('amount')
         try:
-            product = Product.objects.get(article=article)
-            price = ozon_item.get('price')
-            # The list returns an amount object, while the detail endpoint returns a string.
-            if isinstance(price, dict):
-                price = price.get('amount')
             price = Decimal(price or '0')
-            discount = max(Decimal(0), product.price - price)
-        except (Product.DoesNotExist, Product.MultipleObjectsReturned, InvalidOperation, TypeError):
-            logger.warning('Could not add Ozon product %s to posting %s', article, posting['posting_number'])
+        except (InvalidOperation, TypeError, ValueError):
+            product = None
+        if product is None:
+            unresolved.append(article or 'без артикула')
             continue
-        item, _ = basket.items.get_or_create(product=product)
-        item.quantity = ozon_item.get('quantity', 0)
-        item.ext_discount = discount
-        item.save()
+        products[product] = (ozon_item.get('quantity', 0), max(Decimal(0), product.price - price))
+    return products, unresolved
 
-    basket.save()
 
-    fields = {'integration': integration, 'integration_number': posting['posting_number']}
-    if posting.get('is_express'):
-        fields['delivery'] = Order.DELIVERY_EXPRESS
+def _posting_fields(posting):
+    """ The order's fields that the posting gives: its barcode, the buyer's city and region, the delivery date """
+    fields = {}
+    scanit = posting.get('scanit')
+    if scanit:
+        fields['meta'] = {'barcode': scanit}
+    analytics_data = posting.get('analytics_data') or {}
+    region = analytics_data.get('region')
+    city = analytics_data.get('city')
+    if city:
+        fields['city'] = city
+    if region or city:
+        fields['address'] = ', '.join(dict.fromkeys(filter(None, (region, city))))
+    delivery_date = analytics_data.get('delivery_date_end')
+    if delivery_date:
+        fields['delivery_handing_date'] = date.fromisoformat(delivery_date.split('T')[0])
+    return fields
+
+
+def _shipment_date(posting):
     if posting.get('shipment_date'):
-        fields['delivery_dispatch_date'] = date.fromisoformat(posting['shipment_date'].split('T')[0])
-    return Order.register(basket, **fields)
+        return date.fromisoformat(posting['shipment_date'].split('T')[0])
+    return None
 
 
-def _status_fields(order, status):
-    # A cancelled posting cancels a new order, while an order already in work gets an alert for the managers, once.
-    # Delivery statuses only move an order forward (statuses are numbered in the order of the workflow), and never
-    # one that has the cancellation alert.
+def _posting_changes(order, posting, reconcile):
+    """
+    What the posting changes in the order. Managers may correct the city and the address, and change the dispatch
+    date, in the admin: the posting's only fill missing ones. Reconciling, a cancelled posting cancels a new order,
+    while an order already in work gets an alert for the managers, once; delivery statuses move an order forward,
+    unless it was cancelled.
+    """
+    fields = _posting_fields(posting)
+    for field in ('city', 'address'):
+        if getattr(order, field):
+            fields.pop(field, None)
+    if not reconcile:
+        return fields, {}
+    shipment_date = _shipment_date(posting)
+    if shipment_date and order.delivery_dispatch_date is None:
+        fields['delivery_dispatch_date'] = shipment_date
+    status = posting.get('status')
     if status in FBS_CANCELLATIONS:
-        if order.status == Order.STATUS_NEW:
-            return {'status': Order.STATUS_CANCELED}
-        if order.status in (*FULFILLMENT_STATUSES, Order.STATUS_PROBLEM):
-            if FBS_CANCELLATION_ALERT not in order.alert.splitlines():
-                alert = '\n'.join(filter(None, (FBS_CANCELLATION_ALERT, order.alert)))
-                return {'alert': alert[:Order._meta.get_field('alert').max_length]}
-    else:
-        next_status = FBS_DELIVERY_STATUSES.get(status)
-        if (next_status and order.status in FULFILLMENT_STATUSES and order.status < next_status
-                and FBS_CANCELLATION_ALERT not in order.alert.splitlines()):
-            return {'status': next_status}
-    return {}
+        changes, append = cancellation(order, FBS_CANCELLATION_ALERT)
+        return {**fields, **changes}, append
+    if not cancelled(order, FBS_CANCELLATION_ALERT):
+        fields.update(advance(order, FBS_DELIVERY_STATUSES.get(status)))
+    return fields, {}
 
 
 def _warehouse_ids(integration):
@@ -159,7 +164,8 @@ def _warehouse_ids(integration):
 
 
 @sensitive_variables()
-def _sync_posting(integration, posting, session, *, reconcile):
+def _sync_posting(integration, posting, *, reconcile):
+    """ Registers the posting of the integration's warehouses, or applies its changes; returns whether it did either """
     posting_number = posting.get('posting_number')
     if not posting_number:
         return False
@@ -168,58 +174,21 @@ def _sync_posting(integration, posting, session, *, reconcile):
     if warehouses and warehouse_id and str(warehouse_id) not in warehouses:
         return False
 
-    status = posting.get('status')
-    with transaction.atomic():
-        # Serialize poll and push imports of all Ozon integrations before an Order row exists: they may share an account.
-        ozon_integrations = Integration.objects.filter(source_site_id=integration.source_site_id)
-        list(ozon_integrations.select_for_update(no_key=True).order_by('pk').values_list('pk', flat=True))
-        # Posting numbers are unique on Ozon, so the posting may already be the order of another integration.
-        order = (Order.objects.select_for_update().order_by('pk')
-                 .filter(integration__in=ozon_integrations, integration_number=posting_number).first())
-        if order is not None and order.integration_id != integration.pk:
-            logger.warning('Ozon posting %s of integration %s is already order %s of integration %s',
-                           posting_number, integration.pk, order.pk, order.integration_id)
-            return False
-        if order is None:
-            if reconcile and status not in FBS_IMPORT_STATUSES:
-                return False
-            order = _register_posting(integration, posting, session)
-
-        fields = {}
-        scanit = posting.get('scanit')
-        if scanit:
-            fields['meta'] = {**(order.meta or {}), 'barcode': scanit}
-
-        analytics_data = posting.get('analytics_data') or {}
-        region = analytics_data.get('region')
-        city = analytics_data.get('city')
-        if city:
-            fields['city'] = city
-        if region or city:
-            fields['address'] = ', '.join(dict.fromkeys(filter(None, (region, city))))
-        delivery_date = analytics_data.get('delivery_date_end')
-        if delivery_date:
-            fields['delivery_handing_date'] = date.fromisoformat(delivery_date.split('T')[0])
-
-        if reconcile:
-            # Managers may change the dispatch date in the admin: the posting's date only fills a missing one.
-            if posting.get('shipment_date') and order.delivery_dispatch_date is None:
-                fields['delivery_dispatch_date'] = date.fromisoformat(posting['shipment_date'].split('T')[0])
-            fields.update(_status_fields(order, status))
-
-        changed = {field: value for field, value in fields.items() if getattr(order, field) != value}
-        for field, value in changed.items():
-            setattr(order, field, value)
-        if changed:
-            order.save(update_fields=changed)
-    return True
+    if not reconcile or posting.get('status') in FBS_IMPORT_STATUSES:
+        fields = _posting_fields(posting)
+        if posting.get('is_express'):
+            fields['delivery'] = Order.DELIVERY_EXPRESS
+        if shipment_date := _shipment_date(posting):
+            fields['delivery_dispatch_date'] = shipment_date
+        if EXCHANGE.register(integration, posting_number, partial(_posting_lines, integration, posting), **fields):
+            return True
+    return EXCHANGE.sync(integration, posting_number, partial(_posting_changes, posting=posting, reconcile=reconcile))
 
 
 @shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, retry_backoff=300, retry_jitter=False)
 @sensitive_variables()
 def get_integration_unfulfilled_orders(self, account, target_site_id=None):
     integration = Integration.get_for_utm_source(account, target_site_id)
-    session = SimpleLazyObject(_order_session)
     reconcile = bool(integration.settings.get('push_token'))
     statuses = list(FBS_IMPORT_STATUSES)
     if reconcile:
@@ -242,7 +211,7 @@ def get_integration_unfulfilled_orders(self, account, target_site_id=None):
         while True:
             result = _ozon_request(integration, '/v4/posting/fbs/list', data)
             for posting in result.get('postings', []):
-                num += _sync_posting(integration, posting, session, reconcile=reconcile)
+                num += _sync_posting(integration, posting, reconcile=reconcile)
             if not result.get('has_next'):
                 return num
             cursor = result.get('cursor')
@@ -270,7 +239,7 @@ def sync_integration_posting(self, integration_id, posting_number):
         posting = result.get('result') or {}
         if posting.get('posting_number') != posting_number:
             raise TaskFailure('Ozon returned an unexpected posting number')
-        return _sync_posting(integration, posting, SimpleLazyObject(_order_session), reconcile=True)
+        return _sync_posting(integration, posting, reconcile=True)
 
 
 @shared_task
@@ -393,7 +362,7 @@ def mail_detached_products(integration_id, rows):
     )
 
 
-@shared_task(bind=True, autoretry_for=(OSError, DatabaseError, json.decoder.JSONDecodeError), retry_backoff=300, retry_jitter=False)
+@shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, retry_backoff=300, retry_jitter=False)
 def notify_marked_stocks(self):
     total = 0
     for integration in Integration.objects.filter(source_site__domain='ozon.ru', enabled=True):

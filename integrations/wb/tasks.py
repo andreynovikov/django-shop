@@ -4,7 +4,8 @@ Wildberries FBS orders and stocks, all by polling.
 get_new_orders registers the new orders. An order for another warehouse of the account than the integration's
 warehouse_id is registered as delivered to the store, with the warehouse's name in manager_comment;
 get_detached_orders picks up such orders of the last 30 minutes. get_order_statuses brings the statuses of open
-orders, see WB_ORDER_STATUS.
+orders, see WB_CANCELLATIONS and WB_DELIVERY_STATUSES. Orders are registered and changed by EXCHANGE, as those of
+the other marketplaces are (integrations/orders.py).
 
 Stocks are sent by chrtID, the id of a size of a product card, looked up by the product's GTIN and kept in
 ProductIntegration.meta.
@@ -14,49 +15,44 @@ out of the integration has its stock there zeroed by zero_out_stocks, see signal
 import json
 import logging
 from datetime import datetime
-from importlib import import_module
+from functools import partial
 from itertools import batched
 from time import sleep
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
-import django.db
-from django.conf import settings
-from django.contrib import auth
 from django.views.decorators.debug import sensitive_variables
 
 from celery import shared_task
 
+from integrations.orders import RETRYABLE_ERRORS, OrderExchange, advance, cancellation, find_product
 from shop.health import IntegrationFailure, monitor, read_body
-from shop.models import Integration, Basket, Order, Product, ProductIntegration, ShopUser, StaffNotification
+from shop.models import Integration, Order, Product, ProductIntegration, StaffNotification
 from shop.models.integration import manager_phones
 from shop.tasks.user_interaction import send_message
-from shop.tasks.workflow import update_order
 
 
 logger = logging.getLogger('wb')
 
-# Local status for a Wildberries status of an assembly task (сборочное задание, an order), None to keep the status.
-# wbStatus takes precedence over supplierStatus, see get_integration_order_statuses.
-WB_ORDER_STATUS = {
-    # supplierStatus
-    'new': None,                        # new assembly task
-    'confirm': None,                    # being assembled
-    'complete': None,                   # in delivery
-    'cancel': Order.STATUS_CANCELED,    # cancelled by the seller
-    'receive': None,                    # received by the customer (wbgo)
-    'reject': None,                     # refused by the customer on receipt (wbgo)
-    # wbStatus
-    'waiting': None,                                  # assembly task in progress
-    'sorted': None,                                   # assembly task sorted
-    'sold': Order.STATUS_DONE,                        # assembly task received by the buyer
-    'canceled': Order.STATUS_CANCELED,                # assembly task cancelled
-    'canceled_by_client': Order.STATUS_CANCELED,      # the buyer cancelled the order on receipt
-    'declined_by_client': Order.STATUS_CANCELED,      # the buyer cancelled within the first hour, before assembly
-    'defect': Order.STATUS_CANCELED,                  # assembly task cancelled because of a defect
-    'ready_for_pickup': Order.STATUS_DELIVERED_STORE,  # assembly task arrived at the pickup point
-    'postponed_delivery': None,                       # courier delivery postponed
+EXCHANGE = OrderExchange('Wildberries', 'Wildberries', user_phone='0003', logger='wb')
+
+# The statuses of an assembly task (сборочное задание, an order) that change the order: wbStatus, Wildberries' own,
+# takes precedence over supplierStatus, the seller's. The others leave it as it is: supplierStatus new (a new
+# assembly task), confirm (being assembled), complete (in delivery), receive (received by the customer, wbgo) and
+# reject (refused on receipt, wbgo); wbStatus waiting (in progress), sorted and postponed_delivery (courier delivery
+# postponed).
+WB_CANCELLATIONS = {
+    'cancel': 'Wildberries: заказ отменён продавцом',                               # supplierStatus
+    'canceled': 'Wildberries: сборочное задание отменено',
+    'canceled_by_client': 'Wildberries: покупатель отказался от заказа при получении',
+    'declined_by_client': 'Wildberries: покупатель отменил заказ в первый час',     # before assembly
+    'defect': 'Wildberries: сборочное задание отменено из-за брака',
 }
+WB_DELIVERY_STATUSES = {
+    'ready_for_pickup': Order.STATUS_DELIVERED_STORE,  # arrived at the pickup point
+    'sold': Order.STATUS_DONE,                         # received by the buyer
+}
+STATUS_REQUEST_LIMIT = 1000  # ids in a request of the statuses
 
 
 class TaskFailure(IntegrationFailure):
@@ -107,76 +103,50 @@ def get_warehouses(integration):
     return {warehouse['id']: warehouse['name'] for warehouse in result}
 
 
-@shared_task(bind=True, autoretry_for=(OSError, django.db.Error, json.decoder.JSONDecodeError), retry_backoff=300, retry_jitter=False)
+# An order of the lists, as 2023-10-13: {'id': 1119437040, 'warehouseId': 825523, 'skus': ['4650254750105'],
+# 'article': 'ЦБ-0232800', 'nmId': 181465736, 'chrtId': 299656738, 'createdAt': '2023-10-13T06:35:01Z',
+# 'offices': ['Москва_Север'], 'deliveryType': 'fbs', 'price': 53900, 'currencyCode': 643, 'cargoType': 1, ...}
+def _order_lines(integration, wb_order):
+    """ The basket's line of the order, one item, which any of its barcodes (skus) finds, and the barcodes found not """
+    products = {}
+    unresolved = []
+    for sku in wb_order.get('skus', []):
+        product = find_product(integration, gtin=sku) or find_product(integration, gtins__contains=[sku])
+        if product is None:
+            unresolved.append(sku)
+        else:
+            products.setdefault(product, (1, 0))
+    return products, unresolved
+
+
+def _register_order(integration, wb_order, **fields):
+    """ Registers the order unless it has been, see OrderExchange.register(); returns whether it did """
+    order_id = wb_order.get('id')
+    if not order_id:
+        return False
+    order = EXCHANGE.register(integration, order_id, partial(_order_lines, integration, wb_order),
+                              comment=wb_order.get('comment') or '', **fields)
+    return order is not None
+
+
+@shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, retry_backoff=300, retry_jitter=False)
 def get_integration_new_orders(self, account, target_site_id=None):
     integration = Integration.get_for_utm_source(account, target_site_id)
-    warehouseId = integration.settings.get('warehouse_id', '')
+    warehouse_id = integration.settings.get('warehouse_id', '')
 
     with monitor(integration, self.name):
         warehouses = get_warehouses(integration)
         result = _wb_request(integration, 'GET', f'{WB_MARKETPLACE}/api/v3/orders/new')
         logger.debug(result)
         num = 0
-        user = ShopUser.objects.get(phone='0003')
-        """
-        {'orders': [{'address': None, 'deliveryType': 'fbs', 'user': None, 'orderUid': '16826002_17413001083567049', 'article': 'ЦБ-0232800', 'rid': '17413001083567049.0.0',
-         'createdAt': '2023-10-13T06:35:01Z', 'offices': ['Москва_Север'], 'skus': ['4650254750105'], 'id': 1119437040, 'warehouseId': 825523, 'nmId': 181465736,
-         'chrtId': 299656738, 'price': 53900, 'convertedPrice': 53900, 'currencyCode': 643, 'convertedCurrencyCode': 643, 'cargoType': 1, 'isLargeCargo': False}]}
-        """
-        # Order.register() takes the buyer from the basket's session: the service user of Wildberries orders
-        SessionStore = import_module(settings.SESSION_ENGINE).SessionStore
-        session = SessionStore()
-        session.cycle_key()
-        session[auth.SESSION_KEY] = user._meta.pk.value_to_string(user)
-        session[auth.BACKEND_SESSION_KEY] = settings.AUTHENTICATION_BACKENDS[0]
-        session[auth.HASH_SESSION_KEY] = user.get_session_auth_hash()
-        session.save()
         for wb_order in result.get('orders', []):
             logger.debug(wb_order)
-            wirehouse_id = wb_order.get('warehouseId', 0)
-            order_number = wb_order.get('id', 0)
-            if not order_number:
-                continue
-
-            order = Order.objects.filter(integration=integration, integration_number=str(order_number)).first()
-            if order is not None:
-                continue
-
-            basket = Basket.objects.create(site=integration.source_site, session_id=session.session_key, utm_source=account, secondary=True)
-
-            has_problem = False
-            for sku in wb_order.get('skus', []):
-                product = Product.objects.filter(gtin=sku, integration=integration).first()  # filter by integration because GTIN is not unique
-                if product is None:
-                    product = Product.objects.filter(gtins__contains=[sku], integration=integration).first()
-                if product is not None:
-                    item, _ = basket.items.get_or_create(product=product)
-                    # item.quantity = 1
-                    item.save()
-                else:
-                    logger.error("Couldn't find product with SKU: {}".format(sku))
-                    has_problem = True
-
-            basket.save()
-
-            if wirehouse_id != warehouseId:
-                status = Order.STATUS_DELIVERED_STORE
+            order_warehouse = wb_order.get('warehouseId', 0)
+            if order_warehouse == warehouse_id:
+                fields = {'status': Order.STATUS_NEW}
             else:
-                status = Order.STATUS_NEW
-
-            kwargs = {
-                'integration': integration,
-                'integration_number': str(order_number),
-                'status': status,
-                'comment': wb_order.get('comment')
-            }
-            if wirehouse_id != warehouseId:
-                kwargs['manager_comment'] = warehouses.get(wirehouse_id)
-            if has_problem:
-                kwargs['alert'] = 'Ошибка при добавлении товара в заказ'
-            order = Order.register(basket, **kwargs)
-
-            num = num + 1
+                fields = {'status': Order.STATUS_DELIVERED_STORE, 'manager_comment': warehouses.get(order_warehouse) or ''}
+            num += _register_order(integration, wb_order, **fields)
         return num
 
 
@@ -189,75 +159,27 @@ def get_new_orders():
     return total
 
 
-@shared_task(bind=True, autoretry_for=(OSError, django.db.Error, json.decoder.JSONDecodeError), retry_backoff=300, retry_jitter=False)
+@shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, retry_backoff=300, retry_jitter=False)
 def get_integration_detached_orders(self, account, target_site_id=None):
     integration = Integration.get_for_utm_source(account, target_site_id)
-    warehouseId = integration.settings.get('warehouse_id', '')
+    warehouse_id = integration.settings.get('warehouse_id', '')
 
     with monitor(integration, self.name):
         warehouses = get_warehouses(integration)
-        if len(list(filter(lambda k: k != warehouseId, warehouses.keys()))) == 0:
-            return
+        if not any(key != warehouse_id for key in warehouses):
+            return 0
 
         date_from = int(datetime.now().timestamp()) - 30 * 60  # last 30 minutes
         result = _wb_request(integration, 'GET', f'{WB_MARKETPLACE}/api/v3/orders?limit=1000&next=0&dateFrom={date_from}')
         logger.debug(result)
         num = 0
-        user = ShopUser.objects.get(phone='0003')
-        """
-        {'orders': [{'address': None, 'deliveryType': 'fbs', 'user': None, 'orderUid': '16826002_17413001083567049', 'article': 'ЦБ-0232800', 'rid': '17413001083567049.0.0',
-         'createdAt': '2023-10-13T06:35:01Z', 'offices': ['Москва_Север'], 'skus': ['4650254750105'], 'id': 1119437040, 'warehouseId': 825523, 'nmId': 181465736,
-         'chrtId': 299656738, 'price': 53900, 'convertedPrice': 53900, 'currencyCode': 643, 'convertedCurrencyCode': 643, 'cargoType': 1, 'isLargeCargo': False}]}
-        """
-        SessionStore = import_module(settings.SESSION_ENGINE).SessionStore
-        session = SessionStore()
-        session.cycle_key()
-        session[auth.SESSION_KEY] = user._meta.pk.value_to_string(user)
-        session[auth.BACKEND_SESSION_KEY] = settings.AUTHENTICATION_BACKENDS[0]
-        session[auth.HASH_SESSION_KEY] = user.get_session_auth_hash()
-        session.save()
         for wb_order in result.get('orders', []):
             logger.debug(wb_order)
-            warehouse_id = wb_order.get('warehouseId', 0)
-            if not warehouse_id or warehouse_id == warehouseId:
+            order_warehouse = wb_order.get('warehouseId', 0)
+            if not order_warehouse or order_warehouse == warehouse_id:
                 continue
-            order_number = wb_order.get('id', 0)
-            if not order_number:
-                continue
-
-            order = Order.objects.filter(integration=integration, integration_number=str(order_number)).first()
-            if order is not None:
-                continue
-
-            basket = Basket.objects.create(site=integration.source_site, session_id=session.session_key, utm_source=account, secondary=True)
-
-            has_problem = False
-            for sku in wb_order.get('skus', []):
-                product = Product.objects.filter(gtin=sku, integration=integration).first()  # filter by integration because GTIN is not unique
-                if product is None:
-                    product = Product.objects.filter(gtins__contains=[sku], integration=integration).first()
-                if product is not None:
-                    item, _ = basket.items.get_or_create(product=product)
-                    # item.quantity = 1
-                    item.save()
-                else:
-                    logger.error("Couldn't find product with SKU: {}".format(sku))
-                    has_problem = True
-
-            basket.save()
-
-            kwargs = {
-                'integration': integration,
-                'integration_number': str(order_number),
-                'status': Order.STATUS_DELIVERED_STORE,
-                'manager_comment': warehouses.get(warehouse_id),
-                'comment': wb_order.get('comment')
-            }
-            if has_problem:
-                kwargs['alert'] = 'Ошибка при добавлении товара в заказ'
-            order = Order.register(basket, **kwargs)
-
-            num = num + 1
+            num += _register_order(integration, wb_order, status=Order.STATUS_DELIVERED_STORE,
+                                   manager_comment=warehouses.get(order_warehouse) or '')
         return num
 
 
@@ -270,38 +192,30 @@ def get_detached_orders():
     return total
 
 
-@shared_task(bind=True, autoretry_for=(OSError, django.db.Error, json.decoder.JSONDecodeError), retry_backoff=300, retry_jitter=False)
+def _status_changes(order, wb_order):
+    """ What the statuses of the assembly task change in the order, see WB_CANCELLATIONS """
+    for status in (wb_order.get('wbStatus'), wb_order.get('supplierStatus')):
+        if status in WB_CANCELLATIONS:
+            return cancellation(order, WB_CANCELLATIONS[status])
+        if status in WB_DELIVERY_STATUSES:
+            return advance(order, WB_DELIVERY_STATUSES[status]), {}
+    return {}, {}
+
+
+@shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, retry_backoff=300, retry_jitter=False)
 def get_integration_order_statuses(self, account, target_site_id=None):
     integration = Integration.get_for_utm_source(account, target_site_id)
-
-    orders = list(map(lambda n: int(n), Order.objects.filter(integration=integration, status__lt=Order.STATUS_DONE).values_list('integration_number', flat=True)))
-    if not orders:
+    order_ids = EXCHANGE.open_ids(integration)
+    if not order_ids:
         return 0
 
     with monitor(integration, self.name):
-        result = _wb_request(integration, 'POST', f'{WB_MARKETPLACE}/api/v3/orders/status', {'orders': orders})
-        logger.debug(result)
         num = 0
-        for wb_order in result.get('orders', []):
-            order_number = wb_order.get('id', 0)
-            order = Order.objects.filter(integration=integration, integration_number=str(order_number)).first()
-            if order is None:
-                continue
-
-            supplierStatus = wb_order.get('supplierStatus', '')
-            wbStatus = wb_order.get('wbStatus', '')
-            status = WB_ORDER_STATUS.get(wbStatus, None) or WB_ORDER_STATUS.get(supplierStatus, None)
-            if status is None:
-                continue
-
-            update = {}
-            if status == Order.STATUS_CANCELED and order.status not in (Order.STATUS_NEW, Order.STATUS_CANCELED):  # Flag cancellations during fulfillment for staff review.
-                update['alert'] = wbStatus or 'canceled'
-            elif status != order.status:
-                update['status'] = status
-            if update:
-                update_order.delay(order.pk, update)
-                num = num + 1
+        for chunk in batched(order_ids, STATUS_REQUEST_LIMIT):
+            result = _wb_request(integration, 'POST', f'{WB_MARKETPLACE}/api/v3/orders/status', {'orders': list(chunk)})
+            logger.debug(result)
+            for wb_order in result.get('orders', []):
+                num += EXCHANGE.sync(integration, wb_order.get('id', 0), partial(_status_changes, wb_order=wb_order))
         return num
 
 
@@ -314,14 +228,14 @@ def get_order_statuses():
     return total
 
 
-@shared_task(bind=True, autoretry_for=(OSError, django.db.Error, json.decoder.JSONDecodeError), rate_limit='1/s', retry_backoff=300, retry_jitter=False)
+@shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, rate_limit='1/s', retry_backoff=300, retry_jitter=False)
 def notify_product_stocks(self, products, account, zero_out=False, target_site_id=None):
     integration = Integration.get_for_utm_source(account, target_site_id)
     with monitor(integration, self.name):
         return _notify_product_stocks(integration, products, zero_out)
 
 
-@shared_task(bind=True, autoretry_for=(OSError, django.db.Error, json.decoder.JSONDecodeError), rate_limit='1/s', retry_backoff=300, retry_jitter=False)
+@shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, rate_limit='1/s', retry_backoff=300, retry_jitter=False)
 def zero_out_stocks(self, chrt_ids, account, target_site_id=None):
     """
     Zeroes the stock of the sizes (chrtID) at the integration's warehouse: those of products taken out of it, whose
@@ -425,7 +339,7 @@ def _notify_product_stocks(integration, products, zero_out):
     return True
 
 
-@shared_task(bind=True, autoretry_for=(OSError, django.db.Error, json.decoder.JSONDecodeError), retry_backoff=300, retry_jitter=False)
+@shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, retry_backoff=300, retry_jitter=False)
 def notify_marked_stocks(self):
     total = 0
     for integration in Integration.objects.filter(source_site__domain='wildberries.ru', enabled=True):
@@ -443,7 +357,7 @@ def notify_marked_stocks(self):
     return total
 
 
-@shared_task(bind=True, autoretry_for=(OSError, django.db.Error, json.decoder.JSONDecodeError), retry_backoff=300, retry_jitter=False)
+@shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, retry_backoff=300, retry_jitter=False)
 def notify_integration_stocks(self):
     total = 0
     for integration in Integration.objects.filter(source_site__domain='wildberries.ru', enabled=True):

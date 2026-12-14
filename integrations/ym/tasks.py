@@ -9,33 +9,33 @@ that a retry can't mend puts the order into the problem status with the reason i
 The tasks record the health of their exchange with Market (shop/health.py). An order exchange fails when Market
 has disabled the campaign's API (its apiAvailability), as the order list would only come back empty. Packing that
 doesn't match Market's order (PackingFailure) is not a failed exchange: the order's problem status shows it to the managers.
+Orders are registered and changed by EXCHANGE, as those of the other marketplaces are (integrations/orders.py).
 """
 import json
 import logging
 from collections import Counter
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_UP
-from importlib import import_module
+from functools import partial
 from itertools import batched
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
-import django.db
-from django.conf import settings
-from django.contrib import auth
-from django.db import transaction
 from django.utils.dateparse import parse_date, parse_time
 from django.views.decorators.debug import sensitive_variables
 
 from celery import shared_task
 
+from integrations.orders import RETRYABLE_ERRORS, OrderExchange, advance, cancellation, find_product, positive_id
 from sewingworld.lock import Lock
 
 from shop.health import IntegrationFailure, monitor, read_body
-from shop.models import Basket, Integration, Order, Product, ProductIntegration, ShopUser
+from shop.models import Integration, Order, Product, ProductIntegration
 
 logger = logging.getLogger('ym')
+
+EXCHANGE = OrderExchange('Яндекс Маркет', 'Яндекс Маркетом', user_phone='0000', logger='ym')
 
 
 class TaskFailure(IntegrationFailure):
@@ -54,16 +54,11 @@ MARKET_URL = 'https://api.partner.market.yandex.ru'
 ORDER_SYNC_LOCK = 'ym.get_integration_orders'
 READY_TO_SHIP = ('PROCESSING', 'READY_TO_SHIP')
 AWAITING_PACKING = ('PROCESSING', 'STARTED')
-CLOSED_STATUSES = (Order.STATUS_CANCELED, Order.STATUS_DONE, Order.STATUS_FINISHED)
 # Market delivers the orders, so they are never sent by us (Order.STATUS_SENT)
 DELIVERY_STATUSES = {
     ('PICKUP', None): Order.STATUS_DELIVERED,
     ('DELIVERED', None): Order.STATUS_DONE,
 }
-FULFILLMENT_STATUSES = (
-    Order.STATUS_NEW, Order.STATUS_ACCEPTED, Order.STATUS_WAITING, Order.STATUS_COLLECTING,
-    Order.STATUS_COLLECTED, Order.STATUS_DELIVERED_STORE, Order.STATUS_SENT, Order.STATUS_DELIVERED,
-)
 EARLY_CANCELLATIONS = {
     'REPLACING_ORDER', 'RESERVATION_EXPIRED', 'USER_CHANGED_MIND', 'USER_NOT_PAID', 'USER_REFUSED_DELIVERY',
     'USER_UNREACHABLE', 'USER_BOUGHT_CHEAPER', 'BANK_REJECT_CREDIT_OFFER', 'USER_PLACED_OTHER_ORDER',
@@ -93,14 +88,6 @@ API_DISABLED_REASONS = {
     'MANUALLY_DISABLED': 'интеграция выключена вручную',
     'DISABLED_BY_NO_PLACEMENT_TYPE': 'магазин не подключён к программе размещения',
 }
-
-
-def _positive_id(value):
-    if type(value) is int:
-        return value if value > 0 else None
-    if isinstance(value, str) and value.isascii() and value.isdecimal():
-        return int(value) or None
-    return None
 
 
 @sensitive_variables()
@@ -145,7 +132,7 @@ def _market_request(integration, method, path, data=None, params=None):
 
 
 def _campaign_ids(integration):
-    campaign_id = _positive_id(integration.settings.get('ym_campaign'))
+    campaign_id = positive_id(integration.settings.get('ym_campaign'))
     if campaign_id is None:
         raise TaskFailure(f'У интеграции Яндекс Маркета {integration.pk} неверный идентификатор кампании')
 
@@ -153,7 +140,7 @@ def _campaign_ids(integration):
     campaign = response.get('campaign')
     if isinstance(campaign, dict) and campaign.get('id') == campaign_id:
         business = campaign.get('business')
-        if isinstance(business, dict) and (business_id := _positive_id(business.get('id'))) is not None:
+        if isinstance(business, dict) and (business_id := positive_id(business.get('id'))) is not None:
             _check_api_availability(campaign_id, campaign.get('apiAvailability'))
             return campaign_id, business_id
     raise MarketUnavailable(f'Yandex.Market returned invalid campaign details for {campaign_id}')
@@ -186,7 +173,7 @@ def _market_orders(integration, campaign_id, business_id, filters):
             if (
                 isinstance(order, dict) and order.get('campaignId') == campaign_id
                 and order.get('programType', 'FBS') == 'FBS' and not order.get('fake', False)
-                and _positive_id(order.get('orderId')) is not None
+                and positive_id(order.get('orderId')) is not None
             ):
                 yield order
 
@@ -268,118 +255,60 @@ def _item_discount(product, site, data):
     return max(Decimal(0), list_price - unit_price).quantize(Decimal('0.01'))
 
 
+def _order_lines(integration, data):
+    """ The basket's lines of Market's order, with its discounts, and the offers that no product was found for """
+    lines = data.get('items') or []
+    sku_counts = Counter(line.get('offerId') for line in lines)
+    products = {}
+    unresolved = []
+    for line in lines:
+        sku = line.get('offerId')
+        quantity = line.get('count')
+        product = None
+        if sku and sku_counts[sku] == 1 and type(quantity) is int and 0 < quantity <= 32767:
+            product = find_product(integration, article=sku)
+        if product is None:
+            unresolved.append(sku or 'без артикула')
+            continue
+        products[product] = (quantity, _item_discount(product, integration.source_site, line))
+    return products, unresolved
+
+
 @sensitive_variables()
 def _import_order(integration, data):
-    order_number = str(data['orderId'])
-    with transaction.atomic():
-        if Order.objects.filter(integration=integration, integration_number=order_number).exists():
-            return False
-
-        # Order.register() takes the buyer from the basket's session: the service user of Market orders
-        user = ShopUser.objects.get(phone='0000')
-        session = import_module(settings.SESSION_ENGINE).SessionStore()
-        session[auth.SESSION_KEY] = user._meta.pk.value_to_string(user)
-        session[auth.BACKEND_SESSION_KEY] = settings.AUTHENTICATION_BACKENDS[0]
-        session[auth.HASH_SESSION_KEY] = user.get_session_auth_hash()
-        session.save()
-        site = integration.source_site
-        basket = Basket.objects.create(site=site, session_id=session.session_key, utm_source=integration.utm_source, secondary=True)
-
-        lines = data.get('items') or []
-        sku_counts = Counter(line.get('offerId') for line in lines)
-        unresolved = []
-        for line in lines:
-            sku = line.get('offerId')
-            quantity = line.get('count')
-            if not sku or sku_counts[sku] != 1 or type(quantity) is not int or not 0 < quantity <= 32767:
-                unresolved.append(sku or 'без артикула')
-                continue
-            products = Product.objects.filter(article=sku)
-            try:
-                product = products.get()
-            except Product.MultipleObjectsReturned:
-                products = products.filter(integration=integration)
-                try:
-                    product = products.get()
-                except (Product.DoesNotExist, Product.MultipleObjectsReturned):
-                    unresolved.append(sku)
-                    continue
-            except Product.DoesNotExist:
-                unresolved.append(sku)
-                continue
-            basket.items.create(product=product, quantity=quantity, ext_discount=_item_discount(product, site, line))
-
-        alert = ''
-        if unresolved or not lines:
-            missing = ', '.join(dict.fromkeys(unresolved)) if lines else 'заказ без товаров'
-            alert = f'Яндекс Маркет: не удалось добавить товары: {missing}'
-            logger.warning('Yandex.Market order %s has unresolved order items: %s', order_number, missing)
-        order = Order.register(
-            basket, integration=integration, integration_number=order_number, paid=_is_prepaid(data),
-            comment=data.get('notes') or '', alert=alert[:255],
-        )
-        fields = _delivery_fields(data)
-        for field, value in fields.items():
-            setattr(order, field, value)
-        if fields:
-            order.save(update_fields=fields)
-    return True
+    """ Registers Market's order unless it has been, see OrderExchange.register(); returns whether it did """
+    order = EXCHANGE.register(integration, data['orderId'], partial(_order_lines, integration, data),
+                              paid=_is_prepaid(data), comment=data.get('notes') or '', **_delivery_fields(data))
+    return order is not None
 
 
-def _cancellation_fields(order, substatus):
-    # A new order is cancelled for a reason in EARLY_CANCELLATIONS and becomes a problem for any other, such as
-    # SHOP_FAILED. An order already in work gets an alert for the managers instead.
-    # The alert's reason is added to delivery_info too, so it is raised once: an alert a manager has cleared stays
-    # cleared.
-    reason = ORDER_SUBSTATUS.get(substatus, 'Неизвестная причина отмены заказа')
-    info = '\n'.join(filter(None, (order.delivery_info, reason)))
-    if order.status == Order.STATUS_NEW:
-        status = Order.STATUS_CANCELED if substatus in EARLY_CANCELLATIONS else Order.STATUS_PROBLEM
-        return {'status': status, 'delivery_info': info}
-    if reason in order.delivery_info.splitlines():
-        return {}
-    return {'alert': reason, 'delivery_info': info}
+def _order_changes(order, data):
+    """
+    What Market's order changes in the order. Managers may change the dispatch date in the admin: Market's date only
+    fills a missing one. A cancellation for a reason in EARLY_CANCELLATIONS cancels a new order, for any other, such
+    as SHOP_FAILED, makes it a problem; an order already in work gets an alert for the managers, once.
+    """
+    fields = _delivery_fields(data)
+    if order.delivery_dispatch_date is not None:
+        fields.pop('delivery_dispatch_date', None)
+    if _is_prepaid(data):
+        fields['paid'] = True
+
+    status, substatus = _market_order_status(data)
+    if status == 'CANCELLED':
+        reason = ORDER_SUBSTATUS.get(substatus, 'Неизвестная причина отмены заказа')
+        changes, append = cancellation(order, reason, Order.STATUS_CANCELED if substatus in EARLY_CANCELLATIONS else Order.STATUS_PROBLEM)
+        return {**fields, **changes}, append
+    next_status = DELIVERY_STATUSES.get((status, substatus)) or DELIVERY_STATUSES.get((status, None))
+    return {**fields, **advance(order, next_status)}, {}
 
 
+@sensitive_variables()
 def _sync_order(integration, data):
-    with transaction.atomic():
-        try:
-            order = Order.objects.select_for_update().get(integration=integration, integration_number=str(data['orderId']))
-        except Order.DoesNotExist:
-            return False
-        except Order.MultipleObjectsReturned:
-            logger.error('Multiple local orders match Yandex.Market order %s in integration %s', data['orderId'], integration.pk)
-            return False
-
-        # an order that a manager is editing (the admin sets its owner meanwhile) is left to the next sync
-        if order.owner_id or order.status in CLOSED_STATUSES:
-            return False
-
-        fields = _delivery_fields(data)
-        # Managers may change the dispatch date in the admin: Market's date only fills a missing one
-        if order.delivery_dispatch_date is not None:
-            fields.pop('delivery_dispatch_date', None)
-        if _is_prepaid(data):
-            fields['paid'] = True
-
-        status, substatus = _market_order_status(data)
-        if status == 'CANCELLED':
-            fields.update(_cancellation_fields(order, substatus))
-        else:
-            next_status = DELIVERY_STATUSES.get((status, substatus)) or DELIVERY_STATUSES.get((status, None))
-            # statuses are numbered in the order of the workflow, so an order only moves forward
-            if next_status and order.status in FULFILLMENT_STATUSES and next_status > order.status:
-                fields['status'] = next_status
-
-        changed = {field: value for field, value in fields.items() if getattr(order, field) != value}
-        for field, value in changed.items():
-            setattr(order, field, value)
-        if changed:
-            order.save(update_fields=changed)
-        return bool(changed)
+    return EXCHANGE.sync(integration, data['orderId'], partial(_order_changes, data=data))
 
 
-@shared_task(bind=True, autoretry_for=(OSError, django.db.Error), retry_backoff=30, retry_backoff_max=300)
+@shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, retry_backoff=30, retry_backoff_max=300)
 @sensitive_variables()
 def get_integration_orders(self, account, target_site_id=None):
     integration = Integration.get_for_utm_source(account, target_site_id)
@@ -391,11 +320,8 @@ def get_integration_orders(self, account, target_site_id=None):
     try:
         with monitor(integration, self.name):
             campaign_id, business_id = _campaign_ids(integration)
-            open_numbers = Order.objects.filter(integration=integration).exclude(status__in=CLOSED_STATUSES).order_by()
-            open_ids = sorted({order_id for number in open_numbers.values_list('integration_number', flat=True)
-                               if (order_id := _positive_id(number)) is not None})
             changed = 0
-            for order_ids in batched(open_ids, 50):
+            for order_ids in batched(EXCHANGE.open_ids(integration), 50):
                 requested = set(order_ids)
                 for order in _market_orders(integration, campaign_id, business_id, {'orderIds': list(order_ids)}):
                     if order['orderId'] in requested:
@@ -411,12 +337,12 @@ def get_integration_orders(self, account, target_site_id=None):
         lock.release()
 
 
-@shared_task(bind=True, autoretry_for=(OSError, django.db.Error), retry_backoff=30, retry_backoff_max=300)
+@shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, retry_backoff=30, retry_backoff_max=300)
 @sensitive_variables()
 def sync_integration_order(self, integration_id, campaign_id, order_id):
     integration = Integration.objects.filter(pk=integration_id, enabled=True, uses_api=True).first()
     market_settings = (integration.settings or {}) if integration else {}
-    if market_settings.get('notifications') is not True or _positive_id(market_settings.get('ym_campaign')) != campaign_id:
+    if market_settings.get('notifications') is not True or positive_id(market_settings.get('ym_campaign')) != campaign_id:
         return False
 
     # Polling and notifications must serialize imports and apply snapshots in fetch order.
@@ -474,23 +400,21 @@ def _box_contents(boxes):
     ]
 
 
+def _packing_failure(order, message):
+    """ The failure to send the order's packing: a collected order becomes a problem, with the message in delivery_info """
+    if order.status not in (Order.STATUS_COLLECTED, Order.STATUS_SENT):
+        return {}, {}
+    fields = {'status': Order.STATUS_PROBLEM} if order.status == Order.STATUS_COLLECTED else {}
+    append = {} if message in order.delivery_info.splitlines() else {'delivery_info': message}
+    return fields, append
+
+
 def _report_packing_failure(order_id, message):
-    with transaction.atomic():
-        order = Order.objects.select_for_update().get(pk=order_id)
-        if order.status not in (Order.STATUS_COLLECTED, Order.STATUS_SENT):
-            return
-        fields = []
-        if order.status == Order.STATUS_COLLECTED:
-            order.status = Order.STATUS_PROBLEM
-            fields.append('status')
-        if message not in order.delivery_info.splitlines():
-            order.delivery_info = '\n'.join(filter(None, (order.delivery_info, message)))
-            fields.append('delivery_info')
-        if fields:
-            order.save(update_fields=fields)
+    # at once: the page that marked the order collected may still hold it
+    EXCHANGE.write(order_id, partial(_packing_failure, message=message))
 
 
-@shared_task(bind=True, autoretry_for=(OSError, django.db.Error), retry_backoff=30, retry_backoff_max=300)
+@shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, retry_backoff=30, retry_backoff_max=300)
 @sensitive_variables()
 def notify_order_status(self, order_id, status, substatus):
     if (status, substatus) != READY_TO_SHIP:
@@ -506,7 +430,7 @@ def notify_order_status(self, order_id, status, substatus):
             return None
 
         try:
-            market_id = _positive_id(order.integration_number)
+            market_id = positive_id(order.integration_number)
             if market_id is None:
                 raise PackingFailure('В заказе не указан номер заказа Яндекс Маркета')
             with monitor(integration, self.name):
@@ -601,7 +525,7 @@ def get_labels_data(order_id):
         raise TaskFailure(message) from e
 
 
-@shared_task(bind=True, autoretry_for=(OSError, django.db.Error), rate_limit='1/s', retry_backoff=300, retry_jitter=False)
+@shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, rate_limit='1/s', retry_backoff=300, retry_jitter=False)
 @sensitive_variables()
 def notify_product_stocks(self, products, account, target_site_id=None):
     integration = Integration.get_for_utm_source(account, target_site_id)
@@ -618,7 +542,7 @@ def notify_product_stocks(self, products, account, target_site_id=None):
     ]
     logger.info('Yandex.Market stocks of integration %s: %s', integration.pk, skus)
     with monitor(integration, self.name):
-        campaign_id = _positive_id((integration.settings or {}).get('ym_campaign'))
+        campaign_id = positive_id((integration.settings or {}).get('ym_campaign'))
         if campaign_id is None:
             raise TaskFailure(f'У интеграции Яндекс Маркета {integration.pk} неверный идентификатор кампании')
         result = _market_request(integration, 'PUT', f'/v2/campaigns/{campaign_id}/offers/stocks', {'skus': skus})
@@ -626,7 +550,7 @@ def notify_product_stocks(self, products, account, target_site_id=None):
     return result
 
 
-@shared_task(bind=True, autoretry_for=(OSError, django.db.Error, json.decoder.JSONDecodeError), retry_backoff=300, retry_jitter=False)
+@shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, retry_backoff=300, retry_jitter=False)
 def notify_marked_stocks(self):
     total = 0
     for integration in Integration.objects.filter(settings__has_key='ym_campaign', enabled=True):
@@ -638,7 +562,7 @@ def notify_marked_stocks(self):
     return total
 
 
-@shared_task(bind=True, autoretry_for=(OSError, django.db.Error, json.decoder.JSONDecodeError), retry_backoff=300, retry_jitter=False)
+@shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, retry_backoff=300, retry_jitter=False)
 def notify_integration_stocks(self):
     """ Sends the stock of every product of the Market integrations, in chunks of 20 a minute apart """
     total = 0

@@ -9,9 +9,10 @@ from django.views.decorators.debug import sensitive_variables
 from django.views.decorators.http import require_POST
 from kombu.exceptions import OperationalError
 
+from integrations.orders import positive_id
 from shop.models import Integration
 
-from .tasks import _positive_id, sync_integration_order
+from .tasks import sync_integration_order
 
 
 logger = logging.getLogger('ym')
@@ -50,7 +51,7 @@ def notification(request, integration_id):
 
     integration = Integration.objects.filter(pk=integration_id, enabled=True, uses_api=True).only('settings').first()
     market_settings = (integration.settings or {}) if integration else {}
-    campaign_id = _positive_id(market_settings.get('ym_campaign'))
+    campaign_id = positive_id(market_settings.get('ym_campaign'))
     if integration is None:
         return _forbidden(integration_id, 'no enabled API integration')
     if campaign_id is None or market_settings.get('notifications') is not True:

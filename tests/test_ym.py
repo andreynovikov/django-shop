@@ -3,13 +3,16 @@ Yandex.Market (ym): orders polled and pushed by notifications, their statuses an
 the operations of the bundled API schemas in tests/data/marketplaces, so nothing reaches the marketplace. See
 settings.py on how to run.
 """
-from datetime import UTC, date, datetime, time
+import uuid
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from unittest.mock import patch
 
+from django.contrib.admin.models import LogEntry
 from django.contrib.sites.models import Site
 from django.test import Client, TestCase
 from django.urls import reverse
+from django.utils import timezone
 from kombu.exceptions import OperationalError
 from openapi_schema_validator import OAS30ReadValidator, OAS30WriteValidator
 
@@ -81,6 +84,7 @@ class YandexMarketOrderTests(TestCase):
             uses_api=True, uses_boxes=True, enabled=True, seller=seller, settings={'ym_campaign': '123', 'api_key': 'test-api-key'},
         )
         cls.user = ShopUser.objects.create(phone='0000')
+        ShopUser.objects.create(phone='000')  # the system user, under whom the marketplace's changes are recorded
         cls.product = add_product(1, article='machine')
 
     def setUp(self):
@@ -249,7 +253,11 @@ class YandexMarketOrderTests(TestCase):
 
     def test_cancels_new_orders_and_flags_cancellation_during_fulfillment(self):
         new = self.local_order()
-        collecting = self.local_order(790, status=Order.STATUS_COLLECTING, owner=self.user)
+        # a manager's page holds the order: it is left to the next sync while the page's lease lasts
+        manager = ShopUser.objects.create(phone='+79990000003', is_staff=True)
+        token = uuid.uuid4()
+        collecting = self.local_order(790, status=Order.STATUS_COLLECTING, owner=manager, lock_token=token,
+                                      locked_until=timezone.now() + timedelta(minutes=5))
         failed = self.local_order(791)
         cancelled = [
             market_order(789, status='CANCELLED', substatus='USER_CHANGED_MIND'),
@@ -267,14 +275,22 @@ class YandexMarketOrderTests(TestCase):
         self.assertEqual(failed.status, Order.STATUS_PROBLEM)
         self.assertEqual(collecting.alert, '')
 
-        collecting.owner = None
-        collecting.save(update_fields=['owner'])
+        # once its lease has ended, the page loses the lock to Market's change, and is told
+        Order.objects.filter(pk=collecting.pk).update(locked_until=timezone.now() - timedelta(seconds=1))
         for count in (1, 0):
             self.expect_campaign()
             self.expect_orders(cancelled[1:], {'orderIds': [790, 791]})
             self.expect_orders([], AWAITING_PACKING)
-            self.assertEqual(self.poll(), count)
+            with patch('shop.order_lock.notify_order') as notify:
+                self.assertEqual(self.poll(), count)
+            if count:
+                notify.assert_called_once()
+                self.assertEqual(notify.call_args.kwargs['token'], str(token))
+                self.assertIn('Заказ изменён Яндекс Маркетом', notify.call_args.kwargs['message'])
         collecting.refresh_from_db()
+        self.assertEqual((collecting.owner, collecting.lock_token, collecting.locked_until), (None, None, None))
+        entry = LogEntry.objects.get(object_id=str(collecting.pk))
+        self.assertEqual(entry.user.phone, '000')
         failed.refresh_from_db()
         self.assertEqual(collecting.status, Order.STATUS_COLLECTING)
         self.assertEqual(collecting.alert, new.delivery_info)
@@ -302,7 +318,9 @@ class YandexMarketOrderTests(TestCase):
         self.expect_orders([], {'orderIds': list(range(1, 51))})
         self.expect_orders([], {'orderIds': [51]})
         self.expect_orders([], AWAITING_PACKING)
-        self.assertEqual(self.poll(), 0)
+        with self.assertLogs('ym', 'WARNING') as logs:
+            self.assertEqual(self.poll(), 0)
+        self.assertIn("Order number 'local-only' of integration", logs.output[0])
 
     def test_rejects_a_malformed_order_page(self):
         self.expect_campaign()
@@ -347,6 +365,20 @@ class YandexMarketOrderTests(TestCase):
         order.refresh_from_db()
         self.assertEqual(order.status, Order.STATUS_PROBLEM)
         self.assertIn('Комплектация коробок', order.delivery_info)
+
+    def test_a_packing_failure_takes_the_lock_of_the_page_that_collected_the_order(self):
+        order = self.pack_order()
+        manager = ShopUser.objects.create(phone='+79990000003', is_staff=True)
+        Order.objects.filter(pk=order.pk).update(owner=manager, lock_token=uuid.uuid4(), locked_until=timezone.now() + timedelta(minutes=5))
+        self.expect_campaign()
+        self.expect_orders([market_order(items=[item('machine', 10, 2), item('missing', 11)])], {'orderIds': [789]})
+        with patch('shop.order_lock.notify_order') as notify, self.assertRaises(tasks.PackingFailure):
+            self.send_ready(order)
+        order.refresh_from_db()
+        self.assertEqual((order.status, order.owner, order.lock_token), (Order.STATUS_PROBLEM, None, None))
+        self.assertIn('Комплектация коробок', notify.call_args.kwargs['message'])
+        entry = LogEntry.objects.get(object_id=str(order.pk))
+        self.assertIn('блокировка', entry.change_message)
 
     def test_market_rejection_is_reported_without_including_the_response_body(self):
         order = self.pack_order()

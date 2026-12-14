@@ -9,6 +9,7 @@ from decimal import Decimal
 from unittest.mock import Mock, call, patch
 from urllib.error import HTTPError
 
+from django.contrib.admin.models import LogEntry
 from django.contrib.sites.models import Site
 from django.core import mail as django_mail
 from django.forms import modelform_factory
@@ -67,6 +68,7 @@ class OzonTests(TestCase):
             },
         )
         cls.user = ShopUser.objects.create(phone='0002')
+        ShopUser.objects.create(phone='000')  # the system user, under whom the marketplace's changes are recorded
         cls.product = add_product(1, article='machine')
 
     def setUp(self):
@@ -142,6 +144,17 @@ class OzonTests(TestCase):
         self.assertEqual((order.city, order.address), ('Казань', 'Казань'))
         self.assertEqual(order.items.get().pk, line.pk)
         self.assertEqual(Basket.objects.filter(secondary=True).count(), 1)
+        entry = LogEntry.objects.get(object_id=str(order.pk))
+        self.assertEqual(entry.user.phone, '000')
+        self.assertIn('barcode', entry.change_message)
+
+        # A manager's correction of the city and address stays
+        order.city, order.address = 'Казань', 'Республика Татарстан, Казань'
+        order.save(update_fields=['city', 'address'])
+        self.expect_postings([{**remote, 'scanit': 'after', 'analytics_data': {'city': 'Москва', 'region': 'Москва'}}])
+        self.assertEqual(self.poll(), 0)
+        order.refresh_from_db()
+        self.assertEqual((order.city, order.address), ('Казань', 'Республика Татарстан, Казань'))
 
     def test_reports_posting_api_error_without_importing_orders(self):
         self.market.expect(SPEC, POSTINGS, 'POST', {'code': 3, 'message': 'Invalid filter'}, body=POSTING_REQUEST, status=400)
@@ -223,9 +236,9 @@ class OzonTests(TestCase):
         self.assertEqual((order.delivery, order.meta['barcode']), (Order.DELIVERY_EXPRESS, 'BARCODE'))
         self.assertEqual((order.status, order.delivery_handing_date), (Order.STATUS_NEW, date(2026, 11, 29)))
 
-        # Ozon delivers the posting: the order isn't sent by us
+        # Ozon delivers the posting: the order isn't sent by us, and nothing changes
         self.expect_postings([posting(number, status='delivering')], reconcile=True)
-        self.assertEqual(self.poll(), 1)
+        self.assertEqual(self.poll(), 0)
         order.refresh_from_db()
         self.assertEqual(order.status, Order.STATUS_NEW)
 
@@ -266,12 +279,22 @@ class OzonTests(TestCase):
         self.assertEqual(Order.objects.get(integration_number=first).status, Order.STATUS_CANCELED)
         self.assertFalse(Order.objects.filter(integration_number=unknown).exists())
 
-        for status in ('cancelled', 'cancelled', 'sent_by_seller'):
+        # the alert is raised once, and a cancelled posting moves no further
+        for status, changed in (('cancelled', True), ('cancelled', False), ('sent_by_seller', False)):
             self.expect_posting_detail(second, status=status)
-            self.assertTrue(self.sync(second))
+            self.assertEqual(self.sync(second), changed)
         collecting.refresh_from_db()
         self.assertEqual(collecting.status, Order.STATUS_COLLECTING)
         self.assertEqual(collecting.alert.splitlines(), ['Ozon: отправление отменено', 'Существующее предупреждение'])
+        self.assertEqual(collecting.delivery_info, 'Ozon: отправление отменено')
+
+        # an alert the manager cleared isn't raised again
+        collecting.alert = ''
+        collecting.save(update_fields=['alert'])
+        self.expect_posting_detail(second, status='cancelled')
+        self.assertFalse(self.sync(second))
+        collecting.refresh_from_db()
+        self.assertEqual(collecting.alert, '')
 
     def test_ignores_missing_fbs_posting_and_retries_server_error(self):
         self.enable_push()
