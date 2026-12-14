@@ -118,6 +118,8 @@ export interface ProductInfo {
   recomended: boolean
   ws_pack_only: boolean  // a wholesale site sells it in whole packs of pack_factor only, see useSite().site.wholesale
   pack_factor: number
+  pack: number  // how many a basket of the site takes at a time: the pack of a product sold in packs there, else 1
+  pack_instock: boolean  // whether a whole pack is in stock, any stock when sold singly: whether it can be bought
   sales?: string[]
   sales_notes: string
   shortdescr: string

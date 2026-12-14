@@ -7,7 +7,7 @@ import { Spinner } from '@/components/loading'
 import { buttonClass } from '@/components/ui/button'
 
 import useBasket from '@/lib/basket'
-import { Product, ProductInfo } from '@/lib/types'
+import { ProductInfo } from '@/lib/types'
 
 import { SearchProduct } from '.'
 
@@ -26,7 +26,8 @@ export default function BasketButton({ product }: { product: ProductInfo | Searc
   }, [basket, product, isSuccess, isEmpty])
 
   const handleCartClick = () => {
-    addItem(product as Product)
+    // a search hit is added by its id, as the list entry it stands in for
+    addItem(product as ProductInfo)
   }
 
   return (
