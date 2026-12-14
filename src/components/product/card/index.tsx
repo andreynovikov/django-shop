@@ -99,13 +99,12 @@ export default function ProductCard({ product, gtmCategory = undefined, gtmList 
               <ProductCardLink className={buttonClass({ variant: 'success', size: 'sm' })} role="button" product={product} gtmCategory={gtmCategory} gtmList={gtmList} gtmPosition={gtmPosition}>
                 Выбрать
               </ProductCardLink>
-            // a product sold in packs only can be bought while a whole pack is in stock
-            ) : (product.ws_pack_only && product.instock >= product.pack_factor) || (!product.ws_pack_only && product.instock > 0) ? (
+            // the backend tells whether a whole pack is in stock: instock stops at 10, a pack may be larger
+            ) : product.pack_instock ? (
               <QuantityInput
                 quantity={item !== null ? item.quantity : undefined}
                 setQuantity={updateQuantity}
-                packOnly={product.ws_pack_only}
-                packFactor={product.pack_factor}
+                pack={product.pack}
                 isLoading={isLoading}
                 isPending={isPending} />
             ) : (
@@ -118,8 +117,8 @@ export default function ProductCard({ product, gtmCategory = undefined, gtmList 
               </span>
               &#8239;&#8381;
               {product.ws_pack_only && "/шт."}
-              {(product.ws_pack_only && product.pack_factor !== 1) && (
-                <> Продажа упаковками по {product.pack_factor} шт.</>
+              {product.pack > 1 && (
+                <> Продажа упаковками по {product.pack} шт.</>
               )}
             </div>
           </div>

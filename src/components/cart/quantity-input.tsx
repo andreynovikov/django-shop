@@ -16,22 +16,21 @@ const fieldClass = 'relative min-w-0 flex-1 rounded-none border-y px-2 py-1 text
 interface QuantityInputProps {
   quantity: number | undefined  // undefined when the product is not in the basket
   setQuantity: (quantity: number) => void
-  packOnly: boolean
-  packFactor: number
+  pack: number  // how many the basket takes at a time, from the backend
   isLoading?: boolean  // the basket is loading: a spinner shows in place of the field
   isPending?: boolean  // a change sent from here is on its way to the basket, until the basket is loaded again
 }
 
-// Products sold in packs only are counted in whole packs: the buttons step by the pack size
+// Products sold in packs are counted in whole packs: the buttons step by the pack size
 // and a typed quantity is rounded up to it. Zero removes the product from the basket.
 // The field shows what was typed until the basket has it. A quantity entered while a change is on its way
 // is held and sent after it: a second addition would add to the first one's quantity, and two updates
 // could arrive in either order. The basket's quantity replaces the field only when nothing is waiting.
-export default function QuantityInput({ quantity, setQuantity, packOnly, packFactor, isLoading = false, isPending = false }: QuantityInputProps) {
+export default function QuantityInput({ quantity, setQuantity, pack, isLoading = false, isPending = false }: QuantityInputProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const unsent = useRef(false)  // typed or stepped, still in the debounce
   const held = useRef<number | undefined>(undefined)  // entered while a change was on its way
-  const step = packOnly && packFactor !== 1 ? packFactor : 1
+  const step = pack > 1 ? pack : 1
 
   // The change is pending until the basket is loaded again, so quantity is up to date once it is done
   const settle = useEffectEvent(() => {
@@ -71,7 +70,7 @@ export default function QuantityInput({ quantity, setQuantity, packOnly, packFac
     else if (v > MAX_QUANTITY)
       v = MAX_QUANTITY
     if (step !== 1)
-      v = Math.floor(packFactor * Math.ceil(v / packFactor))
+      v = step * Math.ceil(v / step)
     updateQuantity(v)
   }
 
