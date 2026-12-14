@@ -1,6 +1,6 @@
 """
 The product admin beyond what Django does: saving a product, the list of products, how categories are labelled,
-the stock page and copying a product. See settings.py on how to run.
+the stock page, importing products and copying a product. See settings.py on how to run.
 """
 import json
 import re
@@ -16,6 +16,7 @@ from django.contrib.sessions.backends.db import SessionStore
 from django.contrib.sites.models import Site
 from django.core.exceptions import PermissionDenied
 from django.core.files.base import ContentFile
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import path
@@ -436,6 +437,60 @@ class AddIntegrationsActionTests(AdminPageTests):
         self.assertEqual([entry.get_change_message() for entry in LogEntry.objects.filter(object_id='1')],
                          ['Удален внешняя интеграция “WB“. Удален внешняя интеграция “Фид“.'])
         self.assertEqual(Product.objects.get(pk=1).num, 5)  # its stock left as it is
+
+
+@override_settings(ROOT_URLCONF=__name__, IMPORT_EXPORT_TMP_STORAGE_CLASS='import_export.tmp_storages.CacheStorage')
+class ImportTests(AdminPageTests):
+    """
+    The import matches the file's rows to products by the field chosen in its form, and the confirmation carries the
+    choice. The uploaded file waits in the cache rather than in the temporary directory.
+    """
+
+    def setUp(self):
+        super().setUp()
+        Product.objects.filter(pk=1).update(article='A-1', partnumber='PN-1', gtin='4600000000017')
+        add_product(2)  # article, partnumber and gtin blank
+
+    def import_page(self):
+        return self.form_data(self.admin.import_action(self.request()), None)  # its form has no id, the logout form has
+
+    def upload(self, csv, id_field):
+        """ The preview of the file, with the confirmation form unless the file has errors """
+        formats = [str(i) for i, file_format in enumerate(self.admin.get_import_formats()) if file_format().get_title() == 'csv']
+        data = {**self.import_page(), 'format': formats, 'id_field': [id_field],
+                'import_file': SimpleUploadedFile('products.csv', csv.encode(), 'text/csv')}
+        return self.admin.import_action(self.request(data))
+
+    def confirm(self, preview, **changes):
+        data = {**self.form_data(preview, None), **{name: [value] for name, value in changes.items()}}
+        return self.admin.process_import(self.request(data))
+
+    def titles(self):
+        return dict(Product.objects.values_list('pk', 'title'))
+
+    def test_page_offers_the_fields(self):
+        self.assertEqual(self.import_page()['id_field'], ['id'])
+
+    def test_rows_matched_by_the_chosen_field(self):
+        for id_field, value in (('id', '1'), ('code', 'p1'), ('article', 'A-1'), ('partnumber', 'PN-1'), ('gtin', '4600000000017')):
+            with self.subTest(id_field=id_field):
+                preview = self.upload(f'{id_field},title\n{value},Найден по {id_field}\n', id_field)
+                self.assertEqual(self.form_data(preview, None)['id_field'], [id_field])
+                self.assertEqual(self.confirm(preview).status_code, 302)
+                self.assertEqual(self.titles(), {1: f'Найден по {id_field}', 2: 'Товар 2'})
+
+    def test_row_without_a_value_refused(self):
+        """ It would otherwise match a product whose field is blank """
+        content = self.upload('article,title\n,Без кода\n', 'article').render().content.decode()
+        self.assertIn('В строке нет значения поля article, по которому ищутся товары', content)
+        self.assertNotIn('process_import', content)  # no confirmation form
+        self.assertEqual(self.titles(), {1: 'Товар 1', 2: 'Товар 2'})
+
+    def test_confirmation_refuses_a_field_not_offered(self):
+        preview = self.upload('code,title\np1,Найден по названию\n', 'code')
+        self.assertEqual(self.form_data(preview, None)['id_field'], ['code'])
+        self.assertEqual(self.confirm(preview, id_field='title').status_code, 200)  # the form again, with its error
+        self.assertEqual(self.titles(), {1: 'Товар 1', 2: 'Товар 2'})
 
 
 @override_settings(ROOT_URLCONF=__name__)
