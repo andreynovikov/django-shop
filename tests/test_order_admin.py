@@ -27,7 +27,8 @@ from django.urls import path, resolve, reverse
 from django.utils import timezone
 from django.utils.html import escape
 
-from shop.admin.views import product_stock_view
+from shop.admin.order_supply import order_products
+from shop.admin.views import goto_order, product_stock_view
 from shop.models import Act, ActOrder, Box, Contractor, Courier, Integration, Manager, Order, OrderItem, Product, ShopUser, \
     Stock, Store, Supplier
 from sewingworld.models import SiteProfile
@@ -215,6 +216,41 @@ class SupplyTests(Base):
     def test_product_list_of_wrong_filters_is_empty(self):
         html = self.admin.order_product_list(self.request(query={'filters': 'status=all&nonsense=1'})).content.decode()
         self.assertNotIn('Janome', html)
+
+    def test_nothing_checked_lists_the_products_of_the_orders_the_list_shows(self):
+        done = self.order((self.needles, 7), status=Order.STATUS_DONE)
+        for query in ('', f'status=all&id__in={done.pk}'):
+            with self.subTest(query=query):
+                _, response = self.changelist(query, action='order_product_list_action', index='0', select_across='0')
+                path, passed = response['Location'].split('?')
+                self.assertEqual((path, QueryDict(passed)['filters']), ('products/', query))
+        # by default the active orders, as the list shows them
+        for query in ({'filters': ''}, {}):
+            with self.subTest(query=query):
+                html = self.admin.order_product_list(self.request(query=query)).content.decode()
+                self.assertIn(f'№{self.orders[0].pk}<', html)
+                self.assertNotIn(f'№{done.pk}<', html)
+
+    def test_order_0_is_no_order(self):
+        html = self.admin.order_product_list(self.request(query={'orders': '0'})).content.decode()
+        self.assertNotIn('Janome', html)
+
+    def test_stock_of_all_the_products_in_one_query(self):
+        with self.assertNumQueries(2):  # the items, then their stock
+            products = order_products(Order.objects.values('pk'), None)
+        self.assertEqual(len({product['product_id'] for product in products}), 3)
+
+    def test_product_list_escapes_what_staff_typed(self):
+        self.machine.comment_packer = '<b>хрупкое</b>'
+        self.machine.save()
+        self.own.code = '<i>Ур</i>'
+        self.own.save()
+        html = self.admin.order_product_list(self.request(query={'orders': str(self.orders[0].pk)})).content.decode()
+        self.assertIn('&lt;b&gt;хрупкое&lt;/b&gt;', html)
+        self.assertIn('&lt;i&gt;Ур&lt;/i&gt;:&nbsp;2<br/>', html)
+        self.assertNotIn('<b>хрупкое', html)
+        html = self.admin.document(self.request(query={}), self.orders[0].pk, 'productlist').content.decode()
+        self.assertIn('&lt;b&gt;хрупкое&lt;/b&gt;', html)
 
 
 class ShippingTests(Base):
@@ -551,6 +587,38 @@ class PermissionTests(Base):
             self.admin.document(self.request(query={}, user=spb), order.pk, 'bill')
         with self.assertRaises(Http404):
             self.admin.discount_form(self.request({'discount': 5, 'unit': 'pct'}, user=spb), order.pk)
+
+    def test_staff_of_some_sites_list_the_products_and_alerts_of_their_orders(self):
+        spb_site = Site.objects.create(pk=6, domain='spb.test', name='СПб')
+        theirs = self.order((self.needles, 1), site=spb_site, alert='Позвонить')
+        other = self.order((self.machine, 1), alert='Чужой')
+        spb = self.staff_with('view_order', 'change_order', 'change_order_spb')
+        html = self.admin.order_product_list(self.request(query={'orders': f'{theirs.pk},{other.pk}'}, user=spb)).content.decode()
+        self.assertIn('Иглы', html)
+        self.assertIn('<span style="color: var(--error-fg)">отсутствует</span>', html)  # no stock anywhere
+        self.assertNotIn('Janome', html)
+        with mock.patch('shop.admin.order.OrderAdmin.get_list_display', return_value=['id']):  # the alerts only
+            html = self.admin.changelist_view(self.request(query={}, user=spb)).render().content.decode()
+        self.assertIn(reverse('admin:shop_order_change', args=[theirs.pk]), html)
+        self.assertNotIn('Чужой', html)
+
+    def test_going_to_an_order_shows_its_page(self):
+        for number, location in (
+            (' 12 ', reverse('admin:shop_order_change', args=[12])),
+            ('12a', reverse('admin:index')),
+            ('', reverse('admin:index')),
+        ):
+            with self.subTest(number=number):
+                request = self.request(query={'order': number})
+                request.META['HTTP_REFERER'] = 'https://elsewhere.test/'
+                self.assertEqual(goto_order(request)['Location'], location)
+        # a missing order and one of another site look the same
+        spb = self.staff_with('view_order', 'change_order', 'change_order_spb')
+        for order_id in (str(self.order().pk), '999999'):
+            with self.subTest(order_id=order_id):
+                request = self.request(query={}, user=spb)
+                response = self.admin.change_view(request, order_id)
+                self.assertEqual((response.status_code, response['Location']), (302, reverse('admin:index')))
 
     @mock.patch('django.contrib.admin.ModelAdmin.change_view')  # the form itself needs constance from the cache
     def test_opening_without_change_permission_does_not_lock(self, change_view):

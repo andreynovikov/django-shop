@@ -9,7 +9,7 @@
     </style>
 {% endblock %}
 {% block object-tools-items %}
-    {% get_alert_orders as orders %}
+    {% get_alert_orders cl.root_queryset as orders %}
     {% if orders|length > 0 %}
         {% if orders|length < 10 %}
         {% for order in orders %}
