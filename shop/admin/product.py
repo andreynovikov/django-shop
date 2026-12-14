@@ -246,6 +246,11 @@ class ProductChangeList(ChangeList):
             *STOCK_PREFETCH, Prefetch('integrations', queryset=Integration.objects.only('id')))
 
 
+# The columns of the stock correction page that its links sort by
+STOCK_CORRECTION_SORT = ('product__id', 'product__article', 'product__partnumber', 'product__title', 'quantity',
+                         'correction', 'reason', 'supplier__name')
+
+
 @admin.register(Product)
 class ProductAdmin(ImportExportMixin, SortableAdminBase, admin.ModelAdmin, DynamicArrayMixin):
     @admin.display(description='Ид/1С/PN', ordering='code')
@@ -708,8 +713,10 @@ class ProductAdmin(ImportExportMixin, SortableAdminBase, admin.ModelAdmin, Dynam
 
     def stock_correction_view(self, request):
         check_permission(self, request)
-        sort = request.GET.get('o', 'product__title')
-        stock = Stock.objects.filter(~Q(correction=0)).order_by(sort)
+        sort = request.GET.get('o')
+        if sort not in STOCK_CORRECTION_SORT:
+            sort = 'product__title'
+        stock = Stock.objects.filter(~Q(correction=0)).select_related('product', 'supplier').order_by(sort, 'pk')
         context = {
             'title': 'Коррекция склада',
             'stock': stock,

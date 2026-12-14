@@ -334,6 +334,31 @@ class StockPageTests(AdminPageTests):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(self.stock()['С1'], (5, 1, ''))
 
+    def corrections(self, sort=None):
+        """ The stock correction page sorted by the column, the titles of its rows in their order """
+        response = self.admin.stock_correction_view(self.request(path=f'/?o={sort}' if sort else '/'))
+        html = response.render().content.decode()
+        return sorted((title for title in ('Товар 1', 'Товар 2', 'Товар 3') if title in html), key=html.index), html
+
+    def test_corrections_sort_by_the_columns_of_the_page_only(self):
+        for pk, correction in ((3, -1), (2, 4)):
+            Stock.objects.create(product=add_product(pk), supplier=self.suppliers[2], correction=correction, reason='счёт')
+        titles, html = self.corrections()
+        self.assertEqual(titles, ['Товар 1', 'Товар 2', 'Товар 3'])  # by title
+        self.assertEqual(self.corrections('correction')[0], ['Товар 3', 'Товар 1', 'Товар 2'])
+        # anything else, a name the model doesn't have or a path through many rows, sorts by title too
+        for sort in ('nonsense', 'product__sites__order__id', '-correction'):
+            with self.subTest(sort=sort):
+                self.assertEqual(self.corrections(sort)[0], ['Товар 1', 'Товар 2', 'Товар 3'])
+
+    def test_corrections_take_the_same_queries_however_many_rows(self):
+        def page():
+            return self.admin.stock_correction_view(self.request()).render()
+        few = count_queries(page)
+        for pk in range(2, 6):
+            Stock.objects.create(product=add_product(pk), supplier=self.suppliers[2], correction=1)
+        self.assertEqual(count_queries(page), few)
+
 
 @override_settings(ROOT_URLCONF=__name__)
 class InStockFilterTests(AdminPageTests):
