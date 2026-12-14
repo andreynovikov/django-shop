@@ -1,9 +1,12 @@
 """
 The catalog: categories, product kinds and products. See settings.py on how to run.
 """
+import os
+import tempfile
+
 from django.contrib.sites.models import Site
 from django.db.models import F
-from django.test import TestCase
+from django.test import TestCase, override_settings
 
 from shop.models import Category, Favorites, Manufacturer, Order, OrderItem, Product, ProductImage, ProductKind, ProductPrice, ProductRelation, \
     ProductSet, SalesAction, ShopUser, Stock, Store, Supplier
@@ -537,6 +540,17 @@ class ProductTests(Base):
     def test_outside_the_sites_catalog_is_not_found(self):
         self.assertEqual(self.get('products/2/').status_code, 404)
         self.assertEqual(self.get('products/999/').status_code, 404)
+
+    def test_title_in_the_stitches_image_is_escaped(self):
+        media = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(override_settings(MEDIA_ROOT=media))
+        os.makedirs(os.path.join(media, 'images/test/stitches'))
+        with open(os.path.join(media, 'images/test/stitches/p1_stitches.jpg'), 'wb') as file:
+            file.write(b'stitches')
+        Product.objects.filter(pk=1).update(title='Janome "Sew" <Mini>', stitches='<p>Строчки</p>')
+        stitches = self.get('products/1/').json()['stitches']
+        self.assertTrue(stitches.startswith('<p>Строчки</p><div><img class="img-fluid" src="http://testserver/media/'), stitches)
+        self.assertIn('alt="Строчки швейной машины Janome &quot;Sew&quot; &lt;Mini&gt;"', stitches)
 
     def test_by_code(self):
         self.assertEqual(self.get('products/p1/bycode/').json()['id'], 1)
