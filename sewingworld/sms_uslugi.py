@@ -21,10 +21,12 @@ class Client(object):
         headers = {
             'Content-Type': 'application/x-www-form-urlencoded'
             }
-        conn = HTTPSConnection(host)
-        conn.request('POST', url, values, headers)
-        response = conn.getresponse()
-        data = response.read()
+        conn = HTTPSConnection(host, timeout=30)  # not to hold up the priority queue
+        try:
+            conn.request('POST', url, values, headers)
+            data = conn.getresponse().read()
+        finally:
+            conn.close()
         return json.loads(data.decode('utf-8'))
 
     def send(self, to, message, express=False, check=False):

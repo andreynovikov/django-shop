@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
+from django.views.decorators.debug import sensitive_variables
 
 from constance import config
 
@@ -17,6 +18,7 @@ class SmsFailure(Exception):
     """ The provider didn't take the message, such as for want of funds or a wrong key: the tasks retry """
 
 
+@sensitive_variables()  # the message (codes, login tokens), and the providers' keys in the frames it calls
 def send_sms(phone, message, bonuses=False):
     """
     Sends an SMS through the provider chosen in constance (sw_sms_provider). With bonuses, sms.ru is called with

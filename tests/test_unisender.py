@@ -1,6 +1,7 @@
 """
 The UniSender client: what it posts. urlopen is mocked. See settings.py on how to run.
 """
+from io import BytesIO
 from unittest import mock
 from urllib.parse import parse_qs
 
@@ -13,11 +14,10 @@ class SendEmailTests(SimpleTestCase):
     def test_each_mail_sends_only_its_own_fields(self):
         sent = []
 
-        def urlopen(request):
+        def urlopen(request, timeout):
+            self.assertGreater(timeout, 0)
             sent.append(parse_qs(request.data.decode()))
-            response = mock.Mock()
-            response.read.return_value = b'{"result": {}}'
-            return response
+            return BytesIO(b'{"result": {}}')
 
         client = Unisender(api_key='key')
         with mock.patch('integrations.unisender.unisender.urlopen', urlopen):

@@ -75,6 +75,33 @@ class TaskTests(Base):
         self.assertEqual([(position['name'], position['quantity'], position['price']) for position in positions],
                          [('Машина', 2, '540.00'), ('Нитки', 2, '333.33'), ('Нитки', 1, '333.34'), ('Доставка', 1, '345.50')])
 
+    def test_order_goes_to_the_terminal_with_the_sellers_credentials(self):
+        order = self.order(status=Order.STATUS_COLLECTED, document='')
+        self.urlopen.return_value = answer({'id': 'doc2'})
+        self.assertEqual(create_modulpos_order.run(order.pk), 'doc2')
+        self.assertEqual(self.requests(), [('POST', 'https://service.modulpos.ru/api/v2/retail-point/t1/order')])
+        request = self.urlopen.call_args.args[0]
+        self.assertEqual(request.get_header('Authorization'), 'Basic ' + base64.b64encode(b'login:secret').decode())
+        self.assertGreater(self.urlopen.call_args.kwargs['timeout'], 0)
+        self.update.delay.assert_called_once_with(order.pk, {'hidden_tracking_number': 'doc2'})
+
+    def test_order_the_terminal_has_already_is_no_problem(self):
+        order = self.order(status=Order.STATUS_COLLECTED, document='')
+        self.urlopen.side_effect = [error(409, 'object-already-exists')]
+        self.assertEqual(create_modulpos_order.run(order.pk), 'object-already-exists')
+        self.update.delay.assert_called_once_with(order.pk, {}, append={'manager_comment': 'object-already-exists'})
+
+    def test_order_the_terminal_refuses_is_a_problem_and_tried_again(self):
+        order = self.order(status=Order.STATUS_COLLECTED, document='')
+        for answered in (error(400, "Validation failed for object='orderDto'. Error count: 1"),
+                         HTTPError('https://service.modulpos.ru', 502, 'Bad Gateway', {}, io.BytesIO(b'<html>'))):
+            self.update.reset_mock()
+            self.urlopen.side_effect = [answered]
+            with self.subTest(status=answered.code), self.assertLogs('shop', 'ERROR'), self.assertRaises(ModulPOSError):
+                create_modulpos_order.run(order.pk)  # called directly, the retry raises
+            message = "Validation failed for object='orderDto'. Error count: 1" if answered.code == 400 else 'Неизвестная ошибка взаимодействия с МодульКасса'
+            self.update.delay.assert_called_once_with(order.pk, {'status': Order.STATUS_PROBLEM}, append={'manager_comment': message})
+
     def test_sale_receipt_is_kept(self):
         order = self.order()
         self.urlopen.side_effect = [cashdocs(sold=True), io.BytesIO()]

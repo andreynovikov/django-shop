@@ -88,7 +88,7 @@ python manage.py postman_spec /tmp/spec.json  # OpenAPI spec of the Postman coll
 - Admin icons are Tabler's (`ti ti-…` webfont, and `staticfiles/admin/img/` replacing Django's files with the same names, sizes and sprite layouts). When `tests/test_admin_icons.py` fails after a Django upgrade, rerun `manage.py admin_icons <@tabler/icons package dir>`.
 - Clean editor HTML in admin forms, not storefront code or model `save()`: products, adverts and stores with `shop.tidy.tidy_html5`, news with strict cleanup.
 - Use `HTMLTextarea` only for fields storefronts render as HTML, updating `tests/test_html_fields.py` with the form. Add new file-field `upload_to` folders to `FILEMANAGER_PROTECTED` in `sewingworld/settings/admin.py`.
-- Mark functions handling secrets with `@sensitive_variables()`: `ErrorCaptureMiddleware` captures frames' locals.
+- Mark functions handling secrets with `@sensitive_variables()`: `ErrorCaptureMiddleware` captures frames' locals, those of urllib, http.client and urllib3 below the call included, and the decorator also hides those. Give every call to another service a timeout (`tests/test_outbound_timeouts.py` reads the code for them).
 - `errors`, `filemanager`, `reviews` and other independent packages are changed and tested in their own repositories and consumed as releases; never patch installed packages or rely on local clones. They release from annotated `vX.Y.Z` tags: get explicit push/release authorization. Afterwards `uv add --refresh-package <pkg> '<pkg>>=<version>'`. Independent apps need English catalogs as well as Russian; tests expecting English must activate `en`.
 
 ## Operations

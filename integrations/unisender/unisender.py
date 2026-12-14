@@ -7,6 +7,10 @@ from urllib.request import Request, urlopen
 from collections import OrderedDict
 import json
 
+from django.views.decorators.debug import sensitive_variables
+
+TIMEOUT = 30  # seconds a call may wait for UniSender's answer
+
 
 class Unisender(object):
     errorMessage = ''
@@ -25,6 +29,7 @@ class Unisender(object):
         else:
             self.base_api_url = 'http://api.unisender.com/{0}/api/'.format(self.lang)
 
+    @sensitive_variables()  # the params, and urllib's frames, hold the API key
     def run(self, method, data, params=None):
         url = '{0}{1}'.format(self.base_api_url, method)
         params = OrderedDict(params or {})  # a dict of its own: a shared default passed one mail's cc on to the next
@@ -32,8 +37,8 @@ class Unisender(object):
         params.update(data)
         params = urlencode(self.http_build_query(params), doseq=True)
         request = Request(url, params.encode(), {"User-Agent": "PyUniSender 0.1.2"})
-        response = urlopen(request)
-        result = json.loads(response.read().decode())
+        with urlopen(request, timeout=TIMEOUT) as response:
+            result = json.loads(response.read().decode())
         try:
             if 'error' in result:
                 self.errorMessage = result['error']

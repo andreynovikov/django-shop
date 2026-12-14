@@ -470,60 +470,15 @@ def _send_ready(integration, order, market_id, status, substatus):
     return f'{market_id}: {status} {substatus}'
 
 
-def get_order_details(order_id):
-    order = Order.objects.get(id=order_id)
-    market_order = order.integration_number
-    if not market_order:
-        raise TaskFailure('Order {} does not have a Yandex.Market order number'.format(order_id))
-
-    campaign_id = order.integration.settings.get('ym_campaign', '')
-    api_key = order.integration.settings.get('api_key', '')
-
-    url = 'https://api.partner.market.yandex.ru/v2/campaigns/{campaignId}/orders/{orderId}.json'.format(campaignId=campaign_id, orderId=market_order)
-    headers = {
-        'Api-Key': api_key,
-    }
-    request = Request(url, None, headers)
-    logger.info('<<< ' + request.full_url)
-    try:
-        response = urlopen(request)
-        result = json.loads(response.read().decode('utf-8'))
-        logger.debug(result)
-        return result.get('order', {})
-    except HTTPError as e:
-        content = e.read()
-        error = json.loads(content.decode('utf-8'))
-        logger.error(error)
-        message = error.get('errors', [{}])[0].get('message', 'Неизвестная ошибка взаимодействия с Яндекс Маркетом')
-        raise TaskFailure(message) from e
-
-
+@sensitive_variables()
 def get_labels_data(order_id):
-    order = Order.objects.get(id=order_id)
-    market_order = order.integration_number
-    if not market_order:
-        raise TaskFailure('Order {} does not have a Yandex.Market order number'.format(order_id))
-
+    """ Market's data for the labels of the order's boxes, for the admin's labels page, which waits for it """
+    order = Order.objects.select_related('integration').get(id=order_id)
+    if not order.integration_number:
+        raise TaskFailure(f'Order {order_id} does not have a Yandex.Market order number')
     campaign_id = order.integration.settings.get('ym_campaign', '')
-    api_key = order.integration.settings.get('api_key', '')
-
-    url = 'https://api.partner.market.yandex.ru/v2/campaigns/{campaignId}/orders/{orderId}/delivery/labels/data.json'.format(campaignId=campaign_id, orderId=market_order)
-    headers = {
-        'Api-Key': api_key,
-    }
-    request = Request(url, None, headers)
-    logger.info('<<< ' + request.full_url)
-    try:
-        response = urlopen(request)
-        result = json.loads(response.read().decode('utf-8'))
-        logger.debug(result)
-        return result.get('result', {})
-    except HTTPError as e:
-        content = e.read()
-        error = json.loads(content.decode('utf-8'))
-        logger.error(error)
-        message = error.get('errors', [{}])[0].get('message', 'Неизвестная ошибка взаимодействия с Яндекс Маркетом')
-        raise TaskFailure(message) from e
+    path = f'/v2/campaigns/{campaign_id}/orders/{order.integration_number}/delivery/labels/data'
+    return _market_request(order.integration, 'GET', path).get('result', {})
 
 
 @shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, rate_limit='1/s', retry_backoff=300, retry_jitter=False)
