@@ -11,8 +11,10 @@ from io import StringIO
 from types import SimpleNamespace
 from unittest import mock
 
+from celery import current_app
 from celery.app.trace import build_tracer
 from celery.signals import before_task_publish
+from celery.utils.saferepr import saferepr
 
 from django.core.management import CommandError, call_command
 from django.contrib.sites.models import Site
@@ -215,6 +217,23 @@ class RerunTests(Published):
             with mock.patch.object(task, 'delay') as delay:
                 call_command('rerun_task', record.task_id, stdout=StringIO())
             delay.assert_called_once_with(*args, **kwargs)
+
+    def test_records_with_arguments_cut_short_are_not_run_again(self):
+        """ Celery cuts a long or deep repr of the arguments, which would read as other arguments """
+        amqp, task = current_app.amqp, send_email_confirmation
+        for name, args in (
+            ('long', (0, 'x' * amqp.argsrepr_maxsize, 2)),
+            ('deep', ({'a': {'b': {'c': {'d': 1}}}}, 'buyer@example.com', 2)),
+        ):
+            argsrepr = saferepr(args, amqp.argsrepr_maxsize, maxlevels=current_app.conf.task_repr_maxlevels)
+            self.assertIn('...', argsrepr)
+            for task_args in (argsrepr, json.dumps(argsrepr)):  # waiting, and as the worker stores it
+                with self.subTest(name, stored=task_args[:1]):
+                    TaskResult.objects.update_or_create(task_id='cut', defaults={
+                        'task_name': task.name, 'task_args': task_args, 'task_kwargs': '{}'})
+                    with mock.patch.object(task, 'delay') as delay, self.assertRaisesMessage(CommandError, 'cut short'):
+                        call_command('rerun_task', 'cut')
+                    delay.assert_not_called()
 
     def test_tasks_with_secrets_are_not_run_again(self):
         # Their records hold the stars instead of the secrets
