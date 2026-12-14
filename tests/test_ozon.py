@@ -12,6 +12,7 @@ from urllib.error import HTTPError
 from django.contrib.admin.models import LogEntry
 from django.contrib.sites.models import Site
 from django.core import mail as django_mail
+from django.db.models import F
 from django.forms import modelform_factory
 from django.test import Client, TestCase
 from django.urls import reverse
@@ -22,7 +23,7 @@ from sewingworld.models import SiteProfile
 from shop.admin.forms import IntegrationAdminForm
 from shop.models import Basket, Contractor, Integration, HealthCheck, Order, Product, ProductIntegration, ShopUser
 
-from .fixtures import add_marketplace_sites, add_product, mock_constance
+from .fixtures import add_marketplace_sites, add_product, add_products, mock_constance
 from .marketplace_api import OpenAPIMock, load_spec
 
 
@@ -338,6 +339,35 @@ class OzonTests(TestCase):
         self.send_stock(self.product)
         link.refresh_from_db()
         self.assertFalse(link.notify_stock)
+
+    def test_marked_products_go_in_chunks_that_fill_a_request_each(self):
+        ids = range(100, 201)  # two warehouses: 50 products a request
+        add_products(*ids)
+        ProductIntegration.objects.bulk_create(ProductIntegration(product_id=pk, integration=self.integration, notify_stock=True) for pk in ids)
+        with patch.object(tasks.notify_product_stocks, 's') as task:
+            self.assertEqual(tasks.notify_marked_stocks.run(), 101)
+        chunks = [call.args[0] for call in task.call_args_list]
+        self.assertEqual([len(chunk) for chunk in chunks], [50, 50, 1])
+        self.assertEqual(sorted(pk for chunk in chunks for pk in chunk), list(ids))
+
+    def test_a_request_takes_at_most_a_hundred_stocks_and_the_products_left_wait(self):
+        """ Of 34 products, 33 at three warehouses: a 34th would make 102 rows """
+        warehouses = [{'id': 101}, {'id': 102}, {'id': 103}]
+        Integration.objects.filter(pk=self.integration.pk).update(settings={**self.integration.settings, 'warehouses': warehouses})
+        ids = range(100, 134)
+        add_products(*ids)
+        Product.objects.filter(pk__in=ids).update(article=F('code'))
+        products = list(Product.objects.filter(pk__in=ids))  # in the task's order, by title
+        ProductIntegration.objects.bulk_create(ProductIntegration(product=product, integration=self.integration, notify_stock=True)
+                                               for product in products)
+        rows = [{'offer_id': product.article, 'stock': 20, 'warehouse_id': warehouse['id']} for product in products[:33] for warehouse in warehouses]
+        response = {'result': [{'offer_id': row['offer_id'], 'warehouse_id': row['warehouse_id'], 'updated': True, 'errors': []} for row in rows]}
+        self.market.expect(SPEC, STOCKS, 'POST', response, body={'stocks': rows})
+        stocks = {pk: 24 for pk in ids}
+        with patch.object(Product, 'get_stocks', side_effect=[stocks, stocks]):
+            tasks.notify_product_stocks.run(list(ids), self.integration.utm_source, target_site_id=self.integration.target_site_id)
+        pending = ProductIntegration.objects.filter(integration=self.integration, notify_stock=True)
+        self.assertEqual(list(pending.values_list('product', flat=True)), [products[33].pk])
 
     def test_keeps_stock_pending_when_ozon_limits_the_rate_for_one_warehouse(self):
         link = ProductIntegration.objects.create(product=self.product, integration=self.integration, notify_stock=True)

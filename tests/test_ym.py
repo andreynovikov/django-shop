@@ -22,7 +22,7 @@ from sewingworld.models import SiteProfile
 from shop import health
 from shop.models import Basket, Box, Contractor, HealthCheck, Integration, Order, ProductIntegration, ShopUser
 
-from .fixtures import add_marketplace_sites, add_product
+from .fixtures import add_marketplace_sites, add_product, add_products
 from .marketplace_api import OpenAPIMock, load_spec, validate_json
 
 
@@ -504,6 +504,16 @@ class YandexMarketOrderTests(TestCase):
         check = self.health('notify_product_stocks')
         self.assertEqual(check.failures, 1)
         self.assertIn('Unknown sku', check.error)
+
+    def test_marked_products_go_in_requests_the_schema_allows(self):
+        products = add_products(2, 3)
+        for product in (self.product, *products):
+            ProductIntegration.objects.create(product=product, integration=self.integration, notify_stock=True)
+        with patch.object(tasks, 'STOCK_REQUEST_LIMIT', 2), patch.object(tasks.notify_product_stocks, 's') as task:
+            self.assertEqual(tasks.notify_marked_stocks.run(), 3)
+        chunks = [call.args[0] for call in task.call_args_list]
+        self.assertEqual([len(chunk) for chunk in chunks], [2, 1])
+        self.assertEqual(sorted(pk for chunk in chunks for pk in chunk), [1, 2, 3])
 
     def test_sends_no_stock_for_products_gone(self):
         self.assertIsNone(tasks.notify_product_stocks.run([0], self.integration.utm_source, target_site_id=self.integration.target_site_id))

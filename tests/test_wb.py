@@ -4,7 +4,9 @@ operations of the bundled API schemas in tests/data/marketplaces, so nothing rea
 on how to run.
 """
 from datetime import UTC, datetime
+from io import BytesIO
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 from django.contrib.admin.models import LogEntry
 from django.contrib.sites.models import Site
@@ -28,6 +30,10 @@ STATUSES = '/api/v3/orders/status'
 CARDS = '/content/v2/get/cards/list'
 STOCKS = '/api/v3/stocks/{warehouseId}'
 NOW = datetime(2026, 11, 25, 12, tzinfo=UTC)
+
+
+def server_error(body):
+    return HTTPError('https://marketplace-api.wildberries.ru', 503, 'Service Unavailable', {}, BytesIO(body.encode()))
 
 
 def order_data(order_id, warehouse_id, *skus):
@@ -138,12 +144,21 @@ class WildberriesTests(TestCase):
         check = HealthCheck.objects.get(integration=self.integration, operation='integrations.wb.tasks.get_integration_new_orders')
         self.assertIn('<html>Bad gateway</html>', check.error)
 
-    def test_reports_new_order_api_rate_limit(self):
+    def test_retries_a_rate_limit_or_a_server_error_whatever_the_body(self):
         self.expect_warehouses()
         self.market.expect(ORDERS, NEW_ORDERS, 'GET', {'status': 429, 'detail': 'Rate limit reached'}, status=429)
-        with self.assertLogs('wb', 'ERROR'), self.assertRaisesRegex(tasks.TaskFailure, 'Rate limit reached'):
+        with self.assertLogs('wb', 'ERROR'), self.assertRaisesRegex(OSError, 'Rate limit reached') as raised:  # retried
             self.run_task(tasks.get_integration_new_orders)
+        self.assertEqual(raised.exception.status, 429)
         self.assertFalse(Order.objects.exists())
+
+        # a server error, which the schemas don't describe
+        with patch('integrations.wb.tasks.urlopen', side_effect=server_error('{"detail": "Maintenance"}')), \
+                self.assertLogs('wb', 'ERROR'), self.assertRaisesRegex(OSError, 'Maintenance') as raised:
+            self.run_task(tasks.get_integration_new_orders)
+        self.assertEqual(raised.exception.status, 503)
+        check = HealthCheck.objects.get(integration=self.integration, operation='integrations.wb.tasks.get_integration_new_orders')
+        self.assertEqual(check.error.splitlines()[0], 'HTTP 503: Maintenance')
 
     def expect_status(self, status, *order_ids):
         order_ids = order_ids or (555,)
@@ -254,6 +269,40 @@ class WildberriesTests(TestCase):
         self.product_link.refresh_from_db()
         self.assertTrue(self.product_link.notify_stock)
         self.assertIsNone(self.product_link.meta)
+
+    def test_a_key_the_card_lookup_refuses_is_the_integrations_failure(self):
+        """ Such as one without the Content scope: the products would go without stock while health stayed green """
+        for status in (401, 403):
+            with self.subTest(status=status):
+                self.expect_card_lookup({'title': 'unauthorized', 'detail': 'No access to content', 'status': status}, status=status)
+                with patch('integrations.wb.tasks.sleep'), self.assertLogs('wb', 'ERROR'), \
+                        self.assertRaisesRegex(tasks.TaskFailure, 'No access to content'):
+                    self.run_task(tasks.notify_product_stocks, [self.product.pk])
+                self.product_link.refresh_from_db()
+                self.assertTrue(self.product_link.notify_stock)
+        self.assertEqual(HealthCheck.objects.get(operation='integrations.wb.tasks.notify_product_stocks').failures, 2)
+
+    def test_a_card_lookup_refused_for_the_product_waits_for_the_next_run(self):
+        self.expect_card_lookup({'title': 'bad request', 'detail': 'Invalid filter', 'status': 400}, status=400)
+        with patch('integrations.wb.tasks.sleep'), self.assertLogs('wb', 'ERROR'):
+            self.assertFalse(self.run_task(tasks.notify_product_stocks, [self.product.pk]))
+        self.product_link.refresh_from_db()
+        self.assertTrue(self.product_link.notify_stock)
+        self.assertEqual(HealthCheck.objects.get(operation='integrations.wb.tasks.notify_product_stocks').failures, 0)
+
+    def test_retries_a_server_error_of_the_card_lookup(self):
+        with patch('integrations.wb.tasks.urlopen', side_effect=server_error('{"detail": "Maintenance"}')), \
+                patch('integrations.wb.tasks.sleep'), self.assertLogs('wb', 'ERROR'), self.assertRaises(OSError):
+            self.run_task(tasks.notify_product_stocks, [self.product.pk])
+        self.product_link.refresh_from_db()
+        self.assertTrue(self.product_link.notify_stock)
+
+    def test_retries_zeroing_that_wildberries_limits_by_the_rate(self):
+        """ It is queued once, when the product leaves the integration: a failure would leave its stock there """
+        self.market.expect(ITEMS, STOCKS, 'PUT', {'title': 'too many requests', 'detail': 'Rate limit reached', 'status': 429},
+                           status=429, path_params={'warehouseId': 101}, body={'stocks': [{'chrtId': 42, 'amount': 0}]})
+        with self.assertLogs('wb', 'ERROR'), self.assertRaises(OSError):
+            self.run_task(tasks.zero_out_stocks, [42])
 
     def test_zeroes_the_stock_of_sizes_by_their_ids(self):
         self.expect_stock(amount=0)

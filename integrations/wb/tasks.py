@@ -26,7 +26,7 @@ from django.views.decorators.debug import sensitive_variables
 from celery import shared_task
 
 from integrations.orders import RETRYABLE_ERRORS, OrderExchange, advance, cancellation, find_product
-from shop.health import IntegrationFailure, monitor, read_body
+from shop.health import IntegrationFailure, monitor, read_body, retryable
 from shop.models import Integration, Order, Product, ProductIntegration, StaffNotification
 from shop.models.integration import manager_phones
 from shop.tasks.user_interaction import send_message
@@ -61,7 +61,10 @@ class TaskFailure(IntegrationFailure):
 
 
 class ApiUnavailable(IntegrationFailure, OSError):
-    """ An error reply that isn't Wildberries' JSON, such as a proxy's 502: an OSError, which the tasks retry """
+    """
+    An error reply that may go well later (health.retryable()), or one that isn't Wildberries' JSON, such as a proxy's
+    502: an OSError, which the tasks retry
+    """
 
 
 WB_MARKETPLACE = 'https://marketplace-api.wildberries.ru'
@@ -91,6 +94,8 @@ def _wb_request(integration, method, url, data=None):
             raise ApiUnavailable(f'Ошибка взаимодействия с Wildberries (HTTP {e.code})', status=e.code, body=text) from e
         logger.error(error)
         message = error.get('detail') if isinstance(error, dict) else None
+        if retryable(e.code):
+            raise ApiUnavailable(message or f'Wildberries временно недоступен (HTTP {e.code})', status=e.code, body=text) from e
         failure = TaskFailure(message or 'Неизвестная ошибка взаимодействия с Wildberries!', status=e.code, body=text)
         failure.reply = error
         raise failure from e
@@ -289,11 +294,14 @@ def _notify_product_stocks(integration, products, zero_out):
                     product_integration.delete()
                     _notify_managers(integration, f'У товара {product.code} отключена интеграция "{integration.utm_source}" (не найден штрих-код)')
                     continue
-            except TaskFailure as e:
+            except ApiUnavailable as e:
                 if e.status == 429:
                     return False  # the products keep notify_stock for the next run
-                else:
-                    continue
+                raise
+            except TaskFailure as e:
+                if e.status in (401, 403):
+                    raise  # a key without the Content scope: the integration's failure, not the product's
+                continue  # the product keeps notify_stock for the next run
         chrtIDs[product.gtin] = product_integration.meta.get('chrtID')
 
     warehouseId = integration.settings.get('warehouse_id', '')
