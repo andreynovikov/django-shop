@@ -1,6 +1,6 @@
 """
-What the order exchanges of the marketplaces (Ozon, Wildberries and Yandex.Market) share, so that they keep one
-design. Each of them has an OrderExchange:
+What the order exchanges of the marketplaces (Ozon, Wildberries, Yandex.Market and SberMegaMarket, which isn't live)
+share, so that they keep one design. Each of them has an OrderExchange:
 
 - An order is registered once and never without its items: OrderExchange.register() looks its number up again and
   places it in one transaction that holds the rows of the integrations whose order it may be. So polls, their
@@ -153,8 +153,9 @@ class OrderExchange:
     def register(self, integration, number, lines, **fields):
         """
         Places the integration's order of the marketplace's order number, unless an integration of scope() has it,
-        and returns it, or None. lines() gives the basket's lines, {product: (quantity, ext_discount)}, and the codes
-        of the items that no product was found for; it is called only for a new order. fields are the order's, such
+        and returns it, or None. lines() gives the basket's lines, {product: (quantity, ext_discount)}, or (quantity,
+        ext_discount, meta) for what the marketplace's calls about the item need, such as SberMegaMarket's indexes of its
+        units, and the codes of the items that no product was found for; it is called only for a new order. fields are the order's, such
         as its status and delivery details: those that Order.register() fills from the service user, such as the city,
         are set over them.
         """
@@ -170,8 +171,8 @@ class OrderExchange:
             products, unresolved = lines()
             basket = Basket.objects.create(site=integration.source_site, session_id=self.session().session_key,
                                            utm_source=integration.utm_source, secondary=True)
-            for product, (quantity, ext_discount) in products.items():
-                basket.items.create(product=product, quantity=quantity, ext_discount=ext_discount)
+            for product, (quantity, ext_discount, *meta) in products.items():
+                basket.items.create(product=product, quantity=quantity, ext_discount=ext_discount, meta=meta[0] if meta else None)
             if unresolved or not products:
                 missing = ', '.join(dict.fromkeys(unresolved)) or 'заказ без товаров'
                 self.logger.warning('%s order %s of integration %s has items without products: %s',

@@ -1,32 +1,42 @@
 """
 Notifications that SberMegaMarket sends about its orders, with basic auth (SBER_MARKET_AUTH_USER and
-SBER_MARKET_AUTH_PASSWORD in .env, see settings/integrations.py).
-Each shipment of a new order becomes an order of the 'sber' integration, with the shipment id in
-integration_number.
+SBER_MARKET_AUTH_PASSWORD in .env, see settings/integrations.py). The integration isn't live.
+
+Each shipment of a new order becomes an order of the 'sber' integration, with the shipment id in integration_number:
+EXCHANGE (tasks.py) registers it as the other marketplaces' orders are (integrations/orders.py), new, so that the
+managers are told, and then accepts it, which confirms it to Sber (signals.py). Sber lists each unit of a product as
+an item of its own; the order has one item for the product, whose meta lists Sber's indexes of its units
+(tasks.item_indexes()). A cancellation, of the shipment or of some of its units, is an alert for the managers, written
+at once.
 """
 import base64
 import hmac
 import logging
 import json
-from datetime import datetime
-from functools import wraps
-
-from decimal import Decimal
+from datetime import date
+from decimal import Decimal, ROUND_UP
+from functools import partial, wraps
 
 from django.conf import settings
 from django.contrib.sites.models import Site
 from django.db import transaction
-from django.contrib.auth import SESSION_KEY
 from django.http import JsonResponse, HttpResponseForbidden
 from django.views.decorators.http import require_POST
 from django.views.decorators.csrf import csrf_exempt
 
-from shop.models import Product, Basket, BasketItem, Order, ShopUser, Integration
+from integrations.orders import advance, cancellation, find_product, positive_id
+from shop.models import Integration, Order
+
+from .tasks import EXCHANGE, item_indexes
 
 
 logger = logging.getLogger('sber')
 
 SBER_MARKET = getattr(settings, 'SBER_MARKET', {})
+MAX_QUANTITY = 32767  # of an order item
+# The alerts of Sber's cancellations, of the whole shipment or of some of its items (their codes follow)
+SHIPMENT_CANCELLED = 'Заказ отменён'
+ITEMS_CANCELLED = 'Удалены некоторые позиции заказа: {}'
 
 
 def auth_required(func):
@@ -61,88 +71,107 @@ def orders_done(orders):
     return JsonResponse({"data": {}, "meta": {"ids": [str(order.id) for order in orders]}, "success": 1})
 
 
-def register_shipment(request, integration, shipment):
-    """ The order of a shipment of a new order, accepted; a shipment already placed keeps its order """
-    shipment_id = shipment.get('shipmentId', None)
-    # Sber repeats a notification whose answer it didn't get
-    if shipment_id:
-        order = Order.objects.filter(integration__utm_source='sber', integration_number=shipment_id).first()
-        if order is not None:
-            logger.info('Shipment %s is already order %s', shipment_id, order.id)
-            return order
+def sber_integration():
+    """ The integration of SberMegaMarket's orders, or None """
+    return Integration.objects.filter(target_site=Site.objects.get_current(), utm_source='sber').first()
 
-    basket = Basket.objects.create(site=integration.source_site, session_id=request.session.session_key, utm_source='sber', secondary=True)
 
-    for sber_item in shipment.get('items', []):
-        item_index = sber_item.get('itemIndex', '-1')
-        offer_id = sber_item.get('offerId', '#NO_SKU#')
-        product = Product.objects.get(pk=offer_id)
-        price = sber_item.get('price', 0)
-        quantity = sber_item.get('quantity', 0)
-        item = BasketItem(basket=basket, product=product, quantity=quantity, meta={'itemIndex': item_index})
-        if product.price > price:
-            item.ext_discount = product.price - Decimal(price)
-        item.save()
+def shipment_order(integration, shipment_id):
+    """ The integration's order of the shipment, the first one placed, or None """
+    return (Order.objects.filter(integration__in=EXCHANGE.scope(integration), integration_number=str(shipment_id))
+            .order_by('pk').first())
 
-    basket.save()
 
-    kwargs = {
-        'integration': integration,
-        'integration_number': shipment_id,
-    }
-    order = Order.register(basket, **kwargs)
+def _shipment_lines(integration, shipment):
+    """
+    The basket's lines of the shipment, one for each product, with Sber's indexes of its units in meta and their
+    discount off the product's price on Sber's site, and the offers that no product was found for
+    """
+    units = {}
+    unresolved = []
+    for item in shipment.get('items') or []:
+        offer_id, quantity, price = item.get('offerId'), item.get('quantity', 1), item.get('price')
+        product_id = positive_id(offer_id)
+        product = find_product(integration, pk=product_id) if product_id else None
+        if (product is None or type(quantity) is not int or not 0 < quantity <= MAX_QUANTITY
+                or type(price) not in (int, float) or price < 0):
+            unresolved.append(str(offer_id or 'без артикула'))
+            continue
+        units.setdefault(product, []).append((str(item.get('itemIndex')), quantity, Decimal(str(price)) * quantity))
+    site = integration.source_site
+    precision = Decimal('0.01') if site.profile.wholesale else Decimal('1')
+    lines = {}
+    for product, product_units in units.items():
+        quantity = sum(count for _, count, _ in product_units)
+        if quantity > MAX_QUANTITY:
+            unresolved.append(str(product.pk))
+            continue
+        unit_price = sum(paid for _, _, paid in product_units) / quantity
+        list_price = product.site_price(site).quantize(precision, rounding=ROUND_UP)
+        discount = max(Decimal(0), list_price - unit_price).quantize(Decimal('0.01'))
+        lines[product] = (quantity, discount, {'itemIndex': [index for index, _, _ in product_units]})
+    return lines, unresolved
 
-    full_address = []
-    delivery = shipment.get('label', {})
-    region = delivery.get('region', None)
-    if region:
-        full_address.append(region)
-    city = delivery.get('city', None)
+
+def _shipment_fields(shipment):
+    """ The buyer's name, the address and the dispatch date of the shipment """
+    label = shipment.get('label') or {}
+    region, city, address = label.get('region'), label.get('city'), label.get('address')
+    fields = {}
+    full_address = ', '.join(filter(None, [region, city if city != region else None, address]))
     if city:
-        if city != region:
-            full_address.append(city)
-        order.city = city
-    address = delivery.get('address', None)
-    if address:
-        full_address.append(address)
-
+        fields['city'] = city
     if full_address:
-        order.address = ', '.join(full_address)
+        fields['address'] = full_address
+    if label.get('fullName'):
+        fields['name'] = label['fullName']
+    shipping_date = (shipment.get('shipping') or {}).get('shippingDate')
+    if shipping_date:
+        fields['delivery_dispatch_date'] = date.fromisoformat(shipping_date.split('T')[0])
+    return fields
 
-    full_name = delivery.get('fullName', None)
-    if full_name:
-        order.name = full_name
 
-    date = shipment.get('shipping', {}).get('shippingDate', None)
-    if date:
-        order.delivery_dispatch_date = datetime.strptime(date.split('T')[0], '%Y-%m-%d')
+def _accepted(order):
+    """ Accepting the new order confirms it to Sber, see signals.py """
+    return advance(order, Order.STATUS_ACCEPTED), {}
 
-    order.status = Order.STATUS_ACCEPTED  # The status-change signal initiates confirmation.
-    order.save(update_fields=['city', 'address', 'name', 'delivery_dispatch_date', 'status'])
+
+def register_shipment(integration, shipment):
+    """ The order of a shipment of a new order, placed and accepted; a shipment placed already keeps its order """
+    shipment_id = shipment.get('shipmentId')
+    if not shipment_id:
+        raise ValueError('Shipment without shipmentId')
+    order = EXCHANGE.register(integration, shipment_id, partial(_shipment_lines, integration, shipment), **_shipment_fields(shipment))
+    if order is None:  # Sber repeats a notification whose answer it didn't get
+        order = shipment_order(integration, shipment_id)
+        logger.info('Shipment %s is already order %s', shipment_id, order.pk)
+        return order
+    EXCHANGE.write(order.pk, _accepted)
     return order
 
 
-def cancel_shipment(shipment):
-    """ The order of a shipment that Sber cancelled, in whole or in part, with an alert for the managers """
-    shipment_id = shipment.get('shipmentId', None)
-    # Other marketplaces' orders keep their own numbers in integration_number
-    order = Order.objects.get(integration__utm_source='sber', integration_number=shipment_id)
-    deleted_items = []
-    # Sber can cancel individual items without canceling the shipment.
-    for sber_item in shipment.get('items', []):
-        item_index = sber_item.get('itemIndex', '-1')
-        offer_id = sber_item.get('offerId', '#NO_SKU#')
-        item = order.items.get(meta__itemIndex=item_index)
-        if str(item.product.id) != offer_id:
-            raise Exception('Wrong product SKU')
-        deleted_items.append(item)
-    # The items stay in the order: the alert tells the managers what was cancelled
-    if order.items.count() == len(deleted_items):
-        order.alert = 'Заказ отменён'
+def cancel_shipment(integration, shipment):
+    """
+    The order of a shipment that Sber cancelled, in whole or in part, with an alert for the managers, once. A new order
+    becomes a problem rather than cancelled, which would send Sber a rejection of it (tasks.reject_sber_order()).
+    """
+    shipment_id = shipment.get('shipmentId')
+    order = shipment_order(integration, shipment_id) if shipment_id else None
+    if order is None:
+        raise LookupError(f'No order of shipment {shipment_id}')
+    units = {index: item for item in order.items.select_related('product') for index in item_indexes(item)}
+    cancelled = {}
+    for sber_item in shipment.get('items') or []:
+        index = str(sber_item.get('itemIndex'))
+        item = units.get(index)
+        if item is None or str(item.product_id) != str(sber_item.get('offerId')):
+            raise ValueError('Wrong product SKU')
+        cancelled[index] = item
+    if cancelled.keys() == units.keys():
+        reason = SHIPMENT_CANCELLED
     else:
-        codes = ', '.join([item.product.code for item in deleted_items])
-        order.alert = 'Удалены некоторые позиции заказа: {}'.format(codes)
-    order.save(update_fields=['alert'])
+        reason = ITEMS_CANCELLED.format(', '.join(dict.fromkeys(item.product.code for item in cancelled.values())))
+    EXCHANGE.write(order.pk, partial(cancellation, reason=reason, status=Order.STATUS_PROBLEM))
     return order
 
 
@@ -158,23 +187,17 @@ def new_order(request):
     if not shipments:
         return no_shipments()
 
-    # Order.register() takes the buyer from the basket's session, so this request's session is signed in
-    # as the service user of SberMegaMarket orders
-    user = ShopUser.objects.get(phone='0001')
-    integration = Integration.objects.filter(target_site=Site.objects.get_current(), utm_source='sber').first()
-
-    if not request.session.session_key:
-        request.session.save()
-        request.session.modified = True
-    request.session[SESSION_KEY] = user._meta.pk.value_to_string(user)
-    request.session.save()
+    integration = sber_integration()
+    if integration is None or not integration.enabled:
+        logger.warning('Order of SberMegaMarket without an enabled integration')
+        return failure('Интеграция отключена')
 
     # One transaction for all the shipments: a notification that fails leaves no orders, and its retry places them all
     orders = []
     try:
         with transaction.atomic():
             for shipment in shipments:
-                orders.append(register_shipment(request, integration, shipment))
+                orders.append(register_shipment(integration, shipment))
     except Exception as e:
         logger.exception(e)
         return failure(e)
@@ -194,12 +217,17 @@ def cancel_order(request):
     if not shipments:
         return no_shipments()
 
+    integration = sber_integration()
+    if integration is None:
+        logger.warning('Cancellation of SberMegaMarket without an integration')
+        return failure('Интеграция не настроена')
+
     # The alerts of all the shipments, or none of them
     orders = []
     try:
         with transaction.atomic():
             for shipment in shipments:
-                orders.append(cancel_shipment(shipment))
+                orders.append(cancel_shipment(integration, shipment))
     except Exception as e:
         logger.exception(e)
         return failure(e)

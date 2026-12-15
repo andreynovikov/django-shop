@@ -1,11 +1,14 @@
 """
-Status changes of SberMegaMarket orders reported to its API, see signals.py. A call that the API refuses puts
-the order into the problem status with the error added to delivery_info (through update_order(), which waits for
-the admin's lock on the order), and is retried every 10 minutes.
+Status changes of SberMegaMarket orders reported to its API, see signals.py; the integration isn't live. A call that
+the API refuses puts the order into the problem status with the error added to delivery_info (through update_order(),
+which waits for the admin's lock on the order), and is retried every 10 minutes. The delivery date of the order's
+details is written as update_order() writes, waiting for the lock too: Sber only notifies, and no later sync would
+bring it. Its orders are registered and changed by EXCHANGE, as those of the other marketplaces are
+(integrations/orders.py, views.py).
 """
 import json
 import logging
-from datetime import datetime
+from datetime import date
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
@@ -17,13 +20,30 @@ from django.utils import timezone
 from celery import shared_task
 
 
-from shop.models import Order
-from shop.tasks.workflow import update_order
+from integrations.orders import OrderExchange
+from shop.models import Order, ShopUser
+from shop.tasks.workflow import change_locked_order, update_order, write_order
 
 
 logger = logging.getLogger('sber')
 
 SBER_MARKET = getattr(settings, 'SBER_MARKET', {})
+
+EXCHANGE = OrderExchange('СберМегаМаркет', 'СберМегаМаркетом', user_phone='0001', logger='sber')
+
+
+def item_indexes(item):
+    """
+    Sber's indexes of the order item's units, which its calls name: Sber lists each unit as an item, and an order item
+    has all those of its product, see views.py. Orders placed before keep one index, as Sber's items then had one unit.
+    """
+    indexes = (item.meta or {}).get('itemIndex')
+    return [str(index) for index in indexes] if isinstance(indexes, list) else [str(indexes)]
+
+
+def units(order):
+    """ The order's units as Sber's calls name them """
+    return [{'itemIndex': index, 'offerId': item.product_id} for item in order.items.all() for index in item_indexes(item)]
 
 
 class TaskFailure(Exception):
@@ -37,12 +57,7 @@ def confirm_sber_order(self, order_id):
     if not sber_order:
         raise TaskFailure('Order {} does not have sber order number'.format(order_id))
 
-    items = []
-    for item in order.items.all():
-        items.append({
-            'itemIndex': item.meta.get('itemIndex'),
-            'offerId': item.product.id
-        })
+    items = units(order)
 
     data = {
         'data': {
@@ -85,12 +100,7 @@ def reject_sber_order(self, order_id):
     if not sber_order:
         raise TaskFailure('Order {} does not have sber order number'.format(order_id))
 
-    items = []
-    for item in order.items.all():
-        items.append({
-            'itemIndex': item.meta.get('itemIndex'),
-            'offerId': item.product.id
-        })
+    items = units(order)
 
     data = {
         'data': {
@@ -141,13 +151,14 @@ def notify_sber_order_packed(self, order_id):
     for box in order.boxes.all():
         count += 1
         for item in order.items.filter(box=box):
-            items.append({
-                'itemIndex': item.meta.get('itemIndex'),
-                'boxes': [{
-                    'boxIndex': count,
-                    'boxCode': '{}*{}*{}'.format(SBER_MARKET.get('merchant_code', ''), order.id, count)
-                }]
-            })
+            for index in item_indexes(item):
+                items.append({
+                    'itemIndex': index,
+                    'boxes': [{
+                        'boxIndex': count,
+                        'boxCode': '{}*{}*{}'.format(SBER_MARKET.get('merchant_code', ''), order.id, count)
+                    }]
+                })
 
     data = {
         'data': {
@@ -267,11 +278,11 @@ def get_sber_order_details(self, order_id):
         delivery_method = shipment.get('deliveryMethodId')  # 'PICKUP', 'COURIER'
         deposited_amount = shipment.get('depositedAmount')
         logger.info('{} {} {}'.format(delivery_date, delivery_method, deposited_amount))
-        if delivery_date:
-            order.delivery_handing_date = datetime.strptime(delivery_date.split('T')[0], '%Y-%m-%d')
-        else:
+        if not delivery_date:
             raise self.retry(countdown=60 * 15, max_retries=6)  # 15 minutes
-        order.save(update_fields=['delivery_handing_date'])
+        handing_date = date.fromisoformat(delivery_date.split('T')[0])
+        change_locked_order(self, order_id, lambda order: write_order(
+            order, {'delivery_handing_date': handing_date}, {}, ShopUser.objects.system_user(), EXCHANGE.by))
         status = result.get('success', None)
         return '{}: {}'.format(order_id, status)
     except HTTPError as e:
