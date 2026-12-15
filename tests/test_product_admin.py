@@ -252,6 +252,24 @@ class ImportedPriceTests(AdminPageTests):
 
 
 @override_settings(ROOT_URLCONF=__name__)
+class PackFactorTests(AdminPageTests):
+    """ A pack holds one product at least: the storefronts' baskets take a product sold in packs by whole packs """
+
+    def post(self, data, pack_factor):
+        return self.admin.change_view(self.request({**data, '_continue': 'yes', 'pack_factor': [pack_factor]}), str(self.product.pk))
+
+    def test_a_pack_of_less_than_one_is_refused(self):
+        data = self.form_data(self.admin.change_view(self.request(), str(self.product.pk)), 'product_form')
+        for pack_factor in ('0', '-2'):
+            response = self.post(data, pack_factor)
+            self.assertEqual(response.status_code, 200, pack_factor)
+            self.assertIn('pack_factor', response.context_data['adminform'].form.errors)
+        self.assertEqual(Product.objects.get().pack_factor, 1)
+        self.assertEqual(self.post(data, '6').status_code, 302)
+        self.assertEqual(Product.objects.get().pack_factor, 6)
+
+
+@override_settings(ROOT_URLCONF=__name__)
 class StockPageTests(AdminPageTests):
     """ The product's stock, where staff correct it, see ProductAdmin.stock_view() """
 

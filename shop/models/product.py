@@ -11,6 +11,7 @@ from django.contrib.postgres.search import SearchVector, SearchVectorField
 from django.contrib.postgres.indexes import GinIndex, OpClass
 from django.contrib.sites.models import Site
 from django.core.files.images import get_image_dimensions
+from django.core.validators import MinValueValidator
 from django.db import models, transaction
 from django.db.models import Case, DecimalField, F, FilteredRelation, Q, When
 from django.db.models.functions import Ceil, Greatest, Round, Upper
@@ -174,7 +175,8 @@ class Product(models.Model):
     # The stock counted by get_stocks(), saved; below zero it is stale and the next read of instock counts it again
     num = models.IntegerField('в наличии', default=-1)
     stock = models.ManyToManyField(Supplier, through='Stock')
-    pack_factor = models.SmallIntegerField('Количество в упаковке', default=1)
+    # Not below 1: the storefronts' baskets count in packs (pack()). Older rows may still be, so readers clamp it.
+    pack_factor = models.SmallIntegerField('Количество в упаковке', default=1, validators=[MinValueValidator(1)])
     shortdescr = models.TextField('Характеристика', blank=True)
     seodescr = models.TextField('Описание (SEO)', blank=True)
     yandexdescr = models.TextField('Описание для Яндекс.Маркет', blank=True)
