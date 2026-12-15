@@ -72,7 +72,7 @@ export async function loadProduct(id: number) {
 }
 
 export async function loadProductByCode(code: string) {
-  return await apiFetch<Product>(`products/${code}/bycode/`, tagged(cacheTags.product(code)))
+  return await apiFetch<Product>(`products/${encodeURIComponent(code)}/bycode/`, tagged(cacheTags.product(code)))
 }
 
 export async function loadProductInfo(id: number) {

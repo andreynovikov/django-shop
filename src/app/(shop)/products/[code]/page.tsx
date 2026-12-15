@@ -90,7 +90,8 @@ export async function generateMetadata({ params }: PageProps<'/products/[code]'>
 
 export default async function ProductPage({ params }: PageProps<'/products/[code]'>) {
   const { code } = await params
-  const [product, fieldNames] = await Promise.all([getProduct(code), getFieldNames()])
+  // unlike generateMetadata, the page gets percent-encoded params
+  const [product, fieldNames] = await Promise.all([getProduct(decodeURIComponent(code)), getFieldNames()])
 
   const productFields = filterProductFields(product)
 
