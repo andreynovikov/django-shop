@@ -15,7 +15,7 @@ from django.urls import path
 from shop.models import Order, ShopUser, StaffNotification
 from shop.signals import review_posted
 from shop.tasks import stocks
-from shop.tasks.admin import notify_manager_sms
+from shop.tasks.admin import notify_manager_sms, notify_review_posted
 
 urlpatterns = [path('admin/', admin_site.urls)]
 
@@ -83,12 +83,17 @@ class OrderTests(TestCase):
 
 class OtherEventTests(TestCase):
     def test_review(self):
+        """ Queued once the review is committed, which the task reads """
         review = SimpleNamespace(id=7)
-        with mock.patch('shop.signals.notify_review_posted') as task:
-            review_posted(None, review, None)
+        with mock.patch.object(notify_review_posted, 'apply_async') as send:
+            with self.captureOnCommitCallbacks(execute=True):
+                review_posted(None, review, None)
+                send.assert_not_called()
+            send.assert_called_once_with((7,))
             N.objects.create(event=N.REVIEW, mail=False)
-            review_posted(None, review, None)
-        task.s.assert_called_once_with(7)
+            with self.captureOnCommitCallbacks(execute=True):
+                review_posted(None, review, None)
+        send.assert_called_once()
 
     def test_import_start_and_failure(self):
         with mock.patch.object(stocks.notify_staff, 'delay') as post:

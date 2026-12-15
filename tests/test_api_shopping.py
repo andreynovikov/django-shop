@@ -4,15 +4,21 @@ Baskets, favorites and comparisons. See settings.py on how to run.
 import copy
 import threading
 
+from datetime import timedelta
+
+from django.conf import settings
 from django.contrib.sites.models import Site
 from django.core.cache import cache
 from django.db import connection
 from django.test import TestCase, TransactionTestCase, override_settings
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
 from sewingworld.api.shopping import PRODUCT_NOT_ORDERABLE
 from sewingworld.models import SiteProfile
 from sewingworld.serializers.shopping import PRODUCT_NOT_FOUND
 from shop.models import Basket, BasketItem, Favorites, Product, ProductKind, ProductPrice, ShopUser
+from shop.tasks.workflow import remove_outdated_baskets
 
 from .clients import StorefrontClient, add_storefront_key, count_queries, signed_in
 from .fixtures import add_product
@@ -248,6 +254,28 @@ class BasketTests(Base):
         self.assertEqual(self.client.put(path, {}, format='json').status_code, 405)
         self.assertEqual(self.client.patch(path, {}, format='json').status_code, 405)
         self.assertTrue(Basket.objects.filter(pk=self.basket).exists())
+
+
+class OutdatedBasketTests(Base):
+    def baskets(self, count, age):
+        for _ in range(count):
+            basket = Basket.objects.create(site=self.site)
+            BasketItem.objects.create(basket=basket, product_id=1, quantity=1)
+            Basket.objects.filter(pk=basket.pk).update(created=timezone.now() - age)
+
+    def run_cleanup(self):
+        with CaptureQueriesContext(connection) as context:
+            remove_outdated_baskets()
+        return len(context)
+
+    def test_baskets_older_than_a_session_go_with_their_items_in_a_few_queries(self):
+        expired = timedelta(seconds=settings.SESSION_COOKIE_AGE + 60)
+        self.baskets(2, expired)
+        few = self.run_cleanup()
+        self.baskets(5, expired)
+        self.baskets(1, timedelta(hours=1))
+        self.assertEqual(self.run_cleanup(), few)
+        self.assertEqual((Basket.objects.count(), BasketItem.objects.count()), (1, 1))
 
 
 class BasketRaceTests(TransactionTestCase):

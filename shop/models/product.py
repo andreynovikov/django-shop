@@ -14,7 +14,6 @@ from django.core.files.images import get_image_dimensions
 from django.db import models
 from django.db.models import Case, DecimalField, F, FilteredRelation, Q, When
 from django.db.models.functions import Ceil, Greatest, Round, Upper
-from django.db.models.signals import post_save
 from django.db.utils import DatabaseError
 from django.utils.functional import cached_property
 from django.urls import reverse
@@ -768,13 +767,3 @@ class Stock(models.Model):
         verbose_name = 'запас'
         verbose_name_plural = 'запасы'
         unique_together = ('product', 'supplier')
-
-
-def update_product_prices(sender, instance, **kwargs):
-    """ A currency saved, with a new rate maybe: its products are saved again to convert their prices """
-    products = Product.objects.filter(models.Q(cur_code=instance) | models.Q(ws_cur_code=instance) | models.Q(sp_cur_code=instance))
-    for product in products:
-        product.save()
-
-
-post_save.connect(update_product_prices, sender=Currency, dispatch_uid='update_product_prices')

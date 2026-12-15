@@ -11,6 +11,7 @@ from unittest import mock
 from django.contrib.admin.models import LogEntry
 from django.contrib.admin.sites import site as admin_site
 from django.contrib.auth.models import Permission
+from django.contrib.contenttypes.models import ContentType
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.contrib.sessions.backends.db import SessionStore
 from django.contrib.sites.models import Site
@@ -20,10 +21,11 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import path
+from django.utils import timezone
 
 from shop.admin.forms import ProductAdminForm
-from shop.models import Category, Currency, ImportRun, Integration, Order, OrderItem, Product, ProductImage, ProductIntegration, ProductRelation, \
-    ProductSet, ShopUser, Stock, Supplier
+from shop.models import Category, Currency, ImportRun, Integration, Order, OrderItem, Product, ProductImage, ProductIntegration, \
+    ProductRelation, ProductReview, ProductSet, ShopUser, Stock, Supplier
 from shop.tasks.workflow import post_update_product
 
 from .clients import add_storefront_key, count_queries
@@ -393,6 +395,39 @@ class ListQueryTests(AdminPageTests):
         Integration.objects.create(name='Фид', utm_source='feed', source_site=site, target_site=site)  # the filter is shown
         response = self.admin.changelist_view(self.request(path='/?integration=feed'))
         self.assertEqual((response.status_code, response.url), (302, '/?e=1'))
+
+
+@override_settings(ROOT_URLCONF=__name__)
+class ReviewListTests(AdminPageTests):
+    def setUp(self):
+        super().setUp()
+        self.admin = admin_site._registry[ProductReview]
+
+    def reviews(self, *pks, user=None, deleted=False):
+        """ Reviews of products with these ids, which exist unless deleted """
+        content_type = ContentType.objects.get_for_model(Product)
+        for pk in pks:
+            if not deleted and not Product.objects.filter(pk=pk).exists():
+                add_product(pk)
+            ProductReview.objects.create(content_type=content_type, object_pk=str(pk), site=Site.objects.get_current(),
+                                         user=user, rating=5, comment='Хорошо', submit_date=timezone.now(), is_public=True)
+
+    def page(self):
+        return self.admin.changelist_view(self.request()).render()
+
+    def test_products_and_users_of_a_page_in_one_query(self):
+        self.reviews(1, 2, user=self.staff)
+        few = count_queries(self.page)
+        self.reviews(3, 4, 5, user=ShopUser.objects.create(phone='+79990000001'))
+        self.assertEqual(count_queries(self.page), few)
+        self.assertContains(self.page(), '/products/p3.html#r')
+
+    def test_review_of_a_deleted_product_has_no_link(self):
+        self.reviews(1)
+        self.reviews(2, deleted=True)
+        html = self.page().content.decode()
+        self.assertIn('/products/p1.html#r', html)
+        self.assertNotIn('/products/p2.html', html)
 
 
 @override_settings(ROOT_URLCONF=__name__)
