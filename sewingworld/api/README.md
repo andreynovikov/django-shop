@@ -81,9 +81,9 @@ tests check this API's schema.
 - Run local Django and set the storefront's `API_SERVER=http://127.0.0.1:8000`: its `.env` may point at production.
   Reuse the user's running server; restart your own `--noreload` server after backend changes and stop it only by its
   PID.
-- The storefront Playwright tests live in `~/Workspace/cartzilla`. Tests that write must use its `backend` fixture, with
-  `blockApiWrites` enabled. The local database holds real integration and SMS configuration, so local writes are not
-  harmless.
+- The storefront Playwright tests live in the `sworld` branch's checkout, `../cartzilla`. Tests that write must use its
+  `backend` fixture, with `blockApiWrites` enabled. The local database holds real integration and SMS configuration,
+  so local writes are not harmless.
 - Schema for the storefronts' contract tests:
   `uv run --no-sync python manage.py spectacular --settings=tests.settings --format openapi-json --file /tmp/django-shop-schema.json`,
   then set `API_SCHEMA` to that path. Refresh the storefront's `tests/.cache/openapi.json` after backend changes.
