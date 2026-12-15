@@ -293,6 +293,8 @@ users, such as an admin with `sudo`, go in `backup_host_users`, with keys and a 
 the run creates those that aren't there and adds them to their groups. sshd then takes keys only, from the users of
 `backup_host_ssh_users` (those of `backup_host_users` and `backup_host_adm_users` unless set). The run stops before
 it changes sshd if one of them has no key in `~/.ssh/authorized_keys`: add one to its `ssh_keys`, or leave it out.
+The run also turns off suspend and hibernation, which a workstation install does when nobody uses it, see "Backup
+host" in [deploy/README.md](../README.md#backup-host).
 
 ```sh
 ansible-playbook -i inventory.yml site.yml --limit backup.example.ru -K -J

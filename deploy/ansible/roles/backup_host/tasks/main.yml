@@ -105,6 +105,22 @@
   notify: Reload ssh
   tags: ssh
 
+# A workstation install suspends when nobody uses it, and the backups fail then. logind and systemd-sleep read the
+# file on every request, so it needs no restart.
+- name: Create /etc/systemd/sleep.conf.d
+  ansible.builtin.file:
+    path: /etc/systemd/sleep.conf.d
+    state: directory
+    mode: "0755"
+  tags: sleep
+
+- name: Turn off suspend and hibernation
+  ansible.builtin.copy:
+    src: sleep.conf
+    dest: /etc/systemd/sleep.conf.d/10-backup-host.conf
+    mode: "0644"
+  tags: sleep
+
 - name: Install packages
   ansible.builtin.apt:
     name:
