@@ -10,6 +10,7 @@ from yookassa import Receipt
 
 from shop.models import Order, ShopUser
 from shop.tasks.admin import notify_staff
+from shop.tasks.common import limited_retry
 from shop.tasks.workflow import change_locked_order, report_failed_update, update_order, with_alert, write_order
 
 from . import exchange, has_account
@@ -71,12 +72,12 @@ def get_receipt(self, order_id, payment_id):
     receipts = exchange(order, Receipt.list, {'payment_id': payment_id})
 
     if not receipts.items:
-        raise self.retry(countdown=3600, max_retries=12)  # 1 hour
+        raise limited_retry(self, countdown=3600, max_retries=12)  # 1 hour
 
     receipt = receipts.items[0]
 
     if receipt.receipt_registration != 'succeeded':
-        raise self.retry(countdown=3600, max_retries=12)  # 1 hour
+        raise limited_retry(self, countdown=3600, max_retries=12)  # 1 hour
 
     update_order.delay(order.pk, {'meta': {'fiscalInfo': fiscal_info(receipt)}})
     return receipt.fiscal_attribute

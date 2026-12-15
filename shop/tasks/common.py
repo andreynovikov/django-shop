@@ -13,6 +13,18 @@ SINGLE_DATE_FORMAT = 'j E'
 SINGLE_DATE_FORMAT_WITH_YEAR = 'j E Y'
 
 
+def limited_retry(task, *, max_retries, **options):
+    """
+    task.retry() with a limit of its own. Celery keeps that max_retries on the task object, which a worker process
+    shares between runs, and takes it up for every later autoretry of the task there instead of the task's own limit
+    (until a retry that doesn't raise, which never comes): it is dropped again.
+    """
+    try:
+        return task.retry(max_retries=max_retries, **options)
+    finally:
+        vars(task).pop('override_max_retries', None)
+
+
 def get_default_site():
     """ The main shop's site, read anew each time: staff change its profile, such as manager emails, while workers run """
     return Site.objects.get(domain='www.sewing-world.ru')
