@@ -126,13 +126,15 @@ export async function generateMetadata({ params }: PageProps<'/products/[code]'>
     title: `${product.title}${product.instock > 0 ? ' в наличии' : ''}`,
     description,
     alternates: {
-      canonical: site.url_prefix + `/products/${code}/`,
+      canonical: site.url_prefix + `/products/${encodeURIComponent(code)}/`,
     },
   }
 }
 
 export default async function ProductPage({ params }: PageProps<'/products/[code]'>) {
-  const { code } = await params
+  const { code: encodedCode } = await params
+  // unlike generateMetadata, the page gets percent-encoded params
+  const code = decodeURIComponent(encodedCode)
   const [product, site] = await Promise.all([getProduct(code), getSite()])
   const { fieldNames } = await getFields()
 
@@ -164,7 +166,7 @@ export default async function ProductPage({ params }: PageProps<'/products/[code
               </div>
               <div className="pt-6 lg:col-span-5 lg:pt-0">
                 <div className="ms-auto pb-4 lg:w-full lg:max-w-[26rem] lg:pt-1" itemProp="offers" itemScope itemType="https://schema.org/Offer">
-                  <link itemProp="url" href={site.url_prefix + `/products/${code}/`} />
+                  <link itemProp="url" href={site.url_prefix + `/products/${encodeURIComponent(code)}/`} />
                   {product.enabled && product.cost > 0 && (
                     <div className="mb-4 flex">
                       <div className="shrink text-h3 font-normal text-accent">
