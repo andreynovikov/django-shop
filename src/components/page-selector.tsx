@@ -43,9 +43,10 @@ const getHref = (page: number, pathname: string, query: ParsedUrlQuery | undefin
   return `${pathname}?${params}`
 }
 
+// No margin or padding of its own, so that a row can center it with the text beside it
 export function SmallPageSelector({ pathname, query, pageInPath, totalPages, currentPage }: PageSelectorProps) {
   return (
-    <div className="flex items-center pb-4">
+    <div className="flex items-center">
       {currentPage > 1 && (
         <Link className="me-4" href={getHref(currentPage - 1, pathname, query, pageInPath)} aria-label="Предыдущая страница">
           <IconChevronCompactLeft size={20} stroke={1.5} className="block size-5" />
