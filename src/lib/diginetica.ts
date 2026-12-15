@@ -101,7 +101,7 @@ export async function loadProductSuggestions(text: string) {
   const response = await fetch(autocompleteUrl)
 
   if (!response.ok)
-    throw new Error(`HTTP error: ${response}`)
+    throw new Error(`HTTP error: ${response.status} ${response.statusText}`)
 
   return await response.json() as Suggestions
 }
@@ -121,7 +121,7 @@ export async function loadProducts(text: string, page: number = 1, pageSize: num
   const response = await fetch(searchUrl)
 
   if (!response.ok)
-    throw new Error(`HTTP error: ${response}`)
+    throw new Error(`HTTP error: ${response.status} ${response.statusText}`)
 
   return await response.json() as Results
 }

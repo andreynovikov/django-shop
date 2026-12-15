@@ -43,7 +43,7 @@ import {
   PAYMENT_UNKNOWN
 } from '@/components/order/status-badge'
 
-import moment from 'moment'
+import moment from '@/lib/moment'
 
 // The information blocks: delivery, payment and the recipient
 const infoTitleClass = 'mb-3 text-h6'

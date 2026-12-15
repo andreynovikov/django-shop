@@ -25,9 +25,9 @@ export default function Footer() {
                     <input type="hidden" name="is_v5" value="1" />
                 </form>
                 <div className="mt-2 lg:mt-4">
-                    <a className="block sm:inline" href="http://www.singer.com">&copy;2004-2025 Singer Sourcing Limited LLC</a>
+                    <a className="block sm:inline" href="https://www.singer.com">&copy;2004-2025 Singer Sourcing Limited LLC</a>
                     <span className="hidden sm:inline">|</span>
-                    <a className="block sm:inline" href="http://www.sewing-world.ru">Представитель в России - &laquo;Швейный Мир&raquo;</a>
+                    <a className="block sm:inline" href="https://www.sewing-world.ru">Представитель в России - &laquo;Швейный Мир&raquo;</a>
                     <span className="hidden sm:inline">|</span>
                     <a className="block sm:inline" href="mailto:info@singer.ru">info@singer.ru</a>
                 </div>

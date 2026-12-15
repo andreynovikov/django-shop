@@ -9,16 +9,26 @@ import CategoryProducts, { type CategoryProductsQuery } from '@/components/categ
 
 import { baseFilters } from '@/lib/catalog'
 import { HttpError, loadCategories, loadCategory, loadCurrentSite, loadProducts } from '@/lib/queries'
+import { parsePageParam } from '@/lib/pagination'
 import { Category, CategoryTreeItem } from '@/lib/types'
 
 // Catches the changes that revalidation by cache tags misses (lib/queries/cache-tags.ts)
 export const revalidate = 3600
 
-// all products of the category are on one page
-const pageSize = 1000
+const pageSize = 48
 const defaultOrder = 'title'
 
 const categoryPathname = (path: string[]) => `/catalog/${path.join('/')}/`
+
+// Following pages have their number as the last path segment
+function parsePath(segments: string[]) {
+  const last = segments[segments.length - 1]
+  if (segments.length > 1 && /^\d+$/.test(last)) {
+    const path = segments.slice(0, -1)
+    return { path, currentPage: parsePageParam([last], categoryPathname(path)) }
+  }
+  return { path: segments, currentPage: 1 }
+}
 
 // The backend also sends the promo image, it isn't in the shared type
 type PromoCategory = Category & {
@@ -41,28 +51,47 @@ const getCategory = cache(async (uri: string) => {
 
 const getSite = cache(loadCurrentSite)
 
+async function getProducts(...args: Parameters<typeof loadProducts>) {
+  try {
+    return await loadProducts(...args)
+  } catch (err) {
+    // backend returns 404 for pages beyond the last one
+    if (err instanceof HttpError && err.status === 404)
+      notFound()
+    throw err
+  }
+}
+
 export async function generateMetadata({ params }: PageProps<'/catalog/[...path]'>): Promise<Metadata> {
-  const { path } = await params
+  const { path: segments } = await params
+  const { path, currentPage } = parsePath(segments)
   const [category, site] = await Promise.all([getCategory(path.join('/')), getSite()])
 
+  const title = category.seotitle ? category.seotitle : category.name
+
   return {
-    title: category.seotitle ? category.seotitle : category.name,
+    title: currentPage > 1 ? `${title}, страница ${currentPage}` : title,
     description: category.seodescr ?
       category.seodescr :
       [...category.path.breadcrumbs].reverse().map(({ name }) => name).concat(site.title).join(' - '),
+    alternates: {
+      canonical: site.url_prefix + categoryPathname(path) + (currentPage > 1 ? `${currentPage}/` : ''),
+    },
   }
 }
 
 export default async function CategoryPage({ params }: PageProps<'/catalog/[...path]'>) {
-  const { path } = await params
+  const { path: segments } = await params
+  const { path, currentPage } = parsePath(segments)
   const category = await getCategory(path.join('/'))
 
   const query: CategoryProductsQuery = {
     filters: { ...baseFilters, categories: category.id },
     order: category.product_order || defaultOrder,
+    page: currentPage,
     pageSize,
   }
-  const products = await loadProducts(1, query.pageSize, query.filters, query.order)
+  const products = await getProducts(query.page, query.pageSize, query.filters, query.order)
 
   return pageContentWrapper({
     title: category.name,
@@ -87,7 +116,7 @@ export default async function CategoryPage({ params }: PageProps<'/catalog/[...p
             ))}
           </ul>
         )}
-        <CategoryProducts categoryName={category.name} query={query} initialProducts={products} />
+        <CategoryProducts categoryName={category.name} pathname={categoryPathname(path)} query={query} initialProducts={products} />
       </div>
     )
   })

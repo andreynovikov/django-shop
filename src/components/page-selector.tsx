@@ -11,24 +11,34 @@ interface PageSelectorProps {
   query?: ParsedUrlQuery,               /* current query string params, page number is
                                            put in query string, e.g. "/search/?q=pfaff&page=2" */
   pageInPath?: boolean,                 /* put page number in path instead, e.g.:
-                                           "/blog/tags/sewing/2/", the first page is {pathname} */
+                                           "/blog/tags/sewing/2/", the first page is {pathname},
+                                           the query follows it */
   totalPages: number,
   currentPage: number,
 }
 
 // A page link or the current page number
-const pageClass = 'block rounded-md border px-3 py-1.5'
-const pageLinkClass = `${pageClass} bg-white text-primary hover:bg-light hover:no-underline`
+const pageBoxClass = 'rounded-md border px-3 py-1.5'
+const pageClass = `block ${pageBoxClass}`
+const pageLinkColors = 'bg-white text-primary hover:bg-light hover:no-underline'
+const pageLinkClass = `${pageClass} ${pageLinkColors}`
+// The previous and next page links are as high as the page numbers: their icon is as high as a line of the text,
+// in any font and font size
+const stepLinkClass = `flex items-center gap-2 ${pageBoxClass} ${pageLinkColors}`
+const stepIconClass = 'size-[1lh] shrink-0'
 
 const getHref = (page: number, pathname: string, query: ParsedUrlQuery | undefined, pageInPath: boolean | undefined) => {
-  if (pageInPath)
-    return page > 1 ? `${pathname}${page}/` : pathname
-
   const params = new URLSearchParams()
   for (const [key, value] of Object.entries(query ?? {}))
     if (key !== 'page')
       for (const item of Array.isArray(value) ? value : value === undefined ? [] : [value])
         params.append(key, item)
+
+  if (pageInPath) {
+    const search = params.toString()
+    return (page > 1 ? `${pathname}${page}/` : pathname) + (search ? `?${search}` : '')
+  }
+
   params.set('page', String(page))
   return `${pathname}?${params}`
 }
@@ -37,14 +47,14 @@ export function SmallPageSelector({ pathname, query, pageInPath, totalPages, cur
   return (
     <div className="flex items-center pb-4">
       {currentPage > 1 && (
-        <Link className="me-4" href={getHref(currentPage - 1, pathname, query, pageInPath)}>
-          <IconChevronCompactLeft size={20} stroke={1.5} />
+        <Link className="me-4" href={getHref(currentPage - 1, pathname, query, pageInPath)} aria-label="Предыдущая страница">
+          <IconChevronCompactLeft size={20} stroke={1.5} className="block size-5" />
         </Link>
       )}
       <span className="text-base">{currentPage} / {totalPages}</span>
       {currentPage < totalPages && (
-        <Link className="ms-4" href={getHref(currentPage + 1, pathname, query, pageInPath)}>
-          <IconChevronCompactRight size={20} stroke={1.5} />
+        <Link className="ms-4" href={getHref(currentPage + 1, pathname, query, pageInPath)} aria-label="Следующая страница">
+          <IconChevronCompactRight size={20} stroke={1.5} className="block size-5" />
         </Link>
       )}
     </div>
@@ -66,9 +76,9 @@ export default function PageSelector({ pathname, query, pageInPath, totalPages, 
       {currentPage > 1 && (
         <ul className="flex">
           <li>
-            <Link className={pageLinkClass} href={getHref(currentPage - 1, pathname, query, pageInPath)}>
-              <IconChevronCompactLeft size={20} stroke={1.5} className="me-2 inline align-text-bottom" />
-              Пред<span className="hidden sm:inline md:hidden xl:inline">ыдущая</span>
+            <Link className={stepLinkClass} href={getHref(currentPage - 1, pathname, query, pageInPath)}>
+              <IconChevronCompactLeft size={20} stroke={1.5} className={stepIconClass} />
+              <span>Пред<span className="hidden sm:inline md:hidden xl:inline">ыдущая</span></span>
             </Link>
           </li>
         </ul>
@@ -102,9 +112,9 @@ export default function PageSelector({ pathname, query, pageInPath, totalPages, 
       {currentPage < totalPages && (
         <ul className="flex">
           <li>
-            <Link className={pageLinkClass} href={getHref(currentPage + 1, pathname, query, pageInPath)}>
-              След<span className="hidden sm:inline md:hidden xl:inline">ующая</span>
-              <IconChevronCompactRight size={20} stroke={1.5} className="ms-2 inline align-text-bottom" />
+            <Link className={stepLinkClass} href={getHref(currentPage + 1, pathname, query, pageInPath)}>
+              <span>След<span className="hidden sm:inline md:hidden xl:inline">ующая</span></span>
+              <IconChevronCompactRight size={20} stroke={1.5} className={stepIconClass} />
             </Link>
           </li>
         </ul>
