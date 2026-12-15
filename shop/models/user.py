@@ -7,6 +7,7 @@ from math import ceil
 
 from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, PermissionsMixin
 from django.db import models, transaction
+from django.db.models.functions import Upper
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare, salted_hmac
 
@@ -129,6 +130,12 @@ class ShopUser(AbstractBaseUser, PermissionsMixin):
     class Meta:
         verbose_name = 'пользователь'
         verbose_name_plural = 'пользователи'
+        indexes = [
+            # the order pages' owner filter and field list the staff
+            models.Index(fields=['id'], condition=models.Q(is_staff=True), name='shop_shopuser_staff'),
+            # the checks that an email is taken (email__iexact)
+            models.Index(Upper('email'), name='shop_shopuser_email_upper'),
+        ]
         permissions = (
             ('wholesale', "Может покупать оптом"),
             # Granted to an account or its group, never implied by superuser, see sewingworld/api/common.py
