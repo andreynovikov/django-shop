@@ -11,7 +11,7 @@ from django.contrib.postgres.search import SearchVector, SearchVectorField
 from django.contrib.postgres.indexes import GinIndex, OpClass
 from django.contrib.sites.models import Site
 from django.core.files.images import get_image_dimensions
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Case, DecimalField, F, FilteredRelation, Q, When
 from django.db.models.functions import Ceil, Greatest, Round, Upper
 from django.db.utils import DatabaseError
@@ -528,9 +528,16 @@ class Product(models.Model):
 
     @property
     def instock(self) -> int:
-        # Reading stale stock can save a new count and run post-save receivers.
+        """
+        The stock. A reset one (num < 0) is counted and saved as count_reset_stocks() does, which runs post-save
+        receivers; while another transaction holds the row, resetting it, the count is told but not saved.
+        """
         if self.num < 0:
-            self.save_stock(self.get_stock())
+            with transaction.atomic():
+                if Product.objects.filter(pk=self.pk, num__lt=0).select_for_update(skip_locked=True).exists():
+                    self.save_stock(self.get_stock())
+                else:
+                    return int(self.get_stock())
         return self.num
 
     def save_stock(self, num):
@@ -541,22 +548,28 @@ class Product(models.Model):
         """
         self.num = int(num)
         try:
-            super().save(update_fields=['num'])
+            with transaction.atomic():  # a savepoint: a failure leaves the caller's transaction usable
+                super().save(update_fields=['num'])
         except DatabaseError:
             pass  # ignore lock timeout, TODO: refactor 1C import? Or the product is gone, there is nothing to update.
 
     @classmethod
-    def count_reset_stocks(cls, products, batch=500):
+    def count_reset_stocks(cls, products, batch=100):
         """
         Counts and saves the stock of those of the products (a queryset) whose stock is reset (num < 0), so that
         filters by stock find them. A batch is counted in a few queries, then saved one by one for the receivers of
-        post_save; small batches keep the time short between counting a product and saving it, when an order may
-        reset its stock again.
+        post_save, with its rows locked: an order that resets the stock of one of them meanwhile waits, and its reset
+        stands rather than a count made before it. Rows that another transaction holds, resetting them, are left
+        for their next count. Small batches keep such a wait short.
         """
-        for chunk in batched(products.filter(num__lt=0).order_by().select_related(None).only('num'), batch):
-            stocks = cls.get_stocks(product.pk for product in chunk)
-            for product in chunk:
-                product.save_stock(stocks[product.pk])
+        ids = list(products.filter(num__lt=0).order_by('pk').values_list('pk', flat=True))
+        for chunk in batched(ids, batch):
+            with transaction.atomic():
+                locked = list(cls.objects.filter(pk__in=chunk, num__lt=0).order_by('pk')
+                              .select_for_update(skip_locked=True).only('num'))
+                stocks = cls.get_stocks(product.pk for product in locked)
+                for product in locked:
+                    product.save_stock(stocks[product.pk])
 
     def get_stock(self, integration=None, express=False):
         """ The product's stock, see get_stocks() """

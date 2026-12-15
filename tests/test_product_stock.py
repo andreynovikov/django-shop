@@ -2,9 +2,12 @@
 Stock of products: Product.get_stocks() counts it, Product.instock counts it when an import or an order has reset it
 (num < 0), and count_stocks() counts it after the import, before storefronts ask. See settings.py on how to run.
 """
+import time
+from unittest import mock
+
 from django.contrib.sites.models import Site
-from django.db import connection
-from django.test import TestCase
+from django.db import OperationalError, connection, connections
+from django.test import TestCase, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
 
 from shop.models import Integration, Order, OrderItem, Product, ProductSet, ShopUser, Stock, Supplier
@@ -189,3 +192,59 @@ class StockTests(TestCase):
             return len(context.captured_queries)
 
         self.assertEqual(queries(*products, *bundles), queries(products[0], bundles[0]))
+
+
+class RecountRaceTests(TransactionTestCase):
+    """ An order resets the stock of a product while it is counted, in a transaction of its own """
+    # Content types and the current Site from migrations: a flush that recreates them would clash with the restore of
+    # a later TransactionTestCase that has serialized_rollback
+    serialized_rollback = True
+
+    def setUp(self):
+        supplier = Supplier.objects.create(code='s1', code1c='s1', name='Склад', order=1, count_in_stock=Supplier.COUNT_STOCK)
+        for pk in (1, 2):
+            Stock.objects.create(product=add_product(pk, num=-1), supplier=supplier, quantity=3)
+        self.order = connections.create_connection('default')
+        self.addCleanup(self.order.close)
+
+    def reset_during_the_count(self):
+        """ The order's reset, tried while the stock is counted: 'reset' when it went through, 'waits' when it waits """
+        attempts = []
+        count = Product.get_stocks.__func__
+
+        def counting(cls, ids, *args, **kwargs):
+            ids = list(ids)
+            with self.order.cursor() as cursor:
+                cursor.execute("SET lock_timeout = '200ms'")
+                try:
+                    cursor.execute('UPDATE shop_product SET num = -1 WHERE id = 1')
+                    attempts.append('reset')
+                except OperationalError:
+                    attempts.append('waits')
+            return count(cls, ids, *args, **kwargs)
+
+        return attempts, mock.patch.object(Product, 'get_stocks', classmethod(counting))
+
+    def test_a_reset_during_a_count_waits_for_it_rather_than_being_overwritten(self):
+        attempts, counting = self.reset_during_the_count()
+        with counting:
+            Product.count_reset_stocks(Product.objects.all())
+        self.assertEqual(attempts, ['waits'])  # then goes through: the count made before it doesn't stand
+
+    def test_reading_the_stock_counts_it_the_same_way(self):
+        attempts, counting = self.reset_during_the_count()
+        with counting:
+            self.assertEqual(Product.objects.get(pk=1).instock, 3)
+        self.assertEqual(attempts, ['waits'])
+
+    def test_a_row_held_by_an_order_is_left_for_its_next_count(self):
+        with self.order.cursor() as cursor:
+            cursor.execute('BEGIN')
+            cursor.execute('UPDATE shop_product SET num = -1 WHERE id = 1')  # the order, not committed yet
+            started = time.monotonic()
+            Product.count_reset_stocks(Product.objects.all())
+            product = Product.objects.get(pk=1)
+            self.assertEqual(product.instock, 3)  # told, not saved
+            self.assertLess(time.monotonic() - started, 2)  # nothing waited for the order
+            cursor.execute('COMMIT')
+        self.assertEqual(dict(Product.objects.values_list('pk', 'num')), {1: -1, 2: 3})
