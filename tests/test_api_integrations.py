@@ -242,6 +242,15 @@ class StockTests(Base):
         self.assertEqual(self.stock(supplier='s1', product='p2'), [('p2', 's1', 7)])
         self.assertEqual(self.stock(product=['p1', 'p2'], page_size=2), [('p1', 's1', 3), ('p1', 's2', 1)])
 
+    def test_in_queries_that_dont_grow_with_the_rows(self):
+        few = count_queries(lambda: self.client.get('/api/v0/stocks/'))
+        for pk in (3, 4):
+            add_product(pk)
+            for supplier in self.suppliers:
+                Stock.objects.create(product_id=pk, supplier=supplier, quantity=pk)
+        self.assertEqual(len(self.stock()), 7)
+        self.assertEqual(count_queries(lambda: self.client.get('/api/v0/stocks/')), few)
+
     def test_anonymous_and_customer(self):
         self.assertEqual(StorefrontClient().get('/api/v0/stocks/').status_code, 403)
         self.assertEqual(signed_in(ShopUser.objects.create(phone='+79161234567')).get('/api/v0/stocks/').status_code, 403)

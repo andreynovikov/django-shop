@@ -10,7 +10,7 @@ from django.test import TestCase
 from blog.models import Category, Entry, base36
 from shop.models import ShopUser
 
-from .clients import StorefrontClient, add_storefront_key
+from .clients import StorefrontClient, add_storefront_key, count_queries
 
 
 class EntryLookupTests(TestCase):
@@ -89,3 +89,33 @@ class EntryListTests(TestCase):
         self.assertEqual(sorted(self.list(categories=self.category.pk)), [1])
         self.assertEqual(sorted(self.list(categories='abc')), [])
         self.assertEqual(sorted(self.list(categories=['abc', self.category.pk])), [1])
+
+    def test_an_entry_of_several_tags_or_categories_once(self):
+        other = Category.objects.create(title='Обзоры', slug='reviews')
+        entry = self.add(1, '<p>Текст</p>')
+        entry.categories.add(self.category, other)
+        entry.tags = ['шитьё', 'вышивка']
+        entry.save()
+        self.add(2, '<p>Текст</p>')
+        for params in ({'categories': [self.category.pk, other.pk]}, {'tags': ['шитьё', 'вышивка']}, {'tags': 'шитьё', 'categories': other.pk}):
+            with self.subTest(params):
+                response = self.client.get('/api/v0/blog/entries/', params).json()
+                self.assertEqual(([entry['id'] for entry in response['results']], response['count']), ([1], 1))
+
+    def test_list_in_queries_that_dont_grow_with_it(self):
+        def entries():
+            return self.client.get('/api/v0/blog/entries/')
+
+        def add(pk):
+            entry = self.add(pk, '<p>Текст</p>')
+            entry.categories.add(self.category)
+            entry.tags = ['шитьё']
+            entry.save()
+            if pk > 1:
+                entry.related.add(pk - 1)
+
+        add(1)
+        few = count_queries(entries)
+        for pk in (2, 3, 4):
+            add(pk)
+        self.assertEqual(count_queries(entries), few)

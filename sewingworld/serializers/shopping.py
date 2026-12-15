@@ -91,7 +91,7 @@ class FavoritesSerializer(serializers.ModelSerializer):
         extra_kwargs = {'product': {'error_messages': {'does_not_exist': PRODUCT_NOT_FOUND}}}
 
     def to_representation(self, instance):
-        return instance.product.id
+        return instance.product_id
 
 
 class FavoritesSerializerExtension(OpenApiSerializerExtension):

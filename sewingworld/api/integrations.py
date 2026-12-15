@@ -24,14 +24,16 @@ class StockViewSet(viewsets.ReadOnlyModelViewSet):
     permission_classes = [IsAdminUser, ViewModelPermissions]
 
     def get_queryset(self):
-        queryset = Stock.objects.order_by('id')  # pages of an unordered query may repeat or skip rows
+        queryset = Stock.objects.order_by('id') \
+            .select_related('product', 'supplier').only('quantity', 'correction', 'reason', 'product__code', 'supplier__code')
+        # pages of an unordered query may repeat or skip rows; filters on the forward keys never repeat one
         suppliers = self.request.query_params.getlist('supplier')
         if len(suppliers) > 0:
             queryset = queryset.filter(supplier__code__in=suppliers)
         products = self.request.query_params.getlist('product')
         if len(products) > 0:
             queryset = queryset.filter(product__code__in=products)
-        return queryset.distinct()
+        return queryset
 
 
 class IntegrationViewSet(viewsets.ReadOnlyModelViewSet):
