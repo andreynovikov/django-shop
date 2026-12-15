@@ -1,5 +1,12 @@
+import os
+
+from . import BASE_DIR  # set before the package imports its topics
+
 # Error reports, the errors app's included, hide the variables of the frames that run or send tasks getting secrets
 DEFAULT_EXCEPTION_REPORTER_FILTER = 'sewingworld.task_secrets.TaskSecretsFilter'
+
+# Absolute, so that a command started from another directory logs to the same files, rather than failing on a missing logs/
+LOG_DIR = os.path.join(BASE_DIR, 'logs')
 
 LOGGING = {
     'version': 1,
@@ -25,55 +32,55 @@ LOGGING = {
         'file': {
             'level': 'INFO',
             'class': 'logging.handlers.WatchedFileHandler',
-            'filename': 'logs/django_error.log',
+            'filename': os.path.join(LOG_DIR, 'django_error.log'),
             'formatter': 'verbose',
         },
         'ym_file': {
             'level': 'DEBUG',
             'class': 'logging.handlers.WatchedFileHandler',
-            'filename': 'logs/ym.log',
+            'filename': os.path.join(LOG_DIR, 'ym.log'),
             'formatter': 'verbose',
         },
         'kassa_file': {
             'level': 'DEBUG',
             'class': 'logging.handlers.WatchedFileHandler',
-            'filename': 'logs/kassa.log',
+            'filename': os.path.join(LOG_DIR, 'kassa.log'),
             'formatter': 'verbose',
         },
         'sber_file': {
             'level': 'DEBUG',
             'class': 'logging.handlers.WatchedFileHandler',
-            'filename': 'logs/sber.log',
+            'filename': os.path.join(LOG_DIR, 'sber.log'),
             'formatter': 'verbose',
         },
         'ozon_file': {
             'level': 'DEBUG',
             'class': 'logging.handlers.WatchedFileHandler',
-            'filename': 'logs/ozon.log',
+            'filename': os.path.join(LOG_DIR, 'ozon.log'),
             'formatter': 'verbose',
         },
         'wb_file': {
             'level': 'DEBUG',
             'class': 'logging.handlers.WatchedFileHandler',
-            'filename': 'logs/wb.log',
+            'filename': os.path.join(LOG_DIR, 'wb.log'),
             'formatter': 'verbose',
         },
         'rarus_file': {
             'level': 'DEBUG',
             'class': 'logging.handlers.WatchedFileHandler',
-            'filename': 'logs/rarus.log',
+            'filename': os.path.join(LOG_DIR, 'rarus.log'),
             'formatter': 'verbose',
         },
         'api_keyless_file': {
             'level': 'INFO',
             'class': 'logging.handlers.WatchedFileHandler',
-            'filename': 'logs/django_api_keyless.log',
+            'filename': os.path.join(LOG_DIR, 'django_api_keyless.log'),
             'formatter': 'verbose',
         },
         'backup_file': {
             'level': 'INFO',
             'class': 'logging.handlers.WatchedFileHandler',
-            'filename': 'logs/backup.log',
+            'filename': os.path.join(LOG_DIR, 'backup.log'),
             'formatter': 'verbose',
         },
         'mail_admins': {
@@ -98,20 +105,12 @@ LOGGING = {
             'propagate': True,
             'level': 'INFO',
         },
+        # Its children, such as django.request and django.security, log here: a handler of their own would write each
+        # of their records twice
         'django': {
             'handlers': ['file'],
             'propagate': True,
             'level': 'INFO',
-        },
-        'django.request': {
-            'handlers': ['file'],
-            'level': 'DEBUG',
-            'propagate': True,
-        },
-        'django.security': {
-            'handlers': ['file'],
-            'level': 'INFO',
-            'propagate': True,
         },
         'ym': {
             'handlers': ['ym_file'],
