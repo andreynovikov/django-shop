@@ -26,7 +26,7 @@ from sewingworld.templatetags.rupluralize import rupluralize
 
 from shop.models import ShopUser, ShopUserManager, Currency, Order
 
-from .common import SINGLE_DATE_FORMAT
+from .common import SINGLE_DATE_FORMAT, limited_retry
 from .workflow import update_order
 
 
@@ -63,7 +63,7 @@ def update_user_bonuses(self):
         bonus_md5 = result.get('md5', None)
         if not bonus_file:
             log.error('No file')
-            raise self.retry(countdown=3600, max_retries=4)  # 1 hour
+            raise limited_retry(self, countdown=3600, max_retries=4)  # 1 hour
         log.info('Getting file %s' % bonus_file)
         request = Request(bonus_file, None, headers)
         with urlopen(request, timeout=TIMEOUT) as response:
@@ -71,7 +71,7 @@ def update_user_bonuses(self):
         md5 = hashlib.md5(result).hexdigest()
         if md5 != bonus_md5:
             log.error('MD5 checksums differ')
-            raise self.retry(countdown=3600, max_retries=4)  # 1 hour
+            raise limited_retry(self, countdown=3600, max_retries=4)  # 1 hour
         num = 0
         records = csv.DictReader(io.StringIO(result.decode('windows-1251')), delimiter=';')
         log.info('Processing file')
@@ -111,7 +111,7 @@ def update_user_bonuses(self):
         error = json.loads(content.decode('utf-8'))
         message = error.get('message', 'Неизвестная ошибка взаимодействия с Яндекс.Диском')
         log.error(message)
-        raise self.retry(countdown=60 * 10, max_retries=12, exc=e)  # 10 minutes
+        raise limited_retry(self, countdown=60 * 10, max_retries=12, exc=e)  # 10 minutes
     return 0
 
 
@@ -134,7 +134,7 @@ def update_user_birthday_bonuses(self):
         bonus_md5 = result.get('md5', None)
         if not bonus_file:
             log.error('No file')
-            raise self.retry(countdown=3600, max_retries=4)  # 1 hour
+            raise limited_retry(self, countdown=3600, max_retries=4)  # 1 hour
         log.info('Getting file %s' % bonus_file)
         request = Request(bonus_file, None, headers)
         with urlopen(request, timeout=TIMEOUT) as response:
@@ -142,7 +142,7 @@ def update_user_birthday_bonuses(self):
         md5 = hashlib.md5(result).hexdigest()
         if md5 != bonus_md5:
             log.error('MD5 checksums differ')
-            raise self.retry(countdown=3600, max_retries=4)  # 1 hour
+            raise limited_retry(self, countdown=3600, max_retries=4)  # 1 hour
         num = 0
         one_week = timezone.now() + timedelta(days=7)
         expiration_date = date_format(one_week, format=SINGLE_DATE_FORMAT)
@@ -169,7 +169,7 @@ def update_user_birthday_bonuses(self):
         error = json.loads(content.decode('utf-8'))
         message = error.get('message', 'Неизвестная ошибка взаимодействия с Яндекс.Диском')
         log.error(message)
-        raise self.retry(countdown=60 * 10, max_retries=12, exc=e)  # 10 minutes
+        raise limited_retry(self, countdown=60 * 10, max_retries=12, exc=e)  # 10 minutes
     return 0
 
 
@@ -185,7 +185,7 @@ def update_cbrf_currencies(self):
         usd_cbrf.rate = rate
         usd_cbrf.save()
     else:
-        raise self.retry(countdown=3600, max_retries=4)  # 1 hour
+        raise limited_retry(self, countdown=3600, max_retries=4)  # 1 hour
     return rate
 
 
@@ -242,7 +242,7 @@ def create_modulpos_order(self, order_id):
         update_order.delay(order.pk, {} if already else {'status': Order.STATUS_PROBLEM}, append={'manager_comment': e.message})
         if already:
             return e.message
-        raise self.retry(countdown=60 * 10, max_retries=12, exc=e)  # 10 minutes
+        raise limited_retry(self, countdown=60 * 10, max_retries=12, exc=e)  # 10 minutes
     document_id = (result or {}).get('id', '')
     update_order.delay(order.pk, {'hidden_tracking_number': document_id})
     return document_id
@@ -329,5 +329,5 @@ def delete_modulpos_order(self, order_id):
         remove_modulpos_order(order)
     except ModulPOSError as e:
         update_order.delay(order.pk, {'status': Order.STATUS_PROBLEM}, append={'manager_comment': e.message})
-        raise self.retry(countdown=60 * 10, max_retries=12, exc=e)  # 10 minutes
+        raise limited_retry(self, countdown=60 * 10, max_retries=12, exc=e)  # 10 minutes
     return order.hidden_tracking_number

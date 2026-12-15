@@ -35,7 +35,7 @@ from shop import health
 from shop.models import ImportRun, Supplier, Currency, Product, StaffNotification, Stock, Order
 
 from .admin import notify_staff
-from .common import get_default_site
+from .common import get_default_site, limited_retry
 from shop.revalidation import revalidate_stock
 
 from .workflow import post_update_products
@@ -69,15 +69,9 @@ def update_1c_stocks(self):
 
 
 def _retry(task, failure, **options):
-    """
-    Counts the failure in the download's health, which a Retry doesn't, and retries. Celery keeps an explicit
-    max_retries on the task object, where the later autoretries of the worker process would take it up: it is dropped.
-    """
+    """ Counts the failure in the download's health, which a Retry doesn't, and retries (limited_retry()) """
     health.record_failure(None, health.DOWNLOAD, failure)
-    try:
-        return task.retry(**options)
-    finally:
-        vars(task).pop('override_max_retries', None)
+    return limited_retry(task, **options)
 
 
 def kept_copy(file, kind):

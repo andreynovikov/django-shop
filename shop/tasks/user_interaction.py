@@ -28,7 +28,7 @@ from sewingworld.templatetags.rupluralize import rupluralize
 from shop import email_confirmation
 from shop.models import ShopUser, Basket, Order
 
-from .common import SINGLE_DATE_FORMAT, SINGLE_DATE_FORMAT_WITH_YEAR, existing_order
+from .common import SINGLE_DATE_FORMAT, SINGLE_DATE_FORMAT_WITH_YEAR, existing_order, limited_retry
 
 
 log = logging.getLogger('shop')
@@ -281,9 +281,9 @@ def notify_user_review_products(self, order_id, since=None):
     # https://www.unisender.com/ru/support/api/common/api-errors/
     if unisender.errorMessage:
         if unisender.errorCode in ['retry_later', 'api_call_limit_exceeded_for_api_key', 'api_call_limit_exceeded_for_ip']:
-            raise self.retry(countdown=60 * 60 * 2, max_retries=5, exc=Exception(unisender.errorMessage))  # 2 hours
+            raise limited_retry(self, countdown=60 * 60 * 2, max_retries=5, exc=Exception(unisender.errorMessage))  # 2 hours
         if unisender.errorCode == 'not_enough_money':
-            raise self.retry(countdown=60 * 60 * 24, max_retries=5, exc=Exception(unisender.errorMessage))  # 24 hours
+            raise limited_retry(self, countdown=60 * 60 * 24, max_retries=5, exc=Exception(unisender.errorMessage))  # 24 hours
         return unisender.errorMessage
 
     # recipient errors
@@ -326,9 +326,9 @@ def notify_abandoned_basket(self, basket_id, email, phone):
         # https://www.unisender.com/ru/support/api/common/api-errors/
         if unisender.errorMessage:
             if unisender.errorCode in ['retry_later', 'api_call_limit_exceeded_for_api_key', 'api_call_limit_exceeded_for_ip']:
-                raise self.retry(countdown=60 * 60 * 2, max_retries=5, exc=Exception(unisender.errorMessage))  # 2 hours
+                raise limited_retry(self, countdown=60 * 60 * 2, max_retries=5, exc=Exception(unisender.errorMessage))  # 2 hours
             if unisender.errorCode == 'not_enough_money':
-                raise self.retry(countdown=60 * 60 * 24, max_retries=5, exc=Exception(unisender.errorMessage))  # 24 hours
+                raise limited_retry(self, countdown=60 * 60 * 24, max_retries=5, exc=Exception(unisender.errorMessage))  # 24 hours
             return unisender.errorMessage
         # recipient errors
         for r in result['result']:
