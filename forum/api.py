@@ -1,3 +1,5 @@
+from django.db.models import Prefetch
+
 from rest_framework import viewsets, serializers, status
 from rest_framework.response import Response
 
@@ -39,23 +41,25 @@ class TopicSerializer(serializers.ModelSerializer):
 
     @extend_schema_field(ThreadListSerializer(many=True))
     def get_threads(self, obj):
-        threads = Thread.objects.filter(topic=obj.id, enabled=True).order_by('-mtime')
-        return ThreadListSerializer(threads, many=True).data
+        return ThreadListSerializer(obj.enabled_threads, many=True).data
 
 
 class TopicViewSet(viewsets.ReadOnlyModelViewSet):
-    ordering = ('seq',)
+    """ The topics with all their threads, unpaginated: the storefront's sitemap reads the whole list """
     serializer_class = TopicSerializer
 
     def get_queryset(self):
-        return Topic.objects.filter(enabled=True)
+        # the threads of all topics in one query, newest first (Topic.Meta.ordering keeps the topics in their order)
+        threads = Thread.objects.filter(enabled=True).order_by('-mtime').only('id', 'topic', 'mtime', 'title')
+        return Topic.objects.filter(enabled=True).prefetch_related(Prefetch('threads', queryset=threads, to_attr='enabled_threads'))
 
 
 class ThreadViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = ThreadSerializer
 
     def get_queryset(self):
-        return Thread.objects.filter(enabled=True)
+        # a thread of a disabled topic is hidden with its topic
+        return Thread.objects.filter(enabled=True, topic__enabled=True)
 
     def list(self, request):
         # threads are listed in their topic, see TopicSerializer

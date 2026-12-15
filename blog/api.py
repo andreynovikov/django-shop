@@ -43,7 +43,8 @@ class EntryViewSet(viewsets.ReadOnlyModelViewSet):
         return EntrySerializer
 
     def get_queryset(self):
-        queryset = Entry.objects.filter(sites=self.request.site, status=Entry.PUBLISHED)
+        queryset = Entry.objects.filter(sites=self.request.site, status=Entry.PUBLISHED) \
+            .select_related('author').prefetch_related('categories', 'related', 'tags')
 
         for field, values in self.request.query_params.lists():
             base_field = field.split('__', 1)[0]
@@ -51,10 +52,12 @@ class EntryViewSet(viewsets.ReadOnlyModelViewSet):
                 continue
 
             if field == 'tags':
-                queryset = queryset.filter(tags__name__in=values)
+                # an entry with several of the tags is listed once
+                queryset = queryset.filter(pk__in=Entry.objects.filter(tags__name__in=values).values('pk'))
             elif field == 'categories':
                 # ids only: any other value finds no entries, as an unknown category does
-                queryset = queryset.filter(categories__in=[int(value) for value in values if value.isascii() and value.isdigit()])
+                ids = [int(value) for value in values if value.isascii() and value.isdigit()]
+                queryset = queryset.filter(pk__in=Entry.objects.filter(categories__in=ids).values('pk'))
 
         return queryset
 

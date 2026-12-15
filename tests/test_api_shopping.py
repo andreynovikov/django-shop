@@ -362,6 +362,15 @@ class FavoritesTests(Base):
         response = self.post('add', 999)
         self.assertEqual((response.status_code, response.json()), (400, {'product': [PRODUCT_NOT_FOUND]}))
 
+    def test_in_queries_that_dont_grow_with_them(self):
+        self.post('add', 1)
+        few = count_queries(lambda: self.client.get('/api/v0/favorites/'))
+        for pk in (3, 4):
+            add_product(pk, sites=[self.site], enabled=True)
+            self.post('add', pk)
+        self.post('add', 2)
+        self.assertEqual(count_queries(lambda: self.client.get('/api/v0/favorites/')), few)
+
     def test_only_add_and_remove_change_them(self):
         self.post('add', 1)
         favorite = Favorites.objects.get()
