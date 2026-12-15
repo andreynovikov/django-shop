@@ -13,6 +13,7 @@ from django.conf import settings
 from django.contrib import admin, messages
 from django.contrib.admin.models import CHANGE, LogEntry
 from django.contrib.admin.views.main import ChangeList
+from django.contrib.contenttypes.prefetch import GenericPrefetch
 from django.contrib.sites.models import Site
 from django.core.exceptions import PermissionDenied
 from django.http import HttpResponseRedirect, JsonResponse, HttpResponse
@@ -850,6 +851,17 @@ class ProductReviewAdminForm(ReviewAdminForm):
         model = ProductReview
 
 
+class ProductReviewChangeList(ChangeList):
+    """
+    The list of reviews. Their products, which the label of a row's checkbox names (see Review.__str__) and its link
+    leads to, are read for the page at once.
+    """
+    def get_results(self, request):
+        super().get_results(request)
+        self.result_list = self.result_list.prefetch_related(
+            GenericPrefetch('content_object', [Product.objects.only('code', 'title')]))
+
+
 class ProductReviewAdmin(ReviewAdmin):
     form = ProductReviewAdminForm
     fieldsets = (
@@ -874,14 +886,19 @@ class ProductReviewAdmin(ReviewAdmin):
 
     @admin.display(description=_('link'))
     def link(self, obj):
-        if obj.is_public:
-            product = Product.objects.get(pk=obj.object_pk)
+        product = obj.content_object  # none when deleted since
+        if obj.is_public and product is not None:
             prefix = SHOP_INFO.get('url_prefix', '')
             # the symbol is HTML from the settings
             return format_html('<a href="{}/products/{}.html#r{}">{}</a>', prefix, quote(product.code), obj.id,
                                mark_safe(REVIEW_ADMIN_LINK_SYMBOL))
         else:
             return ''
+
+    list_select_related = ('content_type', 'user')
+
+    def get_changelist(self, request, **kwargs):
+        return ProductReviewChangeList
 
 
 admin.site.register(ProductReview, ProductReviewAdmin)

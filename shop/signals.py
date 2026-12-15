@@ -142,7 +142,7 @@ def order_saved(sender, **kwargs):
 @receiver(review_was_posted, sender=get_review_model(), dispatch_uid='review_posted_receiver')
 def review_posted(sender, review, request, **kwargs):
     if StaffNotification.enabled(StaffNotification.REVIEW, StaffNotification.MAIL):
-        notify_review_posted.s(review.id).apply_async()
+        notify_review_posted.apply_async_on_commit((review.id,))  # the task reads the review
 
 
 # Revalidation of the storefronts' pages, see shop/revalidation.py
@@ -276,13 +276,19 @@ def manufacturer_saved(sender, instance, created, raw=False, **kwargs):
 
 @receiver(post_save, sender=Currency, dispatch_uid='currency_saved_receiver')
 def currency_saved(sender, instance, raw=False, **kwargs):
-    """ update_product_prices() has saved the products in the currency with the new rate, it is connected first """
+    """
+    A new rate converts the prices of the products in the currency: each is saved again, for the receivers of its
+    prices. A save that leaves the rate, as the daily update does when the Central Bank keeps it, saves none.
+    """
     if raw:
         return
     # update_cbrf_currencies() sets the rate as a float, the database keeps two decimals of it
     rate = Decimal(str(instance.rate)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
-    if previous(instance, 'rate') != rate:
-        revalidate_products(Product.objects.filter(Q(cur_code=instance) | Q(ws_cur_code=instance)).values_list('pk', flat=True))
+    if previous(instance, 'rate') == rate:
+        return
+    for product in Product.objects.filter(Q(cur_code=instance) | Q(ws_cur_code=instance) | Q(sp_cur_code=instance)):
+        product.save()
+    revalidate_products(Product.objects.filter(Q(cur_code=instance) | Q(ws_cur_code=instance)).values_list('pk', flat=True))
 
 
 @receiver(post_save, sender=SalesAction, dispatch_uid='sales_action_saved_receiver')

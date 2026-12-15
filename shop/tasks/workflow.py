@@ -231,11 +231,8 @@ def post_update_products(product_ids):
 def remove_outdated_baskets():
     """ Deletes baskets older than a session lives, whose sessions have expired, and the expired sessions """
     threshold = timezone.now() - timedelta(seconds=settings.SESSION_COOKIE_AGE)
-    baskets = Basket.objects.filter(created__lt=threshold)
-    num = len(baskets)
-    for basket in baskets.all():
-        basket.delete()
-    log.info('Deleted %d baskets' % num)
+    _, deleted = Basket.objects.filter(created__lt=threshold).delete()  # in a few queries, items included
+    log.info('Deleted %d baskets', deleted.get(Basket._meta.label, 0))
     SessionStore = import_module(settings.SESSION_ENGINE).SessionStore
     SessionStore.clear_expired()
     log.info('Cleared expired sessions')
