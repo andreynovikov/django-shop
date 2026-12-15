@@ -739,6 +739,9 @@ minutes. The command:
   certbot should have renewed it; one that a browser refuses is a problem at once.
 
 It mails the managers and posts to the staff channel directly, so it still works when Celery, Redis or beat is down.
+A post that Telegram refuses goes to the `notify_staff` task, which retries it for up to two days; it waits in the
+queue while Celery is down. Only when neither mail nor Telegram took a notice of raised problems does the command
+leave them unraised, so that its next run sends the notice anew.
 The admin's top bar has an indicator for each group: the integrations; the system, that is this check itself (raised
 when it stops running), Grafana, the database connections, the backups and the sites' certificates; and Celery's
 queues. The system's problems are posted to the staff channel only, not mailed to the managers. The managers can turn

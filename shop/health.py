@@ -1045,8 +1045,13 @@ def deliver(notices, raised):
     """
     Sends a notice right away, without Celery, for the check_health command, by the channels of routes(). Returns
     whether at least one of them took it.
+
+    A post that Telegram doesn't take goes to notify_staff, which retries it with backoff (it waits in the queue while
+    Celery is down, and says itself when its problems began), unless nothing took the notice of raised problems: the
+    command then leaves them unraised, and its next run sends the notice anew, by both channels.
     """
     from sewingworld.telegram import send_message
+    from shop.tasks.admin import notify_staff  # the tasks import this module
 
     if not notices:
         return True
@@ -1065,4 +1070,10 @@ def deliver(notices, raised):
             delivered = True
         except Exception:
             logger.exception('Could not post a health notice')
+            if delivered or not raised:
+                try:
+                    # as the heartbeats: without retrying, the check never waits for a broker that is down
+                    notify_staff.apply_async((notice.telegram, chat), retry=False)
+                except Exception:
+                    logger.exception('Could not queue a health notice for Telegram')
     return delivered
