@@ -21,7 +21,7 @@ import { useSession } from '@/lib/session'
 import { useSite } from '@/lib/site'
 import { orderKeys, loadOrders, getLastOrder } from '@/lib/queries'
 
-import moment from 'moment'
+import moment from '@/lib/moment'
 
 const orderListParams = {
   page: parseAsInteger.withDefault(1),

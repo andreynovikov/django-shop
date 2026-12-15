@@ -1,7 +1,6 @@
 /*
-Global moment configuration. Import it for side effects at every rendering entry point
-(app/layout.tsx, app/providers.tsx) so that `import moment from 'moment'`
-uses Russian locale everywhere.
+moment in Russian. Import moment from here, not from 'moment', in the components that use it, so that only their pages
+load it: app/providers.tsx and app/layout.tsx, which every page loads, must not import it.
 */
 
 import moment, { type MomentInput, type Moment } from 'moment'

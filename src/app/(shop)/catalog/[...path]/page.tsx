@@ -12,7 +12,7 @@ import { HttpError, loadCategories, loadCategory, loadCurrentSite, loadProducts 
 import { CategoryTreeItem } from '@/lib/types'
 
 // Catches the changes that revalidation by cache tags misses (lib/queries/cache-tags.ts)
-export const revalidate = 3600
+export const revalidate = 3600  // PAGE_MAX_AGE in components/category/products.tsx
 
 // all products of the category are on one page
 const pageSize = 1000

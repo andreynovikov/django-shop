@@ -4,8 +4,6 @@ import { Metadata } from 'next/types'
 import 'yet-another-react-lightbox/styles.css'
 import '../styles.css'
 
-import '@/lib/moment'
-
 import Header from '@/components/layout/header'
 import Footer from '@/components/layout/footer'
 import { loadCurrentSite } from '@/lib/queries'
@@ -28,9 +26,6 @@ export async function generateMetadata(): Promise<Metadata> {
     robots: 'all,follow',
     verification: {
       yandex: ['9067b839ade4914a', 'ffa29a305777f97e'],
-    },
-    icons: {
-      icon: { url: '/images/favicon.png', type: 'image/png' },
     },
   }
 }
