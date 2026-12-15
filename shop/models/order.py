@@ -378,10 +378,9 @@ class Order(models.Model):
                 # is what its own price, times how many come in a set, makes of the parts' sum; a repriced set
                 # charges each part its own price less its discount in the set, a set with a price of its own is
                 # split by the shares. The set's discount is split by the shares of what the parts are charged.
-                # The last part takes the rounding.
                 last = len(constituents) - 1
-                unit_prices = []
                 if item.product.recalculate_price:
+                    unit_prices = []
                     for itm in constituents:
                         constituent_price = itm.constituent.ws_price if wholesale else itm.constituent.price
                         unit_prices.append((constituent_price * Decimal((100 - itm.discount) / 100)).quantize(qnt, rounding=ROUND_HALF_EVEN))
@@ -390,18 +389,20 @@ class Order(models.Model):
                     full_price = price.quantize(qnt, rounding=ROUND_UP)
                     weights = [(itm.constituent.ws_price if wholesale else itm.constituent.price) * itm.quantity for itm in constituents]
                     weight = sum(weights)
-                    charged = []
+                    # The part with the largest share takes the rest of the price, the others their shares rounded
+                    # down, so that none is charged less than nothing: shares rounded up could leave a part given
+                    # away below zero, 3002 over three parts of 1000 and a free one 1001 × 3 and -1.
+                    rest = max(range(len(constituents)), key=lambda idx: weights[idx])
+                    unit_prices = [Decimal(0)] * len(constituents)
+                    charged = [Decimal(0)] * len(constituents)
                     for idx, itm in enumerate(constituents):
-                        if idx < last:
+                        if idx != rest:
                             share = weights[idx] / weight if weight else Decimal(0)
-                            unit_price = (full_price * share / itm.quantity).quantize(qnt, rounding=ROUND_HALF_EVEN)
-                            charged.append(unit_price * itm.quantity)
-                        else:  # the rest of the set's price, which may not divide evenly by the quantity
-                            charged.append(full_price - sum(charged))
-                            unit_price = charged[-1] / itm.quantity
-                        unit_prices.append(unit_price)
-                # a part's own share, rounded, can leave the last one less than nothing in a set with a price of
-                # its own: it gets no share of the discount
+                            unit_prices[idx] = (full_price * share / itm.quantity).quantize(qnt, rounding=ROUND_DOWN)
+                            charged[idx] = unit_prices[idx] * itm.quantity
+                    charged[rest] = full_price - sum(charged)
+                    unit_prices[rest] = charged[rest] / constituents[rest].quantity  # which may not divide evenly
+                # a part's discount in the set over 100% leaves it less than nothing: it gets no share of the discount
                 charged_sum = sum(max(amount, Decimal(0)) for amount in charged)
                 # each part's discount in one set, rounded down, the last one's the rest
                 set_discounts = []

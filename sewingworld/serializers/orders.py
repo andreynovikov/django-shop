@@ -2,6 +2,8 @@ from django.utils import timezone
 
 from rest_framework import serializers
 
+from drf_spectacular.utils import extend_schema_field
+
 from integrations.yookassa.payments import payable
 from shop.models import Order, OrderItem, PosTerminal, Product, ProductSet, Serial, ShopUserManager
 
@@ -53,7 +55,7 @@ class OrderListSerializer(OrderReceiptMixin, OrderPaymentMixin, serializers.Mode
 
 
 class OrderSerializer(OrderReceiptMixin, OrderPaymentMixin, serializers.ModelSerializer):
-    items = OrderItemSerializer(many=True, read_only=True)
+    items = serializers.SerializerMethodField()
     total = NumberReadOnlyField()
     status_text = serializers.SerializerMethodField()
     payment_text = serializers.SerializerMethodField()
@@ -66,6 +68,12 @@ class OrderSerializer(OrderReceiptMixin, OrderPaymentMixin, serializers.ModelSer
                   'delivery_dispatch_date', 'delivery_handing_date', 'delivery_time_from', 'delivery_time_till',
                   'store', 'name', 'phone', 'email', 'address', 'is_firm', 'firm_name', 'firm_address', 'firm_details',
                   'items', 'comment', 'receipt_url')
+
+    @extend_schema_field(OrderItemSerializer(many=True))
+    def get_items(self, obj):
+        # Their products priced for the order's site: read through another storefront, a customer's order would tell
+        # that site's prices of any product, a dealer's price among them
+        return OrderItemSerializer(obj.items.all(), many=True, context={**self.context, 'site': obj.site}).data
 
     def get_status_text(self, obj) -> str:
         return obj.get_status_display()

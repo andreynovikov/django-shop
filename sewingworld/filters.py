@@ -22,7 +22,11 @@ from drf_spectacular.utils import extend_schema_field
 
 from shop.models import Category, Manufacturer, Product
 
-BOOLEAN_FIELDS = [field.name for field in Product._meta.fields if isinstance(field, models.BooleanField)]
+# The flags of the price import, which the product page doesn't publish either (ProductSerializer)
+PRIVATE_FLAGS = ('forbid_price_import', 'forbid_ws_price_import', 'recalculate_price')
+# The flags that lists filter by and that categories can show as filters
+BOOLEAN_FIELDS = [field.name for field in Product._meta.fields
+                  if isinstance(field, models.BooleanField) and field.name not in PRIVATE_FLAGS]
 
 SHUTTLE_TYPES = (
     ('горизонтальный', 'Горизонтальный вращающийся'),
