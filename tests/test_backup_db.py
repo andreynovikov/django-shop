@@ -328,6 +328,18 @@ class RestoreTests(TransactionTestCase):
         with pg_environment({**connection.settings_dict, 'NAME': database}) as env:
             return subprocess.run(['psql', '-X', '-At', '-c', sql], env=env, capture_output=True, text=True, check=True).stdout
 
+    def test_verify_takes_only_a_test_target(self):
+        # --verify drops its target before the restore, so a restore copy named by mistake would be lost
+        self.backup('full')
+        target = connection.settings_dict['NAME'] + '_restore'
+        self.addCleanup(self.drop, target)
+        with pg_environment(connection.settings_dict) as env:
+            subprocess.run(['createdb', target], env=env, check=True, capture_output=True)
+            result = subprocess.run([RESTORE_SH, '--host', 'test', '--target', target, '--verify'], env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn('must be named restore_test_', result.stderr)
+        self.assertEqual(self.query(target, 'SELECT 1'), '1\n')
+
     def test_restore_lays_hot_rows_over_full_dump(self):
         site = Site.objects.get_current()
         first = Order.objects.create(user=ShopUser.objects.create(phone='+79161234567'), site=site)
@@ -343,7 +355,7 @@ class RestoreTests(TransactionTestCase):
                          '%d|%d\n%d|%d\n' % (first.pk, Order.STATUS_ACCEPTED, second.pk, Order.STATUS_NEW))
         self.assertEqual(self.query(target, "SELECT last_value FROM shop_order_id_seq"), '%d\n' % second.pk)
 
-        log = self.restore(connection.settings_dict['NAME'] + '_verify', '--verify')
+        log = self.restore('restore_test_' + connection.settings_dict['NAME'], '--verify')
         self.assertIn('public.shop_order: 2 rows', log)
 
         config = subprocess.run(['restic', 'dump', '--host', 'site', '--tag', 'config', 'latest', self.config],
