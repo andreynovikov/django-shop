@@ -2,7 +2,7 @@
 
 import { SubmitEvent, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import moment from 'moment'
+import moment from '@/lib/moment'
 
 import { Dialog } from '@base-ui/react/dialog'
 import { IconCalendarCheck, IconCircleCheck, IconMinus, IconPlus } from '@tabler/icons-react'

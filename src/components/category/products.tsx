@@ -175,6 +175,7 @@ interface ProductGridProps {
   categoryName: string
   pathname: string  // path of the first page, the page number is appended to it
   gridClassName: string  // grid columns of the products
+  imageSizes: string  // the sizes of the product images in those columns, one of productImageSizes
   children?: ReactNode  // shown before the products, each in a column with mb-6
 }
 
@@ -198,11 +199,13 @@ function shownProducts(list: ProductList | undefined, fallback: ProductInfo[] | 
   return { emptyNote: 'В этой категории пока нет товаров' }
 }
 
-function ProductGrid({ list, fallback, emptyNote, loading, linkQuery, categoryName, pathname, gridClassName, children }: ProductGridProps & ShownProducts & {
+function ProductGrid({ list, fallback, emptyNote, loading, linkQuery, categoryName, pathname, gridClassName, imageSizes, children }: ProductGridProps & ShownProducts & {
   loading: boolean
   linkQuery?: ParsedUrlQuery  // filters kept in the page links
 }) {
   const products = list ? list.results : fallback
+  // positions are counted from the first page of the category
+  const offset = list ? (list.currentPage - 1) * list.pageSize : 0
 
   return (
     <>
@@ -215,9 +218,10 @@ function ProductGrid({ list, fallback, emptyNote, loading, linkQuery, categoryNa
           <div className="mb-6" key={product.id}>
             <ProductCard
               product={product}
+              sizes={imageSizes}
               gtmCategory={{ name: categoryName }}
               gtmList={list ? "Каталог" : "Рекомендуем в каталоге"}
-              gtmPosition={index} />
+              gtmPosition={offset + index} />
             <hr className="sm:hidden" />
           </div>
         ))}

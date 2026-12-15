@@ -6,4 +6,5 @@ Disallow: /compare/*/
 Disallow: /search/
 Disallow: /*?erid=
 Disallow: /*?etext=
+Sitemap: https://janome.club/sitemap.xml
 Host: https://janome.club

@@ -6,6 +6,7 @@ import { notFound } from 'next/navigation'
 import { pageContentWrapper } from '@/components/layout/page-content-wrapper'
 import CurrentCatalog from '@/components/current-catalog'
 import StickySidebar from '@/components/category/sticky-sidebar'
+import { productImageSizes } from '@/components/product/card'
 import { CategoryFilters, CategoryProducts, CategoryProductsProvider, type CategoryProductsQuery } from '@/components/category/products'
 import { cardClass } from '@/components/ui/card'
 import { advertClass, contentClass } from '@/components/ui/content'
@@ -19,7 +20,7 @@ import { Category, CategoryTreeItem, ProductInfo } from '@/lib/types'
 // Catches the changes that revalidation by cache tags misses (lib/queries/cache-tags.ts)
 export const revalidate = 3600
 
-const pageSize = 1000
+const pageSize = 48
 const defaultOrder = 'title'
 
 const categoryPathname = (path: string[]) => `/catalog/${path.join('/')}/`
@@ -64,6 +65,8 @@ async function getProducts(...args: Parameters<typeof loadProducts>) {
 
 const subcategoryProducts = 4
 const randomProducts = 16
+// the most a list of products gives at once
+const maxPageSize = 1000
 
 function pickRandom<T>(items: T[], count: number) {
   const picked = [...items]
@@ -99,7 +102,7 @@ async function loadFallbackProducts(category: Category, path: string[], order: s
     return subcategoryTops
 
   // the pick is made among the first products by id of a larger tree
-  const tree = await loadProducts(null, pageSize, { ...baseFilters, in_category: [category.id] }, 'id', ['id'])
+  const tree = await loadProducts(null, maxPageSize, { ...baseFilters, in_category: [category.id] }, 'id', ['id'])
   if (tree.results.length === 0)
     return []
   const picked = await loadProducts(null, randomProducts, { ...baseFilters, id: pickRandom(tree.results, randomProducts).map(({ id }) => id) }, order)
@@ -162,6 +165,7 @@ export default async function CategoryPage({ params }: PageProps<'/catalog/[...p
   const filters = category.filters?.length ? category.filters : undefined
   const hasSidebar = subcategories !== undefined || filters !== undefined
   const gridClassName = `sm:grid-cols-2 md:grid-cols-3 ${hasSidebar ? "" : "lg:grid-cols-4"}`
+  const imageSizes = hasSidebar ? productImageSizes.sidebar : productImageSizes.wide
 
   const breadcrumbs = [
     { label: 'Каталог', href: '/catalog/' },
@@ -212,7 +216,7 @@ export default async function CategoryPage({ params }: PageProps<'/catalog/[...p
                 </div>
               )}
 
-              <CategoryProducts categoryName={category.name} pathname={categoryPathname(path)} gridClassName={gridClassName}>
+              <CategoryProducts categoryName={category.name} pathname={categoryPathname(path)} gridClassName={gridClassName} imageSizes={imageSizes}>
                 {adverts.map(advert => (
                   <div className="mb-6" key={advert.id}>
                     <div className={`${cardClass} ${advertClass} h-full overflow-hidden`} dangerouslySetInnerHTML={{ __html: advert.content }} />

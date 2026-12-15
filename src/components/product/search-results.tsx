@@ -7,7 +7,7 @@ import { useQuery, keepPreviousData } from '@tanstack/react-query'
 import { useQueryStates, parseAsString, parseAsInteger, parseAsNativeArrayOf } from 'nuqs'
 
 import { pageContentWrapper } from '@/components/layout/page-content-wrapper'
-import ProductCard from '@/components/product/card'
+import ProductCard, { productImageSizes } from '@/components/product/card'
 import MultipleChoiceFilter from '@/components/product/filters/multiple-choice-filter'
 import PriceFilter from '@/components/product/filters/price-filter'
 import PageSelector, { SmallPageSelector } from '@/components/page-selector'
@@ -171,7 +171,7 @@ export default function SearchResults() {
               {result.count > 0 ? (
                 result.results.map((product, index) => (
                   <div className="mb-6" key={product.id}>
-                    <ProductCard product={product} gtmList="Результаты поиска" gtmPosition={index} />
+                    <ProductCard product={product} sizes={productImageSizes.sidebar} gtmList="Результаты поиска" gtmPosition={index} />
                     <hr className="sm:hidden" />
                   </div>
                 ))

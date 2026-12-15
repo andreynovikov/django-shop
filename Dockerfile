@@ -28,9 +28,13 @@ ARG entity=janome
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 
+# The code stays root's, so that the server can't change it. Next writes only its image and fetch caches under
+# .next/cache and regenerated responses under .next/server/route-cache, which the node user gets here, and the
+# entrypoint gives a custom runtime ID.
 COPY --from=builder /app/public ./public
-COPY --from=builder --chown=node:node /app/.next/standalone ./
-COPY --from=builder --chown=node:node /app/.next/static ./.next/static
+COPY --from=builder /app/.next/standalone ./
+COPY --from=builder /app/.next/static ./.next/static
+RUN mkdir -p .next/cache .next/server/route-cache && chown -R node:node .next/cache .next/server/route-cache
 COPY --from=builder /app/container-entrypoint.sh /app/startup.sh ./
 # Fails the build if the base image has no setpriv, which container-entrypoint.sh needs
 RUN command -v setpriv

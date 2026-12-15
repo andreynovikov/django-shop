@@ -10,6 +10,10 @@ const METRIKA_FRAME_ANCESTORS = [
   'metrika.yandex.kz', 'metrika.yandex.uz',
 ].map(host => `https://${host}`)
 
+// Backend HTML (descriptions, articles) is rendered as it is: it may not run plugins or move relative URLs elsewhere.
+// No script-src, which would need a nonce: that makes every page dynamic and loses ISR.
+const CONTENT_POLICY = ["object-src 'none'", "base-uri 'self'"]
+
 // Pages that sign in or change the account, where a click in a hidden frame would act for the user
 const UNFRAMED_PAGES = ['/login', '/register', '/confirm-email', '/user/:path*']
 
@@ -37,11 +41,6 @@ const nextConfig: NextConfig = {
     return [
       // restructure
       {
-        source: '/blog',
-        destination: '/blog/entries',
-        permanent: true
-      },
-      {
         source: '/user/favorites',
         destination: '/favorites/',
         permanent: true
@@ -57,36 +56,6 @@ const nextConfig: NextConfig = {
         destination: '/',
         permanent: true
       },
-      {
-        source: '/articles/sewingmachines/(:?index\.html)?',
-        destination: '/blog/Q/',
-        permanent: true
-      },
-      {
-        source: '/articles/embroidery/index.html',
-        destination: '/blog/R/',
-        permanent: true
-      },
-      {
-        source: '/articles/serger/index.html',
-        destination: '/blog/S/',
-        permanent: true
-      },
-      {
-        source: '/articles/serger/tension.html',
-        destination: '/blog/T/',
-        permanent: true
-      },
-      {
-        source: '/articles/embroidery/',
-        destination: '/blog/R/',
-        permanent: true
-      },
-      {
-        source: '/articles/serger/',
-        destination: '/blog/S/',
-        permanent: true
-      },
     ]
   },
   async headers() {
@@ -95,14 +64,15 @@ const nextConfig: NextConfig = {
       {
         source: '/:path*',
         headers: [
-          { key: 'Content-Security-Policy', value: ["frame-ancestors 'self'", ...METRIKA_FRAME_ANCESTORS].join(' ') },
+          { key: 'Content-Security-Policy', value: [["frame-ancestors 'self'", ...METRIKA_FRAME_ANCESTORS].join(' '), ...CONTENT_POLICY].join('; ') },
           { key: 'X-Content-Type-Options', value: 'nosniff' },
         ],
       },
       ...UNFRAMED_PAGES.map(source => ({
         source,
         headers: [
-          { key: 'Content-Security-Policy', value: "frame-ancestors 'none'" },
+          // Replaces the header above on these paths, so it repeats the content policy
+          { key: 'Content-Security-Policy', value: ["frame-ancestors 'none'", ...CONTENT_POLICY].join('; ') },
           { key: 'X-Frame-Options', value: 'DENY' },
         ],
       })),

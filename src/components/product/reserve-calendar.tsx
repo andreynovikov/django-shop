@@ -1,7 +1,7 @@
 'use client'
 
 import { KeyboardEvent, useRef } from 'react'
-import moment from 'moment'
+import moment from '@/lib/moment'
 
 const ISO = 'YYYY-MM-DD'
 // Days a reservation can be collected on, today included

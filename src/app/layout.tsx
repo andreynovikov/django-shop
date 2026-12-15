@@ -8,8 +8,6 @@ import 'swiper/css/navigation'
 import 'swiper/css/pagination'
 import '../styles.css'
 
-import '@/lib/moment'
-
 import Catalog from '@/components/catalog'
 import TopBar from '@/components/layout/topbar'
 import BottomBar from '@/components/layout/bottombar'

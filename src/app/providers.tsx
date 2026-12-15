@@ -19,8 +19,6 @@ import { TopbarProvider } from '@/lib/topbar'
 import { getQueryClient } from '@/lib/query-client'
 import { toastManager } from '@/lib/toast'
 
-import '@/lib/moment'
-
 export default function Providers({ children }: { children: ReactNode }) {
   const queryClient = getQueryClient()
 
