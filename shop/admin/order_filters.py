@@ -11,6 +11,7 @@ from django.utils.translation import gettext_lazy as _
 from more_admin_filters import RelatedDropdownFilter, SimpleDropdownFilter
 
 from shop.models import Order, ShopUser
+from .views import filter_number
 
 
 class OrderStatusListFilter(SimpleDropdownFilter):
@@ -52,7 +53,7 @@ class OrderStatusListFilter(SimpleDropdownFilter):
         if self.value() == 'all':
             return None
         if self.value():
-            return queryset.filter(status__exact=self.value())
+            return queryset.filter(status__exact=filter_number(self.value()))
         # by default, the orders still in work
         if self.value() is None:
             return queryset.filter(status__in=[Order.STATUS_NEW, Order.STATUS_ACCEPTED, Order.STATUS_RESERVED, Order.STATUS_COLLECTING, Order.STATUS_COLLECTED, Order.STATUS_SENT, Order.STATUS_DELIVERED_SHOP, Order.STATUS_CONSULTATION, Order.STATUS_PROBLEM, Order.STATUS_SERVICE])
@@ -98,7 +99,7 @@ class OrderDeliveryListFilter(SimpleDropdownFilter):
         if self.value() == 'all':
             return None
         if self.value():
-            value = int(self.value())
+            value = filter_number(self.value())
             if value < 0:
                 return queryset.exclude(delivery__exact=(-value))
             else:
@@ -221,7 +222,7 @@ class OrderOwnerFilter(SimpleDropdownFilter):
 
     def queryset(self, request, queryset):
         if self.value():
-            return queryset.filter(owner__exact=self.value(), locked_until__gt=timezone.now())
+            return queryset.filter(owner__exact=filter_number(self.value()), locked_until__gt=timezone.now())
         else:
             return queryset
 

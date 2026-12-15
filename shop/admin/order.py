@@ -730,17 +730,14 @@ class OrderAdmin(admin.ModelAdmin):
     @admin.action(description="Выгрузка поставщику", permissions=['view'])
     def order_stock_action(self, request, queryset):
         if 'show_stock' in request.POST:
-            own = Supplier.objects.get(code=OWN_WAREHOUSE)
-            supplier = Supplier.objects.get(pk=request.POST.get('supplier'))
-            if request.POST.get('aux_supplier'):
-                aux_supplier = Supplier.objects.get(pk=request.POST.get('aux_supplier'))
-            else:
-                aux_supplier = None
-            products = allocate_stock(queryset.values('pk'), own, supplier, aux_supplier)
-            if not products:
-                self.message_user(request, "Нет товаров для отгрузки у этого поставщика", level=messages.WARNING)
-                return
-            else:
+            form = SelectSupplierForm(request.POST)  # a supplier that isn't there shows the form again, with the error
+            if form.is_valid():
+                own = Supplier.objects.get(code=OWN_WAREHOUSE)
+                supplier, aux_supplier = form.cleaned_data['supplier'], form.cleaned_data['aux_supplier']
+                products = allocate_stock(queryset.values('pk'), own, supplier, aux_supplier)
+                if not products:
+                    self.message_user(request, "Нет товаров для отгрузки у этого поставщика", level=messages.WARNING)
+                    return
                 response = HttpResponse(stock_workbook(products, own, supplier, aux_supplier),
                                         content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
                 response['Content-Disposition'] = 'attachment; filename={0}-{2}.xlsx; filename*=UTF-8\'\'{1}-{2}.xlsx'.format(
@@ -748,8 +745,8 @@ class OrderAdmin(admin.ModelAdmin):
                     quote(supplier.code),
                     datetime.date.today().isoformat())
                 return response
-
-        form = SelectSupplierForm(initial={'supplier': Supplier.objects.get(code=DEFAULT_SUPPLIER).pk})
+        else:
+            form = SelectSupplierForm(initial={'supplier': Supplier.objects.get(code=DEFAULT_SUPPLIER).pk})
         return self.action_form_page(request, form, "Выберите поставщика", "Сформировать выгрузку", **action_selection(request, queryset),
                                      is_popup=0, action='order_stock_action', action_name='show_stock')
 
