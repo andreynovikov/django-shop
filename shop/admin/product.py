@@ -735,8 +735,10 @@ class ProductAdmin(ImportExportMixin, SortableAdminBase, admin.ModelAdmin, Dynam
         old_kind = product.kind.all()
         old_categories = product.categories.all()
         old_sales_actions = product.sales_actions.all()
-        old_related = product.related.all()
-        old_constituents = product.constituents.all()
+        # with what their rows tell, which set() would give the defaults of: the kind of a relation, a part's quantity
+        # and discount
+        old_relations = list(ProductRelation.objects.filter(parent_product=product).values_list('child_product', 'kind'))
+        old_parts = list(ProductSet.objects.filter(declaration=product).values_list('constituent', 'quantity', 'discount'))
         old_image = product.image
         old_big_image = product.big_image
         old_images = list(product.images.all())
@@ -750,9 +752,11 @@ class ProductAdmin(ImportExportMixin, SortableAdminBase, admin.ModelAdmin, Dynam
         product.kind.set(old_kind)
         product.categories.set(old_categories)
         product.sales_actions.set(old_sales_actions)
-        product.related.set(old_related)
-        product.constituents.set(old_constituents)
-        if product.recalculate_price:  # a set priced from its parts, which set() adds without their receivers
+        ProductRelation.objects.bulk_create(ProductRelation(parent_product=product, child_product_id=child, kind=kind)
+                                            for child, kind in old_relations)
+        ProductSet.objects.bulk_create(ProductSet(declaration=product, constituent_id=part, quantity=quantity, discount=discount)
+                                       for part, quantity, discount in old_parts)
+        if product.recalculate_price:  # a set priced from its parts, which bulk_create() adds without their receivers
             product.save(update_fields=Product.CONVERTED_FIELDS)
         # copy the images there are: a field may be empty, or name a file that is gone
         for field, old in (('image', old_image), ('big_image', old_big_image)):
