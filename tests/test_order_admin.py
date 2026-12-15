@@ -162,6 +162,13 @@ class SupplyTests(Base):
         self.assertIsNone(self.admin.order_stock_action(request, self.queryset(empty)))
         self.assertEqual(self.messages(request), ['Нет товаров для отгрузки у этого поставщика'])
 
+    def test_supplier_that_is_not_there(self):
+        for data in ({'supplier': ''}, {'supplier': 'С3'}, {'supplier': '0'}, {'aux_supplier': 'x'}):
+            with self.subTest(data=data):
+                request = self.selected(*self.orders, show_stock='1', **{'supplier': self.supplier.pk, **data})
+                response = self.admin.order_stock_action(request, self.queryset(*self.orders))
+                self.assertEqual(list(response.context_data['form'].errors), list(data))
+
     def test_supplier_form(self):
         request = self.selected(*self.orders)
         response = self.admin.order_stock_action(request, self.queryset(*self.orders))
@@ -253,6 +260,17 @@ class SupplyTests(Base):
         self.assertIn('&lt;b&gt;хрупкое&lt;/b&gt;', html)
 
 
+class FilterTests(Base):
+    def test_values_that_are_not_numbers_are_a_wrong_query(self):
+        for query in ({'status': 'abc'}, {'delivery': 'x'}, {'delivery': '-x'}, {'owner': 'me'}):
+            with self.subTest(query=query):
+                response = self.admin.changelist_view(self.request(query=query))
+                self.assertEqual((response.status_code, response.url), (302, '/?e=1'))
+                # the product list of the orders listed with such filters has none
+                response = self.admin.order_product_list(self.request(query={'filters': urlencode(query)}))
+                self.assertEqual(response.status_code, 200)
+
+
 class ShippingTests(Base):
     def test_act_sends_collected_orders(self):
         orders = [self.order(status=Order.STATUS_COLLECTED) for _ in range(2)]
@@ -261,6 +279,22 @@ class ShippingTests(Base):
         self.assertEqual(response.url, reverse('admin:shop_act_change', args=[act.pk]))
         self.assertEqual(sorted(act.orders.values_list('pk', flat=True)), sorted(order.pk for order in orders))
         self.assertEqual(set(Order.objects.values_list('status', flat=True)), {Order.STATUS_SENT})
+
+    def test_act_is_all_or_nothing(self):
+        orders = [self.order(status=Order.STATUS_COLLECTED) for _ in range(2)]
+        save = Order.save
+
+        def fail_second(order, *args, **kwargs):
+            if order.pk == orders[1].pk and order.status == Order.STATUS_SENT:
+                raise RuntimeError('lock timeout')
+            return save(order, *args, **kwargs)
+
+        with mock.patch.object(Order, 'save', fail_second), self.assertRaises(RuntimeError):
+            self.admin.order_act_action(self.selected(*orders), self.queryset(*orders))
+        self.assertFalse(Act.objects.exists())
+        self.assertEqual(set(Order.objects.values_list('status', flat=True)), {Order.STATUS_COLLECTED})
+        self.admin.order_act_action(self.selected(*orders), self.queryset(*orders))  # a second try finds nothing in its way
+        self.assertEqual(Act.objects.get().orders.count(), 2)
 
     def test_act_of_orders_not_collected(self):
         orders = [self.order(status=Order.STATUS_COLLECTED), self.order(status=Order.STATUS_ACCEPTED)]

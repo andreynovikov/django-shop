@@ -377,6 +377,25 @@ class InStockFilterTests(AdminPageTests):
 
 
 @override_settings(ROOT_URLCONF=__name__)
+class ListQueryTests(AdminPageTests):
+    def products(self, query):
+        response = self.admin.changelist_view(self.request(path=f'/?{query}'))
+        return sorted(product.pk for product in response.context_data['cl'].result_list)
+
+    def test_gtin_search_keeps_the_filters(self):
+        add_product(2, num=0, gtins=['4600000000001'])
+        add_product(3, num=5, gtins=['4600000000001'])
+        self.assertEqual(self.products('q=4600000000001'), [2, 3])
+        self.assertEqual(self.products('q=4600000000001&instock=1'), [3])
+
+    def test_integration_that_is_not_a_number_is_a_wrong_query(self):
+        site = Site.objects.get_current()
+        Integration.objects.create(name='Фид', utm_source='feed', source_site=site, target_site=site)  # the filter is shown
+        response = self.admin.changelist_view(self.request(path='/?integration=feed'))
+        self.assertEqual((response.status_code, response.url), (302, '/?e=1'))
+
+
+@override_settings(ROOT_URLCONF=__name__)
 class AddIntegrationsActionTests(AdminPageTests):
     """ The list's actions that put the selected products in the integrations checked in their dialog, or take them out """
 

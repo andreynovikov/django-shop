@@ -16,6 +16,7 @@ from django.db.models import F
 from django.forms import modelform_factory
 from django.test import Client, TestCase
 from django.urls import reverse
+from django.utils.html import escape
 from kombu.exceptions import OperationalError
 
 from integrations.ozon import tasks
@@ -509,6 +510,16 @@ class OzonTests(TestCase):
         self.assertEqual(form.errors, {'settings': ['Склад указан несколько раз: 101']})
         form = form_class({**data, 'settings': json.dumps(self.integration.settings)}, instance=self.integration)
         self.assertTrue(form.is_valid(), form.errors)
+
+    def test_admin_shows_settings_it_refused_as_typed(self):
+        form_class = modelform_factory(Integration, form=IntegrationAdminForm, exclude=['products'])
+        data = {'name': 'Ozon', 'utm_source': 'ozon', 'source_site': self.integration.source_site_id,
+                'target_site': self.integration.target_site_id, 'admin_user_fields': 'null'}
+        form = form_class({**data, 'settings': '{"warehouses": ['}, instance=self.integration)
+        self.assertIn('settings', form.errors)
+        self.assertIn('{&quot;warehouses&quot;: [</textarea>', str(form['settings']))
+        form = form_class(instance=self.integration)
+        self.assertIn(escape(json.dumps(self.integration.settings, indent=4)), str(form['settings']))
 
 
 class OzonNotificationTests(TestCase):

@@ -39,7 +39,8 @@ from .forms import ProductImportForm, ProductConfirmImportForm, ProductExportFor
     ProductAdminForm, ProductListAdminForm, ProductKindForm, IntegrationInlineForm, \
     ProductCloneForm, OneSImportForm, StockCorrectionFormSet, NewStockForm, ProductIntegrationsForm, ProductSetFormSet
 from .decorators import admin_changelist_link
-from .views import STOCK_PREFETCH, action_selection, check_permission, join_html, permitted_object, product_stock_view
+from .views import STOCK_PREFETCH, action_selection, check_permission, filter_number, join_html, permitted_object, \
+    product_stock_view
 from .widgets import ImageWidget
 
 SHOP_INFO = getattr(settings, 'SHOP_INFO', {})
@@ -164,7 +165,7 @@ class IntegrationsFilter(SimpleDropdownFilter):
 
     def queryset(self, request, queryset):
         if self.value():
-            return queryset.filter(integration__exact=self.value())
+            return queryset.filter(integration__exact=filter_number(self.value()))
         else:
             return queryset
 
@@ -460,10 +461,11 @@ class ProductAdmin(ImportExportMixin, SortableAdminBase, admin.ModelAdmin, Dynam
     """
 
     def get_search_results(self, request, queryset, search_term):
-        queryset, use_distinct = super().get_search_results(request, queryset, search_term)
+        found, use_distinct = super().get_search_results(request, queryset, search_term)
         if search_term:
-            queryset |= self.model.objects.filter(gtins__contains=[search_term])
-        return queryset, use_distinct
+            # within the queryset given, which the list has filtered and autocomplete limited
+            found |= queryset.filter(gtins__contains=[search_term])
+        return found, use_distinct
 
     def view_on_site(self, obj):
         prefix = SHOP_INFO.get('url_prefix', '')

@@ -38,6 +38,8 @@ class AutosizedTextarea(AdminTextareaWidget):
 
 class JsonAutosizedTextarea(AutosizedTextarea):
     def render(self, name, value, attrs=None, renderer=None):
-        json_value = json.loads(value)
-        pretty_value = json.dumps(json_value, indent=4)
-        return super(JsonAutosizedTextarea, self).render(name, pretty_value, attrs, renderer)
+        try:
+            value = json.dumps(json.loads(value), indent=4)
+        except (TypeError, ValueError):  # what staff typed and the form refused, shown as typed to be corrected
+            pass
+        return super().render(name, value, attrs, renderer)

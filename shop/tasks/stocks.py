@@ -332,7 +332,7 @@ def _import1c(file, run, manual=False):
     import_dir = getattr(settings, 'SHOP_IMPORT_DIRECTORY', 'import')
     filepath = os.path.join(import_dir, file)
 
-    src_file = open(filepath, mode='rt')
+    src_file = open(filepath, mode='rt', encoding='utf-8-sig')  # 1C may start it with a BOM
     if not KEPT_COPY.search(file):
         # Kept as the file imported last before it is read, so that one that can't be read counts as tried (see
         # imported_already()). A kept copy, which staff import in the admin, stays as it is.
@@ -367,11 +367,9 @@ def _import1c(file, run, manual=False):
 
     with fragile(tmp_file) as csvfile:  # https://stackoverflow.com/a/23665658
         line = csvfile.readline().strip()
-        if line[0] == '\ufeff':
-            line = line[1:]  # trim the BOM away
         if date_reg.match(line):
             date = line
-        next(csvfile)
+        csvfile.readline()  # an empty or cut short file reads as empty lines, refused below
         line = csvfile.readline().strip()
         if line != '//Список складов':
             errors.append("Неправильный формат файла импорта (ожидался список складов)")

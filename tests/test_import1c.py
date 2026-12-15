@@ -97,6 +97,19 @@ class ImportStockTests(TransactionTestCase):
         self.assertEqual(subject, f'Импорт 1С из {FILE} не удался')
         self.assertTrue(text.startswith('Импорт не удался, остатки не заменены'))
 
+    def test_an_empty_or_cut_export_is_of_the_wrong_format(self):
+        for text in ('', '27.11.2026 10:00:00\n'):
+            with self.subTest(text=text):
+                ImportRun.objects.all().delete()
+                HealthCheck.objects.all().delete()
+                self.assertFailed(self.run_import(text), 'Неправильный формат файла импорта (ожидался список складов)')
+
+    def test_an_export_that_starts_with_a_bom(self):
+        with open(self.path(FILE), 'w', encoding='utf-8') as f:
+            f.write('\ufeff' + HEADER + 'a1;0;0;0;0;0;0;5\n')
+        self.assertEqual(stocks.import1c.run(FILE), '27.11.2026 10:00:00')
+        self.assertEqual(self.stock(), [(1, 5, 0, '')])
+
     def test_an_export_without_a_known_supplier_leaves_the_stock_and_the_prices(self):
         run = self.run_import('27.11.2026 10:00:00\n\n//Список складов\nДругой;999\n//Остатки\na1;0;0;0;0;1500;643;5\n')
         self.assertFailed(run, 'Нет ни одного известного поставщика')

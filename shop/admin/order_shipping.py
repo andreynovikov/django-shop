@@ -6,6 +6,7 @@ import re
 
 from collections import defaultdict
 
+from django.db import transaction
 from django.utils.safestring import mark_safe
 
 import barcode
@@ -106,14 +107,17 @@ def act_problems(orders):
 
 
 def make_act(orders):
-    """ Act that hands the orders over to delivery: they become sent. See act_problems() for those that can't. """
-    act = Act()
-    act.save()
-    for order in orders:
-        ActOrder.objects.create(act=act, order=order)
-    for order in orders:  # we do it in separate loops to correctly handle errors
-        order.status = Order.STATUS_SENT
-        order.save()
+    """
+    Act that hands the orders over to delivery: they become sent. See act_problems() for those that can't. All or
+    nothing: an order that fails to save leaves no act, which would keep the others out of the next one.
+    """
+    with transaction.atomic():
+        act = Act.objects.create()
+        for order in orders:
+            ActOrder.objects.create(act=act, order=order)
+        for order in orders:
+            order.status = Order.STATUS_SENT
+            order.save()
     return act
 
 

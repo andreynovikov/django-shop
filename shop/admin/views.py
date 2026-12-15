@@ -1,4 +1,5 @@
 from django.contrib import messages
+from django.contrib.admin.options import IncorrectLookupParameters
 from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.postgres.aggregates import ArrayAgg
 from django.db.models import OuterRef, Prefetch, Subquery, Sum, prefetch_related_objects
@@ -33,6 +34,14 @@ def check_permission(model_admin, request, obj=None, change=False):
         permitted = model_admin.has_view_permission(request, obj)
     if not permitted:
         raise PermissionDenied
+
+
+def filter_number(value):
+    """ A list filter's value as a number: anything else, as in a URL edited by hand, is a wrong query, which the list reports """
+    try:
+        return int(value)
+    except ValueError:
+        raise IncorrectLookupParameters(f'Not a number: {value!r}')
 
 
 def permitted_object(model_admin, request, object_id, change=False):
