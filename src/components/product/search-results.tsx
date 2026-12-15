@@ -20,9 +20,10 @@ import { handheldIconClass, handheldItemClass, handheldLabelClass } from '@/comp
 import { widgetTitleClass } from '@/components/ui/widget'
 import { IconAdjustmentsHorizontal } from '@tabler/icons-react'
 
-import { productKeys } from '@/lib/queries'
+import { productKeys, loadProducts as loadBackendProducts } from '@/lib/queries'
 import { ProductSearchParamsType } from '@/lib/search-params'
 import { loadProducts } from '@/lib/diginetica'
+import { ProductInfo } from '@/lib/types'
 import { useToolbar } from '@/lib/toolbar'
 import { useCatalog } from '@/lib/catalog/hooks'
 import rupluralize from '@/lib/rupluralize'
@@ -85,6 +86,20 @@ export default function SearchResults() {
     queryFn: () => loadProducts(filters.text ?? '', filters.page, pageSize, filters),
     placeholderData: keepPreviousData // required for filters not to loose choices and attributes
   })
+
+  // The backend's data of the page's hits, in one request: the cards show the hits until it arrives, and those it
+  // doesn't have (a product gone from the site) for good
+  const ids = useMemo(() => result?.products.map((product) => Number(product.id)) ?? [], [result])
+  const productFilters = { id: ids }
+  const { data: backendProducts } = useQuery({
+    queryKey: productKeys.list(1, pageSize, productFilters, 'id'),
+    queryFn: () => loadBackendProducts(1, pageSize, productFilters, 'id'),
+    enabled: ids.length > 0,
+  })
+  const products = useMemo(
+    () => new Map<number, ProductInfo>(backendProducts?.results.map((product) => [product.id, product])),
+    [backendProducts]
+  )
 
   const pages = Math.ceil((result?.totalHits ?? 0) / pageSize)
 
@@ -175,7 +190,11 @@ export default function SearchResults() {
               {result.totalHits > 0 ? (
                 result.products.map((product, index) => (
                   <div className="mb-6" key={product.id}>
-                    <ProductSearchCard result={product} position={index} sizes={productImageSizes.search} />
+                    <ProductSearchCard
+                      result={product}
+                      product={products.get(Number(product.id))}
+                      position={index}
+                      sizes={productImageSizes.search} />
                     <hr className="sm:hidden" />
                   </div>
                 ))

@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { Swiper, SwiperSlide, SwiperClass } from 'swiper/react'
 import { FreeMode, Navigation, Pagination, Thumbs } from 'swiper/modules'
@@ -33,15 +33,27 @@ export default function ImageCarousel({ image, images, alt }: ImageCarouselProps
   const [currentIndex, setCurrentIndex] = useState(-1)
   const [galleryOpen, setGalleryOpen] = useState(false)
 
-  // Give the gallery its own history entry so the browser's Back button closes it.
+  // Give the gallery its own history entry so the browser's Back button closes it. Only that entry is touched: any
+  // other hash, such as #reviews, stays in the address.
+  const pushedGalleryEntry = useRef(false)
   useEffect(() => {
-    const location = window.location.href.split('#')[0]
-    if (galleryOpen)
-      window.history.pushState({}, '', location + '#galleryOpen')
-    else if (window.location.hash.startsWith('#galleryOpen'))
-      window.history.back()
-    else
-      window.history.replaceState({}, '', location)
+    const inGalleryEntry = window.location.hash.startsWith('#galleryOpen')
+    if (galleryOpen) {
+      if (!inGalleryEntry) {
+        window.history.pushState({}, '', window.location.href.split('#')[0] + '#galleryOpen')
+        pushedGalleryEntry.current = true
+      }
+    } else {
+      // Closed on the page, Back has not left the entry yet. One this page didn't push, after a reload or in a link,
+      // loses its hash instead, as going back could leave the page.
+      if (inGalleryEntry) {
+        if (pushedGalleryEntry.current)
+          window.history.back()
+        else
+          window.history.replaceState(window.history.state, '', window.location.href.split('#')[0])
+      }
+      pushedGalleryEntry.current = false
+    }
   }, [galleryOpen])
 
   useEffect(() => {

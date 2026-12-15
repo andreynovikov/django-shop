@@ -21,6 +21,37 @@ test('product page has canonical link', async ({ page }) => {
   await expect(canonicalLink).toHaveAttribute('href', new RegExp(`${path}$`))
 })
 
+// The gallery has an entry of its own in the history, which Back closes; the hash the page was opened with stays
+test('image gallery keeps the address hash', async ({ page, request }) => {
+  const product = (await findSewingMachines(request)).find(product => product.image)
+  test.skip(product === undefined, 'No product has an image')
+
+  await gotoHydrated(page, `/products/${product!.code}/#reviews`)
+  const slide = page.locator('img[itemprop="image"][role="button"]')
+  const close = page.getByRole('button', { name: 'Закрыть' })
+  await slide.click()
+  await expect(close).toBeVisible()
+  await expect(page).toHaveURL(/#galleryOpen$/)
+
+  await page.goBack()
+  await expect(close).toBeHidden()
+  await expect(page).toHaveURL(/#reviews$/)
+
+  await slide.click()
+  await expect(page).toHaveURL(/#galleryOpen$/)
+  await close.click()
+  await expect(close).toBeHidden()
+  await expect(page).toHaveURL(/#reviews$/)
+
+  // opened with the gallery's hash, as after a reload, the page drops it and stays
+  const path = new URL(page.url()).pathname
+  await page.goto('about:blank')
+  await gotoHydrated(page, `${path}#galleryOpen`)
+  await expect.poll(() => new URL(page.url()).hash).toBe('')
+  expect(new URL(page.url()).pathname).toBe(path)
+  await expect(close).toBeHidden()
+})
+
 test('store availability menu lists stores by city', async ({ page, request }) => {
   const found = await findProductInStores(request)
   test.skip(found === undefined, 'No product is available in retail stores')

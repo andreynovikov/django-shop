@@ -37,6 +37,50 @@ test('failed search says so and offers to search again', async ({ page }) => {
   await expect(error).toHaveCount(0)
 })
 
+// Diginetica finds the products, the backend gives their current data: for the whole page in one request, shown in
+// the order of the hits. A hit the backend doesn't have keeps Diginetica's data.
+test('search results take the products of a page from one request', async ({ page, request }) => {
+  const products = (await findSewingMachines(request)).slice(0, 3)
+  expect(products).toHaveLength(3)
+  const hits = [...products].reverse().map(product => ({ id: product.id, name: `Найдено ${product.id}`, code: product.code }))
+  hits.push({ id: 999_999_999, name: 'Товар, которого нет на сайте', code: 'gone' })
+  await page.route('https://sort.diginetica.net/search**', route => route.fulfill({
+    json: {
+      query: 'janome',
+      correction: '',
+      totalHits: hits.length,
+      zeroQueries: false,
+      products: hits.map(hit => ({
+        id: String(hit.id),
+        available: true,
+        name: hit.name,
+        brand: '',
+        price: '1000',
+        score: 1,
+        categories: [],
+        attributes: {},
+        link_url: `/products/${hit.code}.html`,
+        image_url: '',
+        image_urls: [],
+      })),
+      facets: [],
+      selectedFacets: [],
+    }
+  }))
+  const productRequests: string[] = []
+  page.on('request', request => {
+    const url = new URL(request.url())
+    if (url.pathname.startsWith('/api/v0/products/'))
+      productRequests.push(url.pathname + url.search)
+  })
+
+  await page.goto('/search/?text=janome')
+  const titles = page.locator('[itemtype="http://schema.org/Offer"] h3')
+  await expect(titles).toHaveText([...products].reverse().map(product => product.title).concat(hits[3].name))
+  expect(productRequests).toHaveLength(1)
+  expect(productRequests[0]).toMatch(/^\/api\/v0\/products\/\?/)
+})
+
 test.describe('search input', () => {
   let product: { name: string, code: string }
   let suggestionRequests: string[]

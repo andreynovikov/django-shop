@@ -5,7 +5,7 @@ import { metaLinkClass } from '@/components/blog/category-link'
 
 import { BlogEntry, BlogEntryInfo } from '@/lib/types'
 
-import moment from 'moment'
+import moment from '@/lib/moment'
 
 interface BlogEntryAuthorProps {
   entry: BlogEntry | BlogEntryInfo

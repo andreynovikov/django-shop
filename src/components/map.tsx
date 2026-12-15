@@ -26,8 +26,12 @@ function YMaps({ children }: { children: (ymaps: YMapComponents) => ReactNode })
   const [ymaps, setYMaps] = useState<YMapComponents | null>(null)
 
   const setupYMaps = () => {
-    reactified ??= loadReactify()
-    reactified.then(setYMaps)
+    // A failed load is forgotten, so that the next map tries again
+    reactified ??= loadReactify().catch((error: unknown) => {
+      reactified = null
+      throw error
+    })
+    reactified.then(setYMaps, (error: unknown) => console.error('Could not load Yandex Maps:', error))
   }
 
   return (

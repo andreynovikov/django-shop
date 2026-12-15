@@ -3,7 +3,7 @@ import UserAvatar from '@/components/user/avatar'
 
 import { ProductReview } from '@/lib/types'
 
-import moment from 'moment'
+import moment from '@/lib/moment'
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 export default function ReviewItem({ review, first, last }: { review: ProductReview, first?: boolean, last?: boolean }) {

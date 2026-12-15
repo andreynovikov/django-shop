@@ -1,11 +1,8 @@
 import { useMemo } from 'react'
 
-import { useQuery } from '@tanstack/react-query'
-
 import ProductCard, { SearchProduct } from '@/components/product/card'
 import { ProductResult } from "@/lib/diginetica"
-
-import { productKeys, loadProductInfo } from '@/lib/queries'
+import { ProductInfo } from '@/lib/types'
 
 // The product code in Diginetica's link, which ends with either '/' or '.html'
 const codeRegex = /products\/(.+)(\/|\.html)/
@@ -26,14 +23,9 @@ function resultToProduct(result: ProductResult) {
   } as SearchProduct
 }
 
-export default function ProductSearchCard({ result, position, sizes }: { result: ProductResult, position: number, sizes?: string }) {
+// The hit is shown until the backend's data of the product, which the results load for the whole page, arrives
+export default function ProductSearchCard({ result, product, position, sizes }: { result: ProductResult, product?: ProductInfo, position: number, sizes?: string }) {
   const searchProduct = useMemo(() => resultToProduct(result), [result])
 
-  // Render from the search hit immediately and use current storefront data when Django responds.
-  const { data: product, isSuccess } = useQuery({
-    queryKey: productKeys.info(Number(result.id)),
-    queryFn: () => loadProductInfo(Number(result.id)),
-  })
-
-  return <ProductCard product={isSuccess ? product : searchProduct} sizes={sizes} gtmList="Результаты поиска" gtmPosition={position} />
+  return <ProductCard product={product ?? searchProduct} sizes={sizes} gtmList="Результаты поиска" gtmPosition={position} />
 }

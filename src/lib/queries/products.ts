@@ -16,7 +16,6 @@ export const productKeys = {
   listPages: (firstPage: number, size: number, filters: ProductSearchParamsType, ordering: string) => [...productKeys.lists(), 'pages', { firstPage, size, filters, ordering }],
   details: () => [...productKeys.all, 'detail'],
   detail: (id: number) => [...productKeys.details(), id],
-  info: (id: number) => [...productKeys.details(), id]
 }
 
 // With fields, only those fields of each product, e.g. the codes for the sitemap: a much smaller answer that the
@@ -73,10 +72,6 @@ export async function loadProduct(id: number) {
 
 export async function loadProductByCode(code: string) {
   return await apiFetch<Product>(`products/${encodeURIComponent(code)}/bycode/`, tagged(cacheTags.product(code)))
-}
-
-export async function loadProductInfo(id: number) {
-  return await apiFetch<ProductInfo>(`products/${id}/info/`)
 }
 
 export async function getProductFields() {

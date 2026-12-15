@@ -42,3 +42,42 @@ test('store cards link partner stores to their pages too', async ({ page, reques
   await expect(link).toHaveCount(1)
   await expect(link).toHaveText(`"${partner!.name}" (${partner!.city.name})`)
 })
+
+// Stands in for the Yandex Maps API: the module that the maps need fails to load the first time it is asked for, then
+// gives components that only show where the map is
+const failingOnceMapsApi = `
+  let imports = 0
+  window.ymaps3 = {
+    ready: Promise.resolve(),
+    import: () => ++imports === 1 ? Promise.reject(new Error('Unavailable')) : Promise.resolve({
+      reactify: {
+        bindTo: (React) => ({
+          module: () => ({
+            YMap: (props) => React.createElement('div', { 'data-testid': 'map' }, props.children),
+            YMapDefaultSchemeLayer: () => null,
+            YMapDefaultFeaturesLayer: () => null,
+            YMapMarker: (props) => React.createElement('div', null, props.children),
+          }),
+        }),
+      },
+    }),
+  }
+`
+
+test('a map that failed to load loads on the next page that shows one', async ({ page, request }) => {
+  const response = await request.get('/api/v0/stores/')
+  expect(response.ok()).toBeTruthy()
+  const store = (await response.json() as StoreInfo[]).find(store => store.latitude && store.longitude)
+  test.skip(store === undefined, 'No store has coordinates')
+
+  await page.route('https://api-maps.yandex.ru/**', route => route.fulfill({ contentType: 'text/javascript', body: failingOnceMapsApi }))
+  const failed = page.waitForEvent('console', message => message.text().startsWith('Could not load Yandex Maps'))
+  await page.goto('/stores/')
+  await failed
+  await expect(page.getByTestId('map')).toHaveCount(0)
+
+  // the store's page in the same document, where the script has loaded already
+  await page.locator(`a[href="/stores/${store!.id}/"]`).filter({ visible: true }).first().click()
+  await page.waitForURL(`/stores/${store!.id}/`)
+  await expect(page.getByTestId('map')).toBeAttached()
+})
