@@ -11,7 +11,7 @@ export async function loadBlogCategories() {
 }
 
 export async function loadBlogCategory(slug: string) {
-  return await apiFetch<BlogCategory>(`blog/categories/${slug}/`)
+  return await apiFetch<BlogCategory>(`blog/categories/${encodeURIComponent(slug)}/`)
 }
 
 export async function loadBlogEntries(page: number | null, filters: BlogSearchParamsType = {}) {
@@ -23,5 +23,5 @@ export async function loadBlogEntries(page: number | null, filters: BlogSearchPa
 }
 
 export async function loadBlogEntry(uri: string[]) {
-  return await apiFetch<BlogEntry>(`blog/entries/${uri.join('/')}/`)
+  return await apiFetch<BlogEntry>(`blog/entries/${uri.map(encodeURIComponent).join('/')}/`)
 }
