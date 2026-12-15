@@ -39,7 +39,7 @@ from sewingworld.signals import create_task_result_on_publish
 from shop import health
 from shop.models import HealthCheck, ImportRun, Integration, ShopUser, StaffNotification
 from shop.tasks import common
-from shop.tasks.admin import notify_health
+from shop.tasks.admin import notify_health, notify_staff
 from shop.tasks.monitoring import heartbeat
 
 from .fixtures import add_marketplace_sites, mock_constance
@@ -378,10 +378,43 @@ class StaleTests(HealthTestCase):
     def test_command_leaves_problems_unraised_when_nothing_takes_the_notice(self):
         with patch('sewingworld.telegram.send_message', side_effect=OSError('down')), \
                 patch('shop.health.send_mail', side_effect=OSError('down')), \
-                self.assertLogs('shop', 'ERROR'):
+                patch.object(notify_staff, 'apply_async') as retried, self.assertLogs('shop', 'ERROR'):
             with self.assertRaises(CommandError):
                 call_command('check_health', stdout=StringIO())
         self.assertIsNone(self.check().raised_at)
+        # the next run sends it anew, so a queued post would come twice
+        retried.assert_not_called()
+
+    def test_a_post_that_fails_is_retried_by_its_task(self):
+        # raised: the mail went, so the command won't send the notice again
+        with patch('sewingworld.telegram.send_message', side_effect=OSError('down')), \
+                patch.object(notify_staff, 'apply_async') as retried, self.assertLogs('shop', 'ERROR'):
+            call_command('check_health', stdout=StringIO())
+        self.assertIsNotNone(self.check().raised_at)
+        self.assertEqual(len(mail.outbox), 1)
+        retried.assert_called_once()
+        self.assertIn('Нет успешного обмена с', retried.call_args.args[0][0])
+        self.assertIs(retried.call_args.kwargs['retry'], False)
+
+        # restored: never sent again by the command
+        Integration.objects.filter(pk=self.wb.pk).update(settings={'api_key': jwt(timezone.now() + timedelta(days=2))})
+        with patch('sewingworld.telegram.send_message'):
+            call_command('check_health', stdout=StringIO())
+        Integration.objects.filter(pk=self.wb.pk).update(settings={'api_key': jwt(timezone.now() + timedelta(days=180))})
+        with patch('sewingworld.telegram.send_message', side_effect=OSError('down')), \
+                patch('shop.health.send_mail', side_effect=OSError('down')), \
+                patch.object(notify_staff, 'apply_async') as retried, self.assertLogs('shop', 'ERROR'):
+            call_command('check_health', stdout=StringIO())
+        retried.assert_called_once()
+        self.assertTrue(retried.call_args.args[0][0].startswith('Восстановлено'))
+
+    def test_a_queue_that_is_down_fails_nothing_more(self):
+        with patch('sewingworld.telegram.send_message', side_effect=OSError('down')), \
+                patch.object(notify_staff, 'apply_async', side_effect=OperationalError('redis down')), \
+                self.assertLogs('shop', 'ERROR') as logs:
+            call_command('check_health', stdout=StringIO())
+        self.assertIsNotNone(self.check().raised_at)
+        self.assertIn('Could not queue a health notice for Telegram', '\n'.join(logs.output))
 
     def test_dry_run_changes_and_sends_nothing(self):
         out = StringIO()
