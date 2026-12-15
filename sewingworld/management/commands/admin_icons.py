@@ -6,7 +6,7 @@ Each file keeps the name, size and colours of Django's, and a sprite keeps its v
 icons, which Django's CSS relies on; only the shapes change. Run it with the directory of the @tabler/icons npm
 package after a Django upgrade that tests/test_admin_icons.py fails on, or to update the icons:
 
-    python manage.py admin_icons ~/Workspace/cartzilla/node_modules/@tabler/icons
+    python manage.py admin_icons ../cartzilla/node_modules/@tabler/icons
 """
 import json
 import re
