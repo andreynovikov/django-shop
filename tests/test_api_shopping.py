@@ -17,7 +17,7 @@ from django.utils import timezone
 from sewingworld.api.shopping import PRODUCT_NOT_ORDERABLE
 from sewingworld.models import SiteProfile
 from sewingworld.serializers.shopping import PRODUCT_NOT_FOUND
-from shop.models import Basket, BasketItem, Favorites, Product, ProductKind, ProductPrice, ShopUser
+from shop.models import Basket, BasketItem, Favorites, Product, ProductKind, ProductPrice, ProductSet, ShopUser
 from shop.tasks.workflow import remove_outdated_baskets
 
 from .clients import StorefrontClient, add_storefront_key, count_queries, signed_in
@@ -110,6 +110,16 @@ class BasketTests(Base):
         self.post('add', product=2)
         data = self.client.get(f'/api/v0/baskets/{self.basket}/').json()
         self.assertEqual([item['product']['instock'] for item in data['items']], [10, 5])
+
+    def test_stock_of_a_set_holding_several_of_a_part(self):
+        # none, the last one or plenty, see public_stock()
+        add_product(3, price=5000, num=7, sites=[self.site], enabled=True)
+        ProductSet.objects.create(declaration_id=3, constituent_id=2, quantity=10)
+        self.post('add', product=3)
+        for num, shown in ((7, 10), (1, 1), (0, 0)):
+            Product.objects.filter(pk=3).update(num=num)
+            [item] = self.client.get(f'/api/v0/baskets/{self.basket}/').json()['items']
+            self.assertEqual(item['product']['instock'], shown, num)
 
     def test_queries_do_not_grow_with_the_items(self):
         def queries():

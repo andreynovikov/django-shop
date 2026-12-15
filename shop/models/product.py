@@ -13,7 +13,7 @@ from django.contrib.sites.models import Site
 from django.core.files.images import get_image_dimensions
 from django.core.validators import MinValueValidator
 from django.db import models, transaction
-from django.db.models import Case, DecimalField, F, FilteredRelation, Q, When
+from django.db.models import Case, DecimalField, Exists, F, FilteredRelation, OuterRef, Q, When
 from django.db.models.functions import Ceil, Greatest, Round, Upper
 from django.db.utils import DatabaseError
 from django.utils.functional import cached_property
@@ -541,6 +541,25 @@ class Product(models.Model):
                 else:
                     return int(self.get_stock())
         return self.num
+
+    @cached_property
+    def repeats_parts(self) -> bool:
+        """
+        Whether the product is a set that holds several of one of its parts. Its stock counts that part in steps of
+        how many it holds, so the stock it shows is coarse, see public_stock(). A queryset tells it for its products
+        in the same query with with_repeated_parts().
+        """
+        return ProductSet.objects.filter(declaration=self, quantity__gt=1).exists()
+
+    @staticmethod
+    def with_repeated_parts(queryset):
+        """ The products with repeats_parts annotated """
+        return queryset.annotate(repeats_parts=Exists(ProductSet.objects.filter(declaration=OuterRef('pk'), quantity__gt=1)))
+
+    @classmethod
+    def shown_in_items(cls):
+        """ The products of basket and order items as the API shows them, with their prices and repeats_parts """
+        return cls.with_repeated_parts(cls.objects.prefetch_related('site_prices'))
 
     def save_stock(self, num):
         """

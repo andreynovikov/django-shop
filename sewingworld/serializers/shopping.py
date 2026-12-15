@@ -35,7 +35,7 @@ class BasketItemProductSerializer(NonNullModelSerializer):
         return obj.site_cost(request.site)
 
     def get_instock(self, obj) -> int:
-        return public_stock(obj.instock)
+        return public_stock(obj.instock, coarse=obj.repeats_parts)
 
     def get_pack(self, obj) -> int:
         return obj.pack(self.context.get('request').site)

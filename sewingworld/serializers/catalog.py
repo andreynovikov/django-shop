@@ -252,6 +252,8 @@ class ProductListSerializer(DynamicFieldsModelSerializer):
         fields that a request asks for, only what those need: the sitemap's codes take no prices or sales.
         """
         queryset = queryset.only(*product_columns(cls, fields))
+        if fields is None or 'instock' in fields:
+            queryset = Product.with_repeated_parts(queryset)
         if fields is None or {'price', 'cost'} & set(fields):
             queryset = queryset.prefetch_related('site_prices')
         if fields is None or 'sales' in fields:
@@ -279,7 +281,7 @@ class ProductListSerializer(DynamicFieldsModelSerializer):
         return obj.site_cost(request.site)
 
     def get_instock(self, obj) -> int:
-        return public_stock(obj.instock)
+        return public_stock(obj.instock, coarse=obj.repeats_parts)
 
     def get_pack(self, obj) -> int:
         return obj.pack(self.context.get('request').site)
@@ -337,6 +339,7 @@ class ProductSerializer(NonNullModelSerializer):
     def prefetch(cls, queryset, site):
         """ The products with the related rows that the page on the site needs, in a few queries """
         parts = Product.priced_for(Product.objects.all(), site)  # of a set
+        queryset = Product.with_repeated_parts(queryset)
         return queryset.select_related('manufacturer', 'country', 'developer_country').prefetch_related(
             'site_prices',
             Prefetch('constituents', queryset=ProductListSerializer.prefetch(parts)),
@@ -362,7 +365,7 @@ class ProductSerializer(NonNullModelSerializer):
         return obj.site_cost(request.site)
 
     def get_instock(self, obj) -> int:
-        return public_stock(obj.instock)
+        return public_stock(obj.instock, coarse=obj.repeats_parts)
 
     @extend_schema_field(ProductListSerializer(many=True))
     def get_accessories(self, obj):

@@ -74,7 +74,7 @@ class IntegrationProductSerializer(MediaModelSerializer):
     @classmethod
     def prefetch(cls, queryset):
         """ The products with what the feed needs read in a few queries, instead of queries for each product """
-        return queryset.only(*product_columns(cls)).select_related('manufacturer').prefetch_related(
+        return Product.with_repeated_parts(queryset.only(*product_columns(cls))).select_related('manufacturer').prefetch_related(
             'site_prices',
             Prefetch('categories', to_attr='active_categories', queryset=Category.objects.filter(active=True).only('id')),
         )
@@ -96,7 +96,7 @@ class IntegrationProductSerializer(MediaModelSerializer):
         return getattr(obj, 'integration_price', None)
 
     def get_instock(self, obj) -> int:
-        return public_stock(obj.instock)
+        return public_stock(obj.instock, coarse=obj.repeats_parts)
 
     def get_stock(self, obj) -> int:
         # the integration's own stock for its feed, which marketplaces read: their limit, as the stock pushes have
