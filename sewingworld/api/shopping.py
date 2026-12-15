@@ -49,7 +49,7 @@ class BasketViewSet(viewsets.ModelViewSet):
         elif self.action in ('list', 'retrieve'):
             # the products and their prices at once, the price of each item looks them up several times
             queryset = queryset.select_related('site__profile', 'session').prefetch_related(
-                Prefetch('items', queryset=BasketItem.objects.select_related('product').prefetch_related('product__site_prices'))
+                Prefetch('items', queryset=BasketItem.objects.prefetch_related(Prefetch('product', queryset=Product.shown_in_items())))
             )
         return queryset
 

@@ -196,6 +196,16 @@ class IntegrationTests(Base):
         products = self.feed(output_stock=True)
         self.assertEqual((products[1]['stock'], products[2]['stock']), (2, 0))
 
+    def test_feed_of_a_set_holding_several_of_a_part(self):
+        # the marketplaces' stock keeps the count of sets, up to 20, as the stock pushes do, so that they sell no more
+        # than there is; instock tells none, the last one or plenty, as the storefronts see it
+        bundle = add_product(8, num=7, enabled=True, categories=[self.machines])
+        ProductSet.objects.create(declaration=bundle, constituent_id=1, quantity=10)
+        ProductIntegration.objects.create(product=bundle, integration=self.ozon, price=900)
+        Stock.objects.create(product_id=1, supplier=self.suppliers[0], quantity=75)
+        products = self.feed(output_stock=True)
+        self.assertEqual((products[8]['stock'], products[8]['instock']), (7, 10))
+
     def test_feed_stock_in_whole_units_up_to_the_marketplace_limit(self):
         # stock up to 20 for marketplaces, as the stock pushes send; instock up to 10, as the storefronts see it
         Product.objects.filter(pk__in=(1, 2)).update(num=37)

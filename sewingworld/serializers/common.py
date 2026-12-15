@@ -34,9 +34,14 @@ STOREFRONT_STOCK = 10
 MARKETPLACE_STOCK = 20
 
 
-def public_stock(stock, limit=STOREFRONT_STOCK) -> int:
-    """ Stock as it may leave the backend: whole units, none below zero, at most the limit """
-    return max(0, min(limit, int(stock)))
+def public_stock(stock, limit=STOREFRONT_STOCK, coarse=False) -> int:
+    """
+    Stock as it may leave the backend: whole units, none below zero, at most the limit. Coarse stock tells only none,
+    the last one or plenty (the limit): that of a set holding several of a part (Product.repeats_parts), whose count
+    would tell the part's stock in steps of how many the set holds. The storefronts still tell the last one.
+    """
+    stock = max(0, min(limit, int(stock)))
+    return limit if coarse and stock > 1 else stock
 
 
 class ErrorDetailSerializer(serializers.Serializer):

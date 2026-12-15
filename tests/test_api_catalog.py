@@ -650,6 +650,26 @@ class PrivateDataTests(Base):
         Stock.objects.filter(product_id=2).update(quantity=0.5)
         self.assertEqual(self.instock(2, recount=True), [0] * 5)
 
+    def test_set_holding_several_of_a_part_tells_none_the_last_one_or_plenty(self):
+        """
+        A count of such sets would tell the part's stock in steps of how many a set holds: 7 sets of 10 would tell
+        70 to 79 of the part, which itself shows as 10 at most
+        """
+        add_product(3, num=-1, sites=[self.site], categories=[self.machines])
+        add_product(4, num=-1, sites=[self.site])
+        ProductSet.objects.create(declaration_id=3, constituent_id=4, quantity=10)
+        for part, shown in ((75, 10), (25, 10), (19, 1), (9, 0)):
+            with self.subTest(part=part):
+                Stock.objects.update_or_create(product_id=4, supplier=self.supplier, defaults={'quantity': part})
+                self.assertEqual(self.instock(3, recount=True), [shown] * 5)
+
+    def test_set_of_single_parts_tells_its_stock(self):
+        # its count tells no more than its parts' own stock does
+        add_product(3, num=7, sites=[self.site], categories=[self.machines])
+        ProductSet.objects.create(declaration_id=3, constituent_id=2)
+        ProductSet.objects.create(declaration_id=3, constituent_id=1)
+        self.assertEqual(self.instock(3), [7] * 5)
+
     def test_private_columns_stay_private(self):
         data = self.get('products/1/').json()
         self.assertFalse({'num', 'ws_price', 'ws_pct_discount', 'max_val_discount', 'swcode', 'comment_packer'} & set(data))

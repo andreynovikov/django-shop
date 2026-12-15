@@ -10,6 +10,7 @@ from urllib.parse import urlencode
 from html.parser import HTMLParser
 from types import SimpleNamespace
 from unittest import mock
+from xml.etree import ElementTree
 
 import openpyxl
 
@@ -22,6 +23,7 @@ from django.contrib.sites.models import Site
 from django.core.exceptions import PermissionDenied
 from django.db.models.signals import post_save
 from django.http import Http404, QueryDict
+from django.template import Context, Template
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import path, resolve, reverse
 from django.utils import timezone
@@ -326,6 +328,22 @@ class ShippingTests(Base):
         order = self.order((self.machine, 1), buyer=self.seller, wirehouse=warehouse, wiring_date=datetime.date.today())
         response = self.admin.order_1c_action(self.selected(order), self.queryset(order))
         self.assertEqual(response['Content-Disposition'], 'attachment; filename=1C-%s.xml' % datetime.date.today().isoformat())
+
+    def test_1c_export_lines_add_up_to_the_items(self):
+        """
+        A set's part whose price doesn't divide evenly by its quantity goes to 1C as two lines, the receipt's positions,
+        which add up to its price; other items go as one line, as before
+        """
+        warehouse = Supplier.objects.create(code='Ур', code1c='own', name='Свой склад', order=1)
+        order = self.order((self.machine, 2), buyer=self.seller, wirehouse=warehouse, wiring_date=datetime.date.today(),
+                           delivery_price=300)
+        order.items.create(product=self.thread, product_price=333, quantity=3, total=1000)
+        response = self.admin.order_1c_action(self.selected(order), self.queryset(order))
+        lines = [(line.findtext('Товар'), line.findtext('Кол'), line.findtext('Цена'))
+                 for line in ElementTree.fromstring(response.content).iter('Строка')]
+        # a price is written as the template writes a Decimal, as item.cost was
+        machine_cost = Template('{{ cost }}').render(Context({'cost': order.items.get(product=self.machine).cost}))
+        self.assertEqual(lines, [('A1', '2', machine_cost), ('A3', '2', '333,33'), ('A3', '1', '333,34'), ('06976', '1', '300,00')])
 
     def save_boxes(self, order, packed, boxes):
         """

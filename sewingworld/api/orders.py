@@ -198,7 +198,7 @@ def adopt_order_email(request, view, order):
 def shown(orders):
     """ The orders with what OrderSerializer shows: the totals and prices of items look up the site profile and the prices of the products """
     return orders.select_related('site__profile', 'store__city__country', 'seller', 'courier__pos_terminal').prefetch_related(
-        Prefetch('items', queryset=OrderItem.objects.select_related('product').prefetch_related('product__site_prices')),
+        Prefetch('items', queryset=OrderItem.objects.prefetch_related(Prefetch('product', queryset=Product.shown_in_items()))),
         'seller__posterminal_set'
     )
 

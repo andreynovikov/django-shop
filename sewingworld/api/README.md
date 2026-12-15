@@ -43,6 +43,9 @@ tests check this API's schema.
   another rule resends its own quantity after every refetch. The product list tells `pack` too, and `pack_instock`,
   whether a whole pack is in stock (any stock for a product sold singly): a card offers a product only then, as
   `instock` stops at 10 and a pack may be larger. It tells no more of the stock than that.
+- `instock` is at most 10 (`public_stock()`). A set that holds several of one of its parts (`Product.repeats_parts`)
+  tells only 0, 1 or 10, as its count would tell the part's stock in steps of how many it holds; the storefronts still
+  say when the last one is left. The marketplaces' feed `stock` keeps the count, up to 20, as the stock pushes do.
 - Checkout also refuses parts of packs, which an item holds from before its product was sold in packs or its pack
   grew. It returns its refusals as responses: an exception inside its `try` becomes `ORDER_FAILED`, a 500 with an
   idempotency key, which the storefront retries.

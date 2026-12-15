@@ -151,6 +151,19 @@ class RetrieveTests(Base):
         self.assertEqual((data['total'], data['status_text'], data['payment_text']), (40500, 'новый заказ', 'банковская карта'))
         self.assertEqual([(item['product']['id'], item['quantity'], item['price']) for item in data['items']], [(1, 2, 40000)])
 
+    def test_stock_of_a_set_holding_several_of_a_part(self):
+        # none, the last one or plenty, as in the basket, see public_stock()
+        supplier = Supplier.objects.create(code='s1', code1c='s1', name='Склад', order=1, count_in_stock=Supplier.COUNT_STOCK)
+        Stock.objects.create(product=self.machine, supplier=supplier, quantity=75)  # a few sets of 10, the order's taken off
+        bundle = add_product(30, num=-1)
+        ProductSet.objects.create(declaration=bundle, constituent=self.machine, quantity=10)
+        order = self.order()
+        order.items.create(product=bundle, product_price=5000, quantity=1)
+        order.items.create(product=self.machine, product_price=20000, quantity=1)
+        instock = {item['product']['id']: item['product']['instock'] for item in self.client.get(f'/api/v0/orders/{order.id}/').json()['items']}
+        self.assertTrue(1 < Product.objects.get(pk=bundle.pk).num < 10)
+        self.assertEqual(instock, {bundle.id: 10, self.machine.id: 10})
+
     def test_receipt_link(self):
         order = self.order()
         self.assertIsNone(self.client.get(f'/api/v0/orders/{order.id}/').json()['receipt_url'])

@@ -9,13 +9,13 @@
        <Комментарий>Заказ {{ order.id }}</Комментарий>
        <Город>{{ order.city }}</Город>
        <Адрес>{{ order.address }}</Адрес>
-{% for item in order.items.all %}       <Строка>
+{% for item in order.items.all %}{% for quantity, price in item.receipt_positions %}       <Строка>
               <Товар>{{ item.product.article }}</Товар>
-              <Кол>{{ item.quantity }}</Кол>
-              <Цена>{{ item.cost }}</Цена>
+              <Кол>{{ quantity }}</Кол>
+              <Цена>{{ price }}</Цена>
               <Валюта>643</Валюта>
        </Строка>
-{% endfor %}{% if order.delivery_price > 0 %}       <Строка>
+{% endfor %}{% endfor %}{% if order.delivery_price > 0 %}       <Строка>
               <Товар>06976</Товар>
               <Кол>1</Кол>
               <Цена>{{ order.delivery_price }}</Цена>
