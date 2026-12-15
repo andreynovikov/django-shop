@@ -22,8 +22,8 @@ from django.test import RequestFactory, TestCase, override_settings
 from django.urls import path
 
 from shop.admin.forms import ProductAdminForm
-from shop.models import Category, Currency, ImportRun, Integration, Order, OrderItem, Product, ProductImage, ProductIntegration, ProductSet, \
-    ShopUser, Stock, Supplier
+from shop.models import Category, Currency, ImportRun, Integration, Order, OrderItem, Product, ProductImage, ProductIntegration, ProductRelation, \
+    ProductSet, ShopUser, Stock, Supplier
 from shop.tasks.workflow import post_update_product
 
 from .clients import add_storefront_key, count_queries
@@ -593,6 +593,25 @@ class CloneTests(TestCase):
         self.assertIn(b'dismissPopupAndReload', self.clone().content)
         self.assertEqual(Product.objects.get(code='copy').price, 800)  # not its own 1000, saved before its parts
         self.assertEqual(sorted(Product.objects.get(code='copy').constituents.values_list('pk', flat=True)), [2, 3])
+
+    def test_relations_and_parts_keep_their_details(self):
+        gift, needles = add_product(2), add_product(3, price=300)
+        ProductRelation.objects.create(parent_product=self.product, child_product=gift, kind=ProductRelation.KIND_GIFT)
+        ProductRelation.objects.create(parent_product=self.product, child_product=needles, kind=ProductRelation.KIND_ACCESSORY)
+        ProductSet.objects.create(declaration=self.product, constituent=needles, quantity=3, discount=10)
+        self.assertIn(b'dismissPopupAndReload', self.clone().content)
+        copy = Product.objects.get(code='copy')
+        self.assertEqual(sorted(ProductRelation.objects.filter(parent_product=copy).values_list('child_product', 'kind')),
+                         [(2, ProductRelation.KIND_GIFT), (3, ProductRelation.KIND_ACCESSORY)])
+        self.assertEqual(list(ProductSet.objects.filter(declaration=copy).values_list('constituent', 'quantity', 'discount')),
+                         [(3, 3, 10)])
+        self.assertEqual(copy.price, 810)  # three needles at 270, priced as the original is
+        self.assertEqual(copy.price, Product.objects.get(pk=self.product.pk).price)
+
+    def test_code_longer_than_products_take(self):
+        response = self.clone('x' * 21)
+        self.assertIn('product_code', response.context_data['form'].errors)
+        self.assertEqual(Product.objects.count(), 1)
 
     def test_code_taken(self):
         self.assertIn('Товар с таким кодом уже существует', self.clone(self.product.code).content.decode())

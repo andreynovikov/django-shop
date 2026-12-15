@@ -65,7 +65,7 @@ class PosTerminalAdminForm(forms.ModelForm):
 
 
 class ProductCloneForm(forms.Form):
-    product_code = forms.CharField(label='Новый код товара', max_length=30, required=True)
+    product_code = forms.CharField(label='Новый код товара', max_length=Product._meta.get_field('code').max_length, required=True)
 
 
 class OneSImportForm(forms.Form):
