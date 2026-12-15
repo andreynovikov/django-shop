@@ -6,13 +6,15 @@ import re
 import threading
 import uuid
 from base64 import b64decode
+from importlib import import_module
 from types import SimpleNamespace
 from unittest import mock
 
+from django.apps import apps
 from django.contrib.admin.models import LogEntry
 from django.contrib.auth.models import Group, Permission
 from django.contrib.sites.models import Site
-from django.db import connection
+from django.db import IntegrityError, connection, transaction
 from django.test import TestCase, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
@@ -1355,3 +1357,57 @@ class SerialTests(Base):
             self.assertIsNone(Serial.register('FBO2', self.user))
         self.assertFalse(Order.objects.filter(user=self.user).exists())
         send_task.assert_not_called()
+
+    def test_a_submit_racing_in_another_case_makes_no_second_card(self):
+        card = Serial._card.__func__
+
+        def racing(cls, sn, user, item):
+            Serial.objects.create(number=sn.lower(), user=user)  # the other submit, saved first
+            return card(cls, sn, user, item)
+
+        with mock.patch.object(Serial, '_card', classmethod(racing)):
+            self.assertIsNone(Serial.register('SN9', self.user))  # refused by the index, as register()'s check would
+        Serial.objects.create(number='sn9', user=self.user)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Serial.objects.create(number='SN9', user=self.user)
+
+
+class SerialCaseMigrationTests(Shop, TestCase):
+    """ The cards registered twice in different cases, which shop's migration 0301 removes before its index """
+    migration = import_module('shop.migrations.0301_serial_number_upper_unique')
+
+    def setUp(self):
+        super().setUp()
+        with connection.cursor() as cursor:  # as before the migration; the test's transaction puts it back
+            cursor.execute(f'DROP INDEX {self.migration.INDEX}')
+        self.other = ShopUser.objects.create(phone='+79160000000')
+
+    def migrate(self):
+        self.migration.remove_case_repeats(apps, SimpleNamespace(connection=connection))
+
+    def test_one_card_of_a_customers_number_is_kept_with_the_others_comments(self):
+        order = self.order()
+        Serial.objects.create(number='zhv1', user=self.user, comment='Проверен по чеку')
+        kept = Serial.objects.create(number='ZHV1', user=self.user, order=order, product=self.machine, approved=True)
+        Serial.objects.create(number='Zhv1', user=self.user, comment='Звонили')
+        Serial.objects.create(number='SN1', user=self.other)
+        Serial.objects.create(number='sn2', user=self.user)
+        self.migrate()
+        self.assertEqual(sorted(Serial.objects.values_list('number', flat=True)), ['SN1', 'ZHV1', 'sn2'])
+        self.assertEqual(Serial.objects.get(number='ZHV1').pk, kept.pk)
+        self.assertEqual(Serial.objects.get(number='ZHV1').comment, 'Проверен по чеку\nЗвонили')
+
+    def test_the_oldest_card_is_kept_of_cards_alike(self):
+        oldest = Serial.objects.create(number='Zнv2', user=self.user)
+        Serial.objects.create(number='ZНV2', user=self.user)
+        self.migrate()
+        self.assertEqual(list(Serial.objects.values_list('pk', flat=True)), [oldest.pk])
+
+    def test_a_number_of_different_customers_changes_nothing(self):
+        Serial.objects.create(number='abc3', user=self.user)
+        Serial.objects.create(number='ABC3', user=self.other)
+        Serial.objects.create(number='def4', user=self.user)
+        Serial.objects.create(number='DEF4', user=self.user)
+        with self.assertRaisesMessage(RuntimeError, '1 warranty card numbers are registered by different customers'):
+            self.migrate()
+        self.assertEqual(Serial.objects.count(), 4)

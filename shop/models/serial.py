@@ -1,4 +1,5 @@
 from django.db import IntegrityError, models, transaction
+from django.db.models.functions import Upper
 from django.utils import timezone
 
 from celery import current_app
@@ -23,6 +24,11 @@ class Serial(models.Model):
         verbose_name = 'гарантийный талон'
         verbose_name_plural = 'гарантийные талоны'
         ordering = ['-purchase_date', 'number']
+        constraints = [
+            # in any case, as register() checks it: a submit that races the check makes no second card
+            models.UniqueConstraint(Upper('number'), name='shop_serial_number_upper_unique',
+                                    violation_error_message='Талон с таким номером уже зарегистрирован.'),
+        ]
 
     def __str__(self):
         return self.number
