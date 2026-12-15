@@ -4,7 +4,7 @@ import { pageContentWrapper } from '@/components/layout/page-content-wrapper'
 
 import { loadNews } from '@/lib/queries'
 
-import moment from 'moment'
+import moment from '@/lib/moment'
 
 // Catches the changes that revalidation by cache tags misses (lib/queries/cache-tags.ts)
 export const revalidate = 86400

@@ -10,6 +10,10 @@ const METRIKA_FRAME_ANCESTORS = [
   'metrika.yandex.kz', 'metrika.yandex.uz',
 ].map(host => `https://${host}`)
 
+// Backend HTML (descriptions, articles) is rendered as it is: it may not run plugins or move relative URLs elsewhere.
+// No script-src, which would need a nonce: that makes every page dynamic and loses ISR.
+const CONTENT_POLICY = ["object-src 'none'", "base-uri 'self'"]
+
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   trailingSlash: true,
@@ -35,7 +39,7 @@ const nextConfig: NextConfig = {
       {
         source: '/:path*',
         headers: [
-          { key: 'Content-Security-Policy', value: ["frame-ancestors 'self'", ...METRIKA_FRAME_ANCESTORS].join(' ') },
+          { key: 'Content-Security-Policy', value: [["frame-ancestors 'self'", ...METRIKA_FRAME_ANCESTORS].join(' '), ...CONTENT_POLICY].join('; ') },
           { key: 'X-Content-Type-Options', value: 'nosniff' },
         ],
       },

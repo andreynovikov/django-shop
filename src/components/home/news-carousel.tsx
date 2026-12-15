@@ -5,7 +5,7 @@ import { Pagination } from 'swiper/modules'
 
 import { News } from '@/lib/types'
 
-import moment from 'moment'
+import moment from '@/lib/moment'
 
 import 'swiper/css'
 import 'swiper/css/pagination'

@@ -3,7 +3,7 @@ import UserAvatar from '@/components/user/avatar'
 
 import { ProductReview } from '@/lib/types'
 
-import moment from 'moment'
+import moment from '@/lib/moment'
 
 const avatarClass = 'mx-auto mb-2 block w-25 max-w-full rounded-full border bg-white p-1.5 md:w-30 md:p-2'
 const labelClass = 'text-xs tracking-widest uppercase'

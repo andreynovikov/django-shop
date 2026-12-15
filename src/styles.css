@@ -31,6 +31,7 @@
   --color-secondary-hover: #727980;
   --color-dark: #343a40;
   --color-dark-hover: #52585d;
+  --color-toast: var(--color-dark); /* behind white text */
   --color-info: #17a2b8;
   --color-info-dark: #0c525d;
   --color-warning: #ffc107;

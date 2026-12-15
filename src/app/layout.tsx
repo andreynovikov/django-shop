@@ -7,8 +7,6 @@ import 'swiper/css/pagination'
 import 'yet-another-react-lightbox/styles.css'
 import '../styles.css'
 
-import '@/lib/moment'
-
 import Header from '@/components/layout/header'
 import Footer from '@/components/layout/footer'
 import { loadCurrentSite } from '@/lib/queries'

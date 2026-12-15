@@ -39,7 +39,8 @@ export function PageTitle({ title, titleAddon, description }: PageTitleProps) {
       <h1 className="mb-8 text-4xl leading-[1.1] font-bold tracking-widest uppercase lg:text-6xl">{title}</h1>
       {titleAddon}
       {description && (
-        <p className="mb-4 text-xl font-light text-muted xl:mx-auto xl:w-2/3" dangerouslySetInnerHTML={{ __html: description }}></p>
+        // A <div>: the HTML may have paragraphs of its own, which a <p> can't hold
+        <div className="mb-4 text-xl font-light text-muted xl:mx-auto xl:w-2/3" dangerouslySetInnerHTML={{ __html: description }}></div>
       )}
     </>
   )
