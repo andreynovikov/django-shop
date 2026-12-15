@@ -8,7 +8,8 @@ const categoryPathname = (path: string[]) => `/catalog/${path.join('/')}/`
 // The header is outside the loading boundary, so it is shown while the rest of the page loads
 export default async function ProductLayout({ params, children }: LayoutProps<'/products/[code]'>) {
   const { code } = await params
-  const product = await getProduct(code)
+  // unlike generateMetadata, layouts and pages get percent-encoded params
+  const product = await getProduct(decodeURIComponent(code))
 
   const category = product.categories
     .filter(category => !['New', 'promo', 'Discount'].includes(category.slug)) // skip special categories
