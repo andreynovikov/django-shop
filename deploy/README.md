@@ -120,10 +120,15 @@ apt install libjpeg-dev
 apt install tidy
 ```
 
-Python packages are installed with uv, which Debian does not package:
+Python packages are installed with uv, which Debian does not package. Install the release that the role's
+`server_uv_version` names, after checking the archive against `server_uv_sha256`:
 
 ```sh
-curl -LsSf https://astral.sh/uv/install.sh | sudo env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh
+VERSION=<server_uv_version>
+curl -fsSLO "https://github.com/astral-sh/uv/releases/download/$VERSION/uv-x86_64-unknown-linux-gnu.tar.gz"
+echo "<server_uv_sha256>  uv-x86_64-unknown-linux-gnu.tar.gz" | sha256sum -c -
+sudo tar xzf uv-x86_64-unknown-linux-gnu.tar.gz -C /usr/local/bin --strip-components=1 --no-same-owner \
+  uv-x86_64-unknown-linux-gnu/uv uv-x86_64-unknown-linux-gnu/uvx
 ```
 
 The following packages are optional:
@@ -307,9 +312,9 @@ The stats site, which serves Grafana and Prometheus, is enabled only with [Prome
 
 The role enables a site once the TLS certificates its server blocks name are present, and gets the missing ones, see
 [TLS certificates](#tls-certificates). It installs `/etc/nginx/htpasswd` from the [vault](ansible/README.md#secrets)
-with owner `root`, group `www-data` and mode `0640`; the bundled `basic_auth` include uses that file. By hand, put the
-certificates and the password file in place before enabling the sites. Keep the TLS files and password hashes outside
-git.
+with owner `www-data`, group `root` and mode `0400`, so that only nginx's workers read it; the bundled `basic_auth`
+include uses that file. By hand, put the certificates and the password file in place before enabling the sites. Keep
+the TLS files and password hashes outside git.
 
 From `deploy/ansible`, preview the nginx changes and then apply them together with log rotation:
 
@@ -340,7 +345,9 @@ a new site as `root:root` with mode `0644`, and a rotated log keeps its mode, so
 reload or restart the role gives every file in `/var/log/nginx` to `www-data:adm` and takes other users' access
 away. The admin site logs its requests without query strings, and the referer without its query, in the
 `upstream_noargs` format: the staff's searches hold customers' names and phone numbers. Its static files and media
-go unlogged.
+go unlogged. The integrations' callbacks under `/integrations/`, whose query strings carry tokens, are logged without
+query strings too, as is the outage page, where they end up while the backend is down. Their error log takes only
+alerts, since nginx's errors quote the whole request line.
 The legacy redirect log uses a `.jsonl` extension and has a [separate rotation rule](#log-rotation).
 
 The bundled `nginx.conf` sets the worker limits, shared TLS session cache, upstream log formats, gzip and Brotli
