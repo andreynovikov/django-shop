@@ -1362,6 +1362,17 @@ WantedBy=timers.target
 
 Enable them with `systemctl enable --now db-backup@fresh.timer db-backup@prune.timer db-backup@verify.timer`.
 
+The backup host must never sleep: while it does, the production server's backups fail and the timers wait. A
+workstation install suspends when nobody uses it, GNOME's login screen too once everyone has logged out. Turn suspend
+and hibernation off in `/etc/systemd/sleep.conf.d/10-backup-host.conf`, as the `backup_host` role does. logind then
+refuses them whoever asks, and reads the file on each request, so nothing needs a restart:
+
+```ini
+[Sleep]
+AllowSuspend=no
+AllowHibernation=no
+```
+
 ## Production server
 
 With Ansible, set `server_db_backup_deployments` to the sites that own a database and
