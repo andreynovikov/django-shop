@@ -7,10 +7,12 @@
 #   --target   the database to create and fill, it must not exist
 #   --at       restore the state at this time instead of the latest one
 #   --jobs     parallel pg_restore jobs, 2 by default
-#   --verify   check the restored data and drop the database, the weekly restore test
+#   --verify   check the restored data and drop the database, the weekly restore test. As it drops the target
+#              before the restore too, it takes only a target named restore_test_...
 #
 # The latest full snapshot at or before --at is restored, and the rows of its hot tables are taken from the latest
-# hot snapshot after it with the same schema. restic finds the repository in its environment (RESTIC_REPOSITORY,
+# hot snapshot after it with the same schema. The hot tables (orders, users, ...) are thus of the hot snapshot's
+# time, and all others, the catalog among them, of the full snapshot's, up to a day earlier. restic finds the repository in its environment (RESTIC_REPOSITORY,
 # RESTIC_PASSWORD_FILE), the libpq tools find the target server in theirs (PGHOST, PGUSER, ...). The dumps are
 # unpacked into TMPDIR, which needs room for an uncompressed full dump. Needs restic, jq and PostgreSQL client tools
 # of the version that made the dumps or later.
@@ -33,6 +35,10 @@ while [ $# -gt 0 ]; do
     esac
 done
 [ -n "$HOST" ] && [ -n "$TARGET" ] || usage
+if [ -n "$VERIFY" ] && [[ $TARGET != restore_test_* ]]; then
+    echo "--verify drops its target, so it must be named restore_test_...: $TARGET" >&2
+    exit 2
+fi
 AT_EPOCH=$(date -d "${AT:-now}" +%s)
 # the newest order of a restored database must be at most this old against its snapshot
 VERIFY_MAX_ORDER_AGE_HOURS=${VERIFY_MAX_ORDER_AGE_HOURS:-48}
@@ -58,7 +64,7 @@ fi
 HOT=$(latest "hot,$SCHEMA" "$FULL_EPOCH" "$AT_EPOCH")
 read -r HOT_ID HOT_EPOCH HOT_TIME _ <<< "$HOT"
 echo "Full snapshot ${FULL_ID:0:8} of $FULL_TIME" >&2
-[ -z "$HOT_ID" ] || echo "Hot snapshot ${HOT_ID:0:8} of $HOT_TIME" >&2
+[ -z "$HOT_ID" ] || echo "Hot snapshot ${HOT_ID:0:8} of $HOT_TIME, for its tables; the catalog and all other tables are of the full one" >&2
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/restore.XXXXXX")
 drop_verified() {

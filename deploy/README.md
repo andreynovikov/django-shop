@@ -1220,8 +1220,9 @@ There are four kinds of snapshots, with settings in `sewingworld/settings/backup
 - **full**: once a day at 03:00, or on the first run after it, and after migrations. It holds the whole database with
   its schema, but not the rows of the `errors` and `django_celery_results` tables. Kept 14 days, 8 weeks and
   12 months.
-- **hot**: every other hour. It holds only the rows of orders, order items, boxes, users, serials and favorites.
-  Kept 48 hours.
+- **hot**: every hour the full one isn't made. It holds only the rows of orders, order items, boxes, users,
+  serials and favorites. Kept 48 hours. A restore thus loses at most an hour of these, but the catalog and all other
+  tables come from the last full snapshot, up to a day old: see [Restore](#restore).
 - **config**: `.env` and `.env.admin`, saved with each full snapshot.
   Kept 14 days and 12 months.
 - **media**: `media/`, the uploaded files (product images, the file manager's files), saved with each full snapshot
@@ -1467,10 +1468,15 @@ PGHOST=<new server> PGUSER=<owner> /usr/local/lib/db-backup/restore.sh --host sw
 ```
 
 `--at '2026-11-10 14:00'` restores an earlier state. The script restores the latest full snapshot and replaces the
-rows of the hot tables with the latest hot snapshot after it. A foreign key fails when a hot row points at a row
-missing from the full snapshot, such as a product made after it. The script prints such errors, and that constraint
-is not created until the rows are fixed. Then point `DATABASE_URL` of every deployment at the new database and
-restart uWSGI and Celery.
+rows of the hot tables with the latest hot snapshot after it, and prints the time of each. The hot tables are of the
+hot snapshot's time; the catalog (products, prices, stock, categories) and every other table are of the full
+snapshot's, up to a day earlier, so changes made to them since are lost. A foreign key fails when a hot row points
+at a row missing from the full snapshot, such as a product made after it. The script prints such errors, and that
+constraint is not created until the rows are fixed. Then point `DATABASE_URL` of every deployment at the new
+database and restart uWSGI and Celery.
+
+`--verify`, used by the weekly restore test, drops its target before and after the restore, so the script refuses it
+for a target not named `restore_test_...`.
 
 The uploaded files come back from the media snapshot of the same day, under the target directory with their full
 path. On a new server the playbook restores the latest one by itself, see [Uploaded files](#uploaded-files).
