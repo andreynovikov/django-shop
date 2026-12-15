@@ -361,6 +361,11 @@ nginx serves it internally for 502, 503 and 504 responses from the storefront pr
 with `Retry-After: 120` and `Cache-Control: no-store`. If the file is missing, nginx still returns 503. Keep the
 page self-contained so it can render while the container is down. Next.js handles storefront 404 responses.
 
+The storefront's own proxy of the API, `/api/`, is left out (`sw_proxy_base` without `sw_proxy_params`): its replies
+reach the browser as the API and Next.js give them, errors too, so that a refused payment's 502 keeps its message.
+Only nginx's own errors there, while Next.js doesn't answer, are nginx's pages, which the storefronts read as "the
+site is unavailable".
+
 ## Media files
 
 Content admins upload the files that HTML text links to (images, videos, documents) in the admin's file manager,
