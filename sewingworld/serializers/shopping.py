@@ -15,6 +15,7 @@ PRODUCT_NOT_FOUND = 'Товар не найден'
 
 
 class BasketItemProductSerializer(NonNullModelSerializer):
+    """ A basket's product, priced for the storefront's site, or an order's, priced for the site of the order """
     image = SizedImageField('image_width', 'image_height', read_only=True)
     price = serializers.SerializerMethodField()
     cost = serializers.SerializerMethodField()
@@ -26,19 +27,20 @@ class BasketItemProductSerializer(NonNullModelSerializer):
         fields = ('id', 'code', 'title', 'whatis', 'partnumber', 'article',
                   'ws_pack_only', 'pack_factor', 'pack', 'price', 'cost', 'instock', 'image')
 
+    def priced_site(self):
+        return self.context.get('site') or self.context['request'].site
+
     def get_price(self, obj) -> float:
-        request = self.context.get('request')
-        return obj.site_price(request.site)
+        return obj.site_price(self.priced_site())
 
     def get_cost(self, obj) -> float:
-        request = self.context.get('request')
-        return obj.site_cost(request.site)
+        return obj.site_cost(self.priced_site())
 
     def get_instock(self, obj) -> int:
         return public_stock(obj.instock, coarse=obj.repeats_parts)
 
     def get_pack(self, obj) -> int:
-        return obj.pack(self.context.get('request').site)
+        return obj.pack(self.priced_site())
 
 
 class BasketItemSerializer(serializers.ModelSerializer):

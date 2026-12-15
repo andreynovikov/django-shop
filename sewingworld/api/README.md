@@ -26,6 +26,8 @@ tests check this API's schema.
 - `instock` is applied after the other parameters (`ProductFilterSet.filter_queryset()`, facets too) and counts the reset
   stock (`num < 0`) of what they find without saving it; `count_stocks()` and `check_stock()` save it. Counted first and
   saved, it wrote every reset product of the site, which made the first lists after an import take seconds.
+- Product flags filter lists, and categories can show them as filters, but for the price import's (`PRIVATE_FLAGS` in
+  `sewingworld/filters.py`), which the product page doesn't publish either.
 - `Category.filters` selects visible filters. Their metadata: `id`, `label`, `unit`, `choices`,
   `attrs.step/min_value/max_value`, `class`, `widget`. Preserve the strings `NullBooleanField`, `ChoiceField`,
   `MultipleChoiceField`, `ShopRangeWidget` and `ShopSliderWidget`, though the Django widgets are gone. Facets reflect
@@ -53,6 +55,9 @@ tests check this API's schema.
   give the discount of its account, nor `utm_source`. `restore` keeps the link's `utm_source` only when it names
   none of the site's integrations. `Order.register()` looks the basket's `utm_source` up among the site's enabled
   integrations that don't use the API; marketplaces pass theirs.
+- An order's items price their products for the order's site (`OrderSerializer.get_items()`), not for the storefront
+  that reads it: a customer's order can be read through any storefront, and a dealers' one would tell the dealers'
+  price of anything in a retail order.
 - Customers change only their NEW orders, under the order lock and through `write_order()`, which records the change.
 
 ## Serializers

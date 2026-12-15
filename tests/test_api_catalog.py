@@ -686,6 +686,21 @@ class PrivateDataTests(Base):
             with self.subTest(ordering):
                 self.assertEqual(ids(ordering), [2, 1])
 
+    def test_price_import_flags_filter_nothing(self):
+        """ Which prices the import leaves and which sets it doesn't reprice, which the product page doesn't tell either """
+        def ids(**params):
+            return sorted(product['id'] for product in self.get('products/', **params).json()['results'])
+
+        Product.objects.filter(pk=1).update(forbid_price_import=True, forbid_ws_price_import=True, recalculate_price=False, firstpage=True)
+        for name in ('forbid_price_import', 'forbid_ws_price_import', 'recalculate_price'):
+            for value in ('true', 'false'):
+                with self.subTest(name=name, value=value):
+                    self.assertEqual(ids(**{name: value}), [1, 2])
+        self.assertEqual(ids(firstpage='true'), [1])  # the storefronts' flags still filter
+        self.machines.filters = 'forbid_price_import,forbid_ws_price_import,recalculate_price,firstpage'
+        self.machines.save()
+        self.assertEqual([f['name'] for f in self.get(f'categories/{self.machines.id}/').json()['filters']], ['firstpage'])
+
     def test_wholesale_site_tells_of_its_own_products_only(self):
         """ A wholesale site's prices are the dealers': it tells them of products on sale there only """
         add_product(3, ws_price=500, enabled=True, categories=[self.machines])  # in the site's catalog, on sale on no site

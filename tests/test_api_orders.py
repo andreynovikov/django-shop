@@ -6,6 +6,7 @@ import re
 import threading
 import uuid
 from base64 import b64decode
+from decimal import Decimal
 from importlib import import_module
 from types import SimpleNamespace
 from unittest import mock
@@ -163,6 +164,26 @@ class RetrieveTests(Base):
         instock = {item['product']['id']: item['product']['instock'] for item in self.client.get(f'/api/v0/orders/{order.id}/').json()['items']}
         self.assertTrue(1 < Product.objects.get(pk=bundle.pk).num < 10)
         self.assertEqual(instock, {bundle.id: 10, self.machine.id: 10})
+
+    def test_products_priced_for_the_orders_site(self):
+        """
+        Read through another storefront, an order's products show the prices of the site it was made on, not of that
+        storefront's: a dealers' storefront would tell the dealers' price of anything in a retail order
+        """
+        dealers = Site.objects.create(domain='dealers.test', name='dealers')
+        SiteProfile.objects.create(site=dealers, wholesale=True, frontend_key='dealers-key')
+        Product.objects.filter(pk=self.machine.pk).update(ws_price=12000, ws_pack_only=True, pack_factor=2)
+        dealer_client = StorefrontClient(headers={'X-Frontend-Key': 'dealers-key'})
+        dealer_client.force_login(self.user)
+        retail = self.order()
+        retail.items.create(product=self.machine, product_price=20000)
+        wholesale = self.order(site=dealers)
+        wholesale.items.create(product=self.machine, product_price=12000, quantity=2)
+        for order, prices in ((retail, (20000, 20000, 1)), (wholesale, (12000, 12000, 2))):
+            for client in (self.client, dealer_client):
+                with self.subTest(order=order.site.name, through='dealers' if client is dealer_client else 'retail'):
+                    product = client.get(f'/api/v0/orders/{order.id}/').json()['items'][0]['product']
+                    self.assertEqual((product['price'], product['cost'], product['pack']), prices)
 
     def test_receipt_link(self):
         order = self.order()
@@ -541,22 +562,46 @@ class SetOrderTests(Base):
         self.assertTrue(all(price >= 0 for _, price in positions), positions)
         self.assertEqual(sum(quantity * price for quantity, price in positions), 1499)
 
-    def test_set_discount_skips_a_part_charged_below_zero(self):
+    def assertReceiptAddsUp(self, order):
+        """ The order's receipt has no line below zero, and its lines add up to the order """
+        positions = [position for item in order.items.all() for position in item.receipt_positions()]
+        self.assertTrue(all(price >= 0 for _, price in positions), positions)
+        self.assertEqual(sum(quantity * price for quantity, price in positions), order.total)
+
+    def test_set_with_its_own_price_charges_no_part_below_zero(self):
         """
-        A set with a price of its own whose parts' shares, rounded up, leave the last part, given away, less than
-        nothing: that part takes no share of the discount, and the set still costs its price less the discount
+        The shares of three parts of 1000 in a set of 3002, rounded up, would leave the part given away -1: the part
+        with the largest share takes the rest, and the set still costs its price less the discount
         """
         parts = [(add_product(11, price=1000), 1), (add_product(12, price=1000), 1), (add_product(13, price=1000), 1),
                  (add_product(14, price=0), 1)]
         order, lines = self.order_set(parts, price=3002, val_discount=100, recalculate_price=False)
-        self.assertEqual([line[4] for line in lines], [34, 33, 33, 0])
+        self.assertEqual([(line[1], line[4]) for line in lines], [(1002, 34), (1000, 33), (1000, 33), (0, 0)])
         self.assertEqual(order.total, 2902)
+        self.assertReceiptAddsUp(order)
+
+    def test_set_with_its_own_price_below_its_parts_charges_no_part_below_zero(self):
+        # each of seven parts of 1 is 11/7 of the set: rounded, six would cost 12
+        order, lines = self.order_set([(add_product(pk, price=1), 1) for pk in range(11, 18)], price=11, recalculate_price=False)
+        self.assertEqual([line[1] for line in lines], [5, 1, 1, 1, 1, 1, 1])
+        self.assertEqual(order.total, 11)
+        self.assertReceiptAddsUp(order)
 
     def test_set_with_its_own_price_is_split_by_the_parts_prices(self):
-        parts = [(add_product(11, price=900), 1), (add_product(12, price=900), 1), (add_product(13, price=100), 1)]
+        parts = [(add_product(11, price=100), 1), (add_product(12, price=900), 1), (add_product(13, price=900), 1)]
         order, lines = self.order_set(parts, price=1000, recalculate_price=False)
-        self.assertEqual([line[1] for line in lines], [474, 474, 52])
+        # the first of the largest takes the rest
+        self.assertEqual([line[1] for line in lines], [52, 475, 473])
         self.assertEqual(order.total, 1000)
+
+    def test_set_with_its_own_price_has_its_rest_on_a_line_of_several(self):
+        parts = [(add_product(11, price=100), 1), (add_product(12, price=300), 3)]
+        order, lines = self.order_set(parts, price=1001, recalculate_price=False)
+        # 1001 × 100/1000 rounded down for the first, the rest 901 for the three of the other: their line has the
+        # total, which the receipt splits into positions
+        self.assertEqual([(line[1], line[2], line[3]) for line in lines], [(100, 1, 0), (Decimal('300.33'), 3, 901)])
+        self.assertEqual(order.total, 1001)
+        self.assertReceiptAddsUp(order)
 
     def test_wholesale_set_is_split_by_the_wholesale_prices(self):
         SiteProfile.objects.filter(site=self.site).update(wholesale=True)
