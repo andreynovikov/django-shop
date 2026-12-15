@@ -4,11 +4,49 @@
     update_cache: true
     cache_valid_time: 3600
 
+- name: Find the installed uv
+  ansible.builtin.command:
+    argv: [/usr/local/bin/uv, --version]
+  register: server_uv_installed
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# From the release archive, checked against its checksum, in place of a uv of another version
 - name: Install uv
-  ansible.builtin.shell:
-    cmd: set -o pipefail && curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh
-    executable: /bin/bash
-    creates: /usr/local/bin/uv
+  when: (server_uv_installed.stdout | default('')).split()[1:2] != [server_uv_version]
+  vars:
+    uv_archive: uv-x86_64-unknown-linux-gnu
+  block:
+    - name: Make a directory for the uv download
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: -uv
+      register: server_uv_download
+
+    - name: Download uv
+      ansible.builtin.get_url:
+        url: https://github.com/astral-sh/uv/releases/download/{{ server_uv_version }}/{{ uv_archive }}.tar.gz
+        dest: "{{ server_uv_download.path }}/{{ uv_archive }}.tar.gz"
+        checksum: sha256:{{ server_uv_sha256 }}
+        mode: "0644"
+
+    - name: Unpack uv and uvx
+      ansible.builtin.unarchive:
+        src: "{{ server_uv_download.path }}/{{ uv_archive }}.tar.gz"
+        dest: /usr/local/bin
+        remote_src: true
+        include: ["{{ uv_archive }}/uv", "{{ uv_archive }}/uvx"]
+        extra_opts: [--strip-components=1]
+        owner: root
+        group: root
+        mode: "0755"
+  always:
+    - name: Remove the uv download
+      ansible.builtin.file:
+        path: "{{ server_uv_download.path }}"
+        state: absent
+      when: server_uv_download.path is defined
 
 # https://docs.docker.com/engine/install/debian/#install-using-the-repository
 - name: Create the apt keyrings directory

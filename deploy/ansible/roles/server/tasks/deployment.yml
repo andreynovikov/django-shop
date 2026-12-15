@@ -313,11 +313,13 @@
   ansible.builtin.set_fact:
     rollout_private_images: "{{ storefront_image_access.results | rejectattr('rc', 'eq', 0) | map(attribute='item') | list }}"
 
+# The file holds the registry token, which -v would show
 - name: Find the registry login of the deploy account
   ansible.builtin.slurp:
     src: /home/deploy/.docker/config.json
   register: deploy_docker_config
   failed_when: false
+  no_log: true
 
 - name: Log the deploy account out of the registry
   ansible.builtin.command:

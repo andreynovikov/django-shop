@@ -25,14 +25,14 @@
     backup: true
   notify: Reload nginx
 
-# Read on every request, so nothing reloads
+# Read on every request, so nothing reloads. nginx's workers read it as the user www-data, and nobody else needs to.
 - name: Install the basic auth passwords
   ansible.builtin.copy:
     dest: "{{ server_nginx_directory }}/htpasswd"
     content: "{{ vault_nginx_htpasswd }}"
-    owner: root
-    group: www-data
-    mode: "0640"
+    owner: www-data
+    group: root
+    mode: "0400"
     backup: true
   when: vault_nginx_htpasswd is defined
   no_log: true

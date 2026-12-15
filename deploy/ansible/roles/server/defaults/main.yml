@@ -12,8 +12,8 @@ server_packages:
   - redis-server
   - certbot
   - git
-  # the uv installer download with curl, Ansible needs acl to become an unprivileged user, timesyncd and hwclock
-  # (util-linux-extra, for setting the timezone) are not installed everywhere
+  # deploy-frontend checks a new container with curl, Ansible needs acl to become an unprivileged user, timesyncd and
+  # hwclock (util-linux-extra, for setting the timezone) are not installed everywhere
   - curl
   - acl
   - systemd-timesyncd
@@ -27,6 +27,12 @@ server_build_packages:
   - libpq-dev
   - libjpeg-dev
   - tidy
+
+# uv, which installs the Python packages and which Debian doesn't package: the release the server installs, and the
+# checksum of its uv-x86_64-unknown-linux-gnu.tar.gz (the .sha256 file beside it on the release page). A run replaces
+# a uv of another version.
+server_uv_version: 0.13.7
+server_uv_sha256: c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83
 
 server_optional_packages:
   - less
