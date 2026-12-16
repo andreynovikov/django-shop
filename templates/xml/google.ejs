@@ -1,0 +1,35 @@
+<?xml version="1.0"?>
+<rss version="2.0" xmlns:g="http://base.google.com/ns/1.0">
+  <channel>
+    <title><%= site.title %></title>
+    <link><%= site.url_prefix %></link>
+    <% products.forEach(product => { -%>
+      <item>
+        <g:id><%= product.id %></g:id>
+        <title><%= product.title %></title>
+        <g:description><%= product.whatis %> <%= product.yandexdescr %> <%- stripTags(product.descr) %></g:description>
+        <link><%= site.url_prefix %>/products/<%= product.code %>/?utm_source=<%= utm_source %>&amp;utm_term=<%= product.article %></link>
+        <% if(product.image) { -%>
+        <g:image_link><%= product.image.src %></g:image_link>
+        <% } -%>
+        <% if(product.instock > 0) { -%>
+        <g:availability>in stock</g:availability>
+        <% }else{ -%>
+        <g:availability>out of stock</g:availability>
+        <% } -%>
+        <g:price><%= product.cost %> RUB</g:price>
+        <% if(product.manufacturer) { -%>
+        <g:brand><%= product.manufacturer.name %></g:brand>
+        <% } -%>
+        <% if(product.gtin) { -%>
+        <g:gtin><%= product.gtin %></g:gtin>
+        <% }else{ -%>
+        <g:mpn></g:mpn>
+        <g:identifier_exists>no</g:identifier_exists>
+        <% } -%>
+        <g:condition>new</g:condition>
+        <g:adult>no</g:adult>
+      </item>
+    <% }) -%>
+  </channel>
+</rss>
