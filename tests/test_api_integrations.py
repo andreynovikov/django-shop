@@ -15,7 +15,8 @@ from drf_spectacular.drainage import GENERATOR_STATS
 from rest_framework.authtoken.models import Token
 
 from sewingworld.models import SiteProfile
-from shop.models import Category, Integration, Order, OrderItem, Product, ProductIntegration, ProductSet, ShopUser, Stock, Supplier
+from shop.models import Category, Country, Integration, Order, OrderItem, Product, ProductImage, ProductIntegration, ProductSet, ShopUser, Stock, \
+    Supplier
 
 from .clients import StorefrontClient, add_storefront_key, count_queries, signed_in, token_client
 from .fixtures import add_catalog, add_product
@@ -168,6 +169,20 @@ class IntegrationTests(Base):
         Product.objects.filter(pk=1).update(image_width=120, image_height=90)
         self.assertEqual(self.feed()[1]['image'], {'src': 'http://testserver/media/products/test/p1.jpg', 'width': 120, 'height': 90})
 
+    def test_feed_has_what_the_templates_print(self):
+        # the catalog template's pictures, warranty, service life and customs code, the avito template's country
+        Country.objects.create(pk=2, name='Япония', ename='Japan')
+        Product.objects.filter(pk=1).update(tnved='8452101100', warranty=18, comment_warranty='В сервисных центрах', service_life=84, country_id=2)
+        ProductImage.objects.bulk_create([ProductImage(product_id=1, image='products/test/p1-2.jpg', width=800, height=600, order=2),
+                                          ProductImage(product_id=1, image='products/test/p1-1.jpg', order=1)])
+        products = self.feed()
+        self.assertEqual(products[1]['images'], [{'src': 'http://testserver/media/products/test/p1-1.jpg'},
+                                                 {'src': 'http://testserver/media/products/test/p1-2.jpg', 'width': 800, 'height': 600}])
+        self.assertEqual(products[1]['country'], {'id': 2, 'name': 'Япония', 'enabled': True})
+        self.assertEqual([products[1][name] for name in ('tnved', 'warranty', 'comment_warranty', 'service_life')],
+                         ['8452101100', 18, 'В сервисных центрах', 84])
+        self.assertEqual((products[2]['images'], products[2]['tnved'], products[2]['warranty']), ([], '', 0))
+
     def test_feed_without_categories(self):
         products = self.feed(output_skip_categories=True)
         self.assertEqual(sorted(products), [1, 2, 6])
@@ -227,6 +242,7 @@ class IntegrationTests(Base):
             product = add_product(pk, enabled=True, categories=[self.machines])
             ProductIntegration.objects.create(product=product, integration=self.ozon, price=900)
             Stock.objects.create(product=product, supplier=self.suppliers[0], quantity=3)
+            ProductImage.objects.bulk_create([ProductImage(product=product, image=f'products/test/p{pk}-1.jpg', order=1)])
         self.assertEqual(count_queries(feed), few)
         self.assertEqual(len(feed().json()), 7)
 

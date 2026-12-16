@@ -60,7 +60,7 @@ class PhoneWidget(TextInput):
         if bootstrap_version in [2, 3]:
             self.bootstrap_version = bootstrap_version
         else:
-            # default 2 to mantain support to old implemetation of django-datetime-widget
+            # Bootstrap 2's layout unless told otherwise
             self.bootstrap_version = 2
 
         self.glyphicon = 'message'

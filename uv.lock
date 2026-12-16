@@ -446,16 +446,6 @@ wheels = [
 ]
 
 [[package]]
-name = "django-datetime-widget"
-version = "0.9.3"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "django" },
-    { name = "pytz" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/8f/db/d6442e04c20a9dbf6e453b3c6ccf80ebf2677fb5e55eccd3122726facbf2/django-datetime-widget-0.9.3.tar.gz", hash = "sha256:bd727b466b7f4bbc23f3a9ec571ef1e2e9977ef1b83a296eb7b796580a168ced", size = 37510, upload-time = "2014-12-02T09:58:47.916Z" }
-
-[[package]]
 name = "django-dropulous"
 version = "0.1.1"
 source = { registry = "https://pypi.org/simple" }
@@ -683,7 +673,6 @@ dependencies = [
     { name = "django-constance" },
     { name = "django-contrib-comments" },
     { name = "django-daterangefilter" },
-    { name = "django-datetime-widget" },
     { name = "django-environ" },
     { name = "django-filter" },
     { name = "django-import-export", extra = ["ods", "xlsx"] },
@@ -738,7 +727,6 @@ requires-dist = [
     { name = "django-constance", specifier = ">=4.5.0" },
     { name = "django-contrib-comments", specifier = ">=2.2.0" },
     { name = "django-daterangefilter", specifier = ">=1.4" },
-    { name = "django-datetime-widget", specifier = ">=0.9.3" },
     { name = "django-environ", specifier = ">=0.14.0" },
     { name = "django-filter", specifier = ">=26.2" },
     { name = "django-import-export", extras = ["ods", "xlsx"], specifier = ">=4.4.7" },
@@ -1325,15 +1313,6 @@ name = "pytidylib"
 version = "0.3.2"
 source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/2d/5e/4d2b5e2d443d56f444e2a3618eb6d044c97d14bf47cab0028872c0a468e0/pytidylib-0.3.2.tar.gz", hash = "sha256:22b1c8d75970d8064ff999c2369e98af1d0685417eda4c829a5c9f56764b0af3", size = 87669, upload-time = "2016-11-16T01:53:00.99Z" }
-
-[[package]]
-name = "pytz"
-version = "2026.6"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/f5/b0/168030b0bfcc334cf09fa3313afdb888d892c8a0027324683d1de0ec277e/pytz-2026.6.tar.gz", hash = "sha256:3b0fc2727707663d6e517936f444fd8a8b240f1fc32f4bf7ee03274245945284", size = 318520, upload-time = "2026-10-29T09:05:47.011Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/b6/25/564f3fc5b70c1398d706c51f2b1470d0ea0b1b2f96fee67877b6f5bdf3b6/pytz-2026.6-py2.py3-none-any.whl", hash = "sha256:7fed3fee8fd6bd4a2b7b75a8d56021d0624127bf69bd5691f115db929ac570b3", size = 506321, upload-time = "2026-10-29T09:05:45.14Z" },
-]
 
 [[package]]
 name = "pyyaml"

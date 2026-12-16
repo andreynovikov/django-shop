@@ -7,7 +7,8 @@ from unittest import mock
 
 from django.contrib.sites.models import Site
 from django.db.models import F
-from django.test import TestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
+from django.urls import Resolver404, resolve
 
 from shop.models import Category, Favorites, Manufacturer, Order, OrderItem, Product, ProductImage, ProductKind, ProductPrice, ProductRelation, \
     ProductSet, SalesAction, ShopUser, Stock, Store, Supplier
@@ -793,3 +794,10 @@ class StoreStockTests(Base):
             Stock.objects.create(product=self.table, supplier=supplier, quantity=1)
         self.assertEqual(len(self.stores_with(self.bundle)), 5)
         self.assertEqual(queries(), few)
+
+
+class ReviewRouteTests(SimpleTestCase):
+    def test_an_objects_reviews_are_under_its_app_and_model(self):
+        self.assertEqual(resolve('/api/v0/reviews/shop.product/p1/').url_name, 'model-review-list')
+        with self.assertRaises(Resolver404):
+            resolve('/api/v0/reviews/shopxproduct/p1/')

@@ -1,5 +1,4 @@
 INSTALLED_APPS = (
-    'datetimewidget',
     'colorfield',
     'loginas',
     'daterangefilter',

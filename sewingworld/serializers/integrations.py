@@ -9,7 +9,8 @@ from drf_spectacular.utils import Direction
 from shop.models import Category, Product, Stock, Integration
 
 from .common import MARKETPLACE_STOCK, MediaModelSerializer, NonNullModelSerializer, public_stock
-from .catalog import ManufacturerSerializer, SizedImageField, product_columns
+from .catalog import ManufacturerSerializer, ProductImagesSerializer, SizedImageField, product_columns
+from .content import CountrySerializer
 
 
 class StockSerializer(serializers.ModelSerializer):
@@ -38,11 +39,13 @@ class IntegrationProductListSerializer(serializers.ListSerializer):
 
 class IntegrationProductSerializer(MediaModelSerializer):
     image = SizedImageField('image_width', 'image_height', read_only=True)
+    images = ProductImagesSerializer(read_only=True)  # the additional ones
     categories = serializers.SerializerMethodField()
     price = serializers.SerializerMethodField()
     cost = serializers.SerializerMethodField()
     integration_price = serializers.SerializerMethodField()
     manufacturer = ManufacturerSerializer(read_only=True)
+    country = CountrySerializer(read_only=True)  # of origin; the templates print it only when enabled
     instock = serializers.SerializerMethodField()
     stock = serializers.SerializerMethodField()
 
@@ -50,9 +53,9 @@ class IntegrationProductSerializer(MediaModelSerializer):
 
     class Meta:
         model = Product
-        fields = ('id', 'code', 'article', 'partnumber', 'gtin', 'isnew', 'whatis', 'whatisit', 'type_prefix', 'title', 'descr', 'yandexdescr',
-                  'image', 'price', 'cost', 'integration_price', 'enabled', 'categories', 'instock', 'stock', 'manufacturer', 'manufacturer_warranty',
-                  'prom_weight', 'length', 'width', 'height', 'sales_notes', 'state')
+        fields = ('id', 'code', 'article', 'partnumber', 'gtin', 'tnved', 'isnew', 'whatis', 'whatisit', 'type_prefix', 'title', 'descr', 'yandexdescr',
+                  'image', 'images', 'price', 'cost', 'integration_price', 'enabled', 'categories', 'instock', 'stock', 'manufacturer', 'country',
+                  'manufacturer_warranty', 'warranty', 'comment_warranty', 'service_life', 'prom_weight', 'length', 'width', 'height', 'sales_notes', 'state')
         list_serializer_class = IntegrationProductListSerializer
 
     def __init__(self, *args, **kwargs):
@@ -74,8 +77,8 @@ class IntegrationProductSerializer(MediaModelSerializer):
     @classmethod
     def prefetch(cls, queryset):
         """ The products with what the feed needs read in a few queries, instead of queries for each product """
-        return Product.with_repeated_parts(queryset.only(*product_columns(cls))).select_related('manufacturer').prefetch_related(
-            'site_prices',
+        return Product.with_repeated_parts(queryset.only(*product_columns(cls))).select_related('manufacturer', 'country').prefetch_related(
+            'site_prices', 'images',
             Prefetch('categories', to_attr='active_categories', queryset=Category.objects.filter(active=True).only('id')),
         )
 
