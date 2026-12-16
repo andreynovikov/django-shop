@@ -42,7 +42,7 @@ else:
     router.register(r'servicecenters', content.ServiceCenterViewSet, basename='servicecenter')
     router.register(r'integrations', integrations.IntegrationViewSet, basename='integration')
     router.register(r'reviews', ReviewViewSet, basename='review')
-    router.register(r'reviews/(?P<model>[a-z]+.[a-z]+)/(?P<identifier>[^/.]+)', ReviewViewSet, basename='model-review')
+    router.register(r'reviews/(?P<model>[a-z]+\.[a-z]+)/(?P<identifier>[^/.]+)', ReviewViewSet, basename='model-review')
     router.register(r'forum/topics', TopicViewSet, basename='topic')
     router.register(r'forum/threads', ThreadViewSet, basename='thread')
 

@@ -86,7 +86,6 @@ CACHES = {
     },
 }
 
-CONN_MAX_AGE = 600
 X_FRAME_OPTIONS = 'DENY'
 
 INTERNAL_IPS = ['127.0.0.1', '::1']
