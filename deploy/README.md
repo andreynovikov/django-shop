@@ -346,8 +346,9 @@ reload or restart the role gives every file in `/var/log/nginx` to `www-data:adm
 away. The admin site logs its requests without query strings, and the referer without its query, in the
 `upstream_noargs` format: the staff's searches hold customers' names and phone numbers. Its static files and media
 go unlogged. The integrations' callbacks under `/integrations/`, whose query strings carry tokens, are logged without
-query strings too, as is the outage page, where they end up while the backend is down. Their error log takes only
-alerts, since nginx's errors quote the whole request line.
+query strings too, as is the outage page, where they end up while the backend is down. nginx's errors, such as a
+backend that fails or times out, quote the whole request line, so the admin's uWSGI location and the callbacks log only
+alerts in their error logs: the access logs keep the failures' statuses, and uWSGI's own logs their causes.
 The legacy redirect log uses a `.jsonl` extension and has a [separate rotation rule](#log-rotation).
 
 The bundled `nginx.conf` sets the worker limits, shared TLS session cache, upstream log formats, gzip and Brotli
