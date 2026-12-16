@@ -22,7 +22,7 @@ from celery import shared_task
 from constance import config
 
 from sewingworld.sms import send_sms
-from sewingworld.templatetags.rupluralize import rupluralize
+from sewingworld.rupluralize import rupluralize
 
 from shop.models import ShopUser, ShopUserManager, Currency, Order
 

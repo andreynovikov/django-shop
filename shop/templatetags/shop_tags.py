@@ -5,38 +5,10 @@ from django import template
 from django.utils.safestring import mark_safe
 
 from shop import health
-from shop.models import Favorites, ImportRun, Order
+from shop.models import ImportRun
 
 
 register = template.Library()
-
-
-@register.simple_tag(takes_context=True)
-def get_unpaid_order(context):
-    """
-    Find the latest packed, unpaid order that can be paid online.
-    """
-    if hasattr(context, 'request') and context.request.user.is_authenticated:
-        orders = Order.objects.order_by('-id').filter(user=context.request.user.id)
-        for order in orders:
-            if order.status == Order.STATUS_COLLECTED and not order.paid and \
-                    (order.payment in [Order.PAYMENT_CARD, Order.PAYMENT_TRANSFER, Order.PAYMENT_CREDIT]):
-                return order
-    return None
-
-
-@register.simple_tag(takes_context=True)
-def get_order_count(context):
-    if hasattr(context, 'request') and context.request.user.is_authenticated:
-        return Order.objects.filter(user=context.request.user.id).count()
-    return 0
-
-
-@register.simple_tag(takes_context=True)
-def get_favorites_count(context):
-    if hasattr(context, 'request') and context.request.user.is_authenticated:
-        return Favorites.objects.filter(user=context.request.user.id).count()
-    return 0
 
 
 @register.simple_tag

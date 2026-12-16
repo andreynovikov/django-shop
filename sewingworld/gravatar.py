@@ -26,13 +26,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 import hashlib
 
 from django.utils.http import urlencode
-from django import template
 
 
-register = template.Library()
-
-
-@register.simple_tag()
 def get_gravatar_url(user, size, rating='g', default=None):
     url = "https://www.gravatar.com/avatar/"
     hash = hashlib.md5(user.email.strip().lower().encode('utf-8')).hexdigest()

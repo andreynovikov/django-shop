@@ -10,7 +10,7 @@ from rest_framework.exceptions import Throttled
 from drf_spectacular.extensions import OpenApiSerializerExtension
 from drf_spectacular.utils import Direction
 
-from sewingworld.templatetags.gravatar import get_gravatar_url
+from sewingworld.gravatar import get_gravatar_url
 from sewingworld.throttles import PasswordFailureHourlyThrottle, PasswordFailureDailyThrottle
 
 from shop.models import ShopUser, ShopUserManager, LoginCode, Bonus

@@ -23,7 +23,7 @@ from integrations.unisender import Unisender
 
 from sewingworld.models import SiteProfile
 from sewingworld.sms import send_sms
-from sewingworld.templatetags.rupluralize import rupluralize
+from sewingworld.rupluralize import rupluralize
 
 from shop import email_confirmation
 from shop.models import ShopUser, Basket, Order
