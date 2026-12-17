@@ -54,7 +54,7 @@ def usable_email(email):
     The address as other services take it, without the spaces around it; '' when it is no address. They refuse the
     whole request over a malformed one, and accounts of the old storefront keep such addresses, which orders copy.
     """
-    email = email.strip()
+    email = (email or '').strip()
     return email if validate_email(email) else ''
 
 
