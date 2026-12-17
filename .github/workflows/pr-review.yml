@@ -65,7 +65,7 @@ jobs:
           GEMINI_CLI_TRUST_WORKSPACE: 'true'
         with:
           gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
-          gemini_model: gemini-3.5-flash-lite
+          gemini_model: gemini-4-neon
           settings: |
             {
               "model": {
@@ -99,6 +99,28 @@ jobs:
             - Do not summarize or describe the changes, and do not comment on what is done well.
             - If there are no findings, the review is the single line `No findings.`
             - End your response with a final line containing exactly `VERDICT: BLOCK` if there is at least one Critical finding, or `VERDICT: PASS` otherwise.
+
+      # The CLI's JSON output, which run-gemini-cli keeps in gemini-artifacts/, counts the tokens of each model used.
+      # prompt is all input, cached included; the output billed is candidates and thoughts.
+      - name: Report token use
+        if: always() && steps.api-key.outputs.present == 'true'
+        continue-on-error: true
+        run: |
+          python3 -c '
+          import json, pathlib
+          path = pathlib.Path("gemini-artifacts/stdout.log")
+          try:
+              models = json.loads(path.read_text(encoding="utf-8"))["stats"]["models"]
+              for name, metrics in models.items():
+                  tokens, requests = metrics["tokens"], metrics["api"]["totalRequests"]
+                  prompt, cached = tokens["prompt"], tokens["cached"]
+                  thoughts = tokens["thoughts"]
+                  output = tokens["candidates"] + thoughts
+                  print(f"::notice::{name}: {requests} requests, {prompt:,} input tokens ({cached:,} cached), "
+                        f"{output:,} output tokens ({thoughts:,} thinking)")
+          except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+              print(f"::warning::No token counts in {path}: {e!r}")
+          '
 
       - name: Post review to pull request
         if: steps.api-key.outputs.present == 'true'
