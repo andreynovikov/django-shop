@@ -101,9 +101,10 @@ jobs:
             - End your response with a final line containing exactly `VERDICT: BLOCK` if there is at least one Critical finding, or `VERDICT: PASS` otherwise.
 
       # The CLI's JSON output, which run-gemini-cli keeps in gemini-artifacts/, counts the tokens of each model used.
-      # prompt is all input, cached included; the output billed is candidates and thoughts.
+      # prompt is all input, cached included; the output billed is candidates and thoughts. A failed review spent
+      # tokens too; one that didn't run, or was cancelled, has no output.
       - name: Report token use
-        if: always() && steps.api-key.outputs.present == 'true'
+        if: always() && (steps.gemini.outcome == 'success' || steps.gemini.outcome == 'failure')
         continue-on-error: true
         run: |
           python3 -c '
