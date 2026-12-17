@@ -13,7 +13,8 @@ from django.http import HttpResponse, HttpResponseNotAllowed, HttpResponseRedire
 from django.template.loader import get_template
 from django.template.response import TemplateResponse
 from django.conf import settings
-from django.db.models import QuerySet
+from django.db.models import Q, QuerySet
+from django.db.models.constants import LOOKUP_SEP
 from django.shortcuts import get_object_or_404, render
 from django.urls import path, re_path, register_converter, reverse
 from django.urls.converters import StringConverter
@@ -21,6 +22,7 @@ from django.utils import timezone
 from django.utils.formats import date_format, number_format
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
+from django.utils.text import smart_split, unescape_string_literal
 
 from daterangefilter.filters import FutureDateRangeFilter, PastDateRangeFilter
 from more_admin_filters import ChoicesDropdownFilter, RelatedDropdownFilter
@@ -388,6 +390,27 @@ class OrderAdmin(admin.ModelAdmin):
         if lookup == 'item__product__pk':
             return True
         return super().lookup_allowed(lookup, value, request)
+
+    def get_search_results(self, request, queryset, search_term):
+        """
+        Django's search: every word of the term in one of search_fields (all of them icontains, none with a prefix).
+        Django looks in all of them in one query, over the orders joined with their users and items, which no index
+        serves, so a search of all the orders read the three tables whole. Here the orders a word finds are the union
+        of one query per relation, of the orders, the users and the items, so that each can use its fields' trigram
+        indexes (migration 0308), or start from the list's filters when they leave few orders, as the default of the
+        orders in work does. The union repeats no order.
+        """
+        lookups = {}  # relation: its fields' lookups
+        for field in self.get_search_fields(request):
+            lookups.setdefault(field.rpartition(LOOKUP_SEP)[0], []).append(f'{field}__icontains')
+        filtered = queryset.order_by()
+        for bit in smart_split(search_term):
+            if bit.startswith(('"', "'")) and bit[0] == bit[-1]:
+                bit = unescape_string_literal(bit)
+            found = [filtered.filter(Q.create([(lookup, bit) for lookup in group], connector=Q.OR)).values('pk')
+                     for group in lookups.values()]
+            queryset = queryset.filter(pk__in=found[0].union(*found[1:]))
+        return queryset, False
 
     def get_queryset(self, request):
         # the items make the total of the list and the documents of the actions; each one's order is the one prefetched

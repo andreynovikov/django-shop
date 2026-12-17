@@ -14,7 +14,7 @@ from xml.etree import ElementTree
 
 import openpyxl
 
-from django.contrib.admin import helpers
+from django.contrib.admin import ModelAdmin, helpers
 from django.contrib.auth.models import Group, Permission
 from django.contrib.admin.sites import site as admin_site
 from django.contrib.messages.storage.fallback import FallbackStorage
@@ -598,6 +598,46 @@ class ListTests(Base):
         self.assertIn('&lt;script&gt;alert(1)&lt;/script&gt;', html)
         self.assertIn('&quot;Доставка&quot; &lt;b&gt;', html)
         self.assertNotIn('<script>alert(1)', html)
+
+
+class SearchTests(Base):
+    """ The list's search, which looks in each relation apart and finds what Django's own search of search_fields does """
+
+    def setUp(self):
+        super().setUp()
+        other = ShopUser.objects.create(phone='+79161112233', name='Анна Смирнова', email='anna@example.com', postcode='190000')
+        self.by_name = self.order(name='Иван Петров', city='Москва')
+        self.by_user = self.order(user=other, city='Санкт-Петербург')
+        self.by_serial = self.order((self.machine, 1), (self.needles, 1))
+        self.by_serial.items.update(serial_number='SN-12345')  # both items, the order is found once
+        self.done = self.order(name='Иван Сидоров', status=Order.STATUS_DONE)
+
+    def found(self, term, **query):
+        changelist = self.admin.get_changelist_instance(self.request(query={'q': term, **query}))
+        return sorted(changelist.queryset.values_list('pk', flat=True))
+
+    def test_orders_are_found_by_their_fields_their_users_and_their_items(self):
+        self.assertEqual(self.found('Смирнова'), [self.by_user.pk])
+        self.assertEqual(self.found('sn-123'), [self.by_serial.pk])
+        # every word, each in any relation
+        self.assertEqual(self.found('Петербург ANNA@'), [self.by_user.pk])
+        self.assertEqual(self.found('Петербург Иван'), [])
+        self.assertEqual(self.found('"Иван Петров"'), [self.by_name.pk])
+
+    def test_the_lists_filters_apply(self):
+        self.assertEqual(self.found('Иван'), [self.by_name.pk])  # the orders in work by default
+        self.assertEqual(self.found('Иван', status='all'), sorted([self.by_name.pk, self.done.pk]))
+        self.assertEqual(self.found('Иван', status=Order.STATUS_DONE), [self.done.pk])
+
+    def test_the_same_orders_as_djangos_search(self):
+        terms = ['Иван', 'Иван Москва', 'Смирнова', 'anna@', '1900', 'SN-123 Janome', '"Иван Петров"', 'Петербург Анна',
+                 str(self.by_name.pk), '+7916', 'нет такого', '%', '_', "'Иван'"]
+        for query in ({}, {'status': 'all'}):
+            for term in terms:
+                with self.subTest(term=term, query=query):
+                    with mock.patch.object(type(self.admin), 'get_search_results', ModelAdmin.get_search_results):
+                        expected = self.found(term, **query)
+                    self.assertEqual(self.found(term, **query), expected)
 
 
 class PermissionTests(Base):
