@@ -123,6 +123,41 @@ jobs:
               print(f"::warning::No token counts in {path}: {e!r}")
           '
 
+      # A failed review says so on the pull request, which would otherwise show only the failed check. Google's error is
+      # posted without the API key, in case it quotes it: GitHub masks secrets only in the logs.
+      - name: Report a failed review
+        if: failure() && steps.gemini.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GEMINI_ERROR: ${{ steps.gemini.outputs.error }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          BODY_FILE: ${{ runner.temp }}/failed.md
+        run: |
+          python3 -c '
+          import json, os, pathlib, re
+          error = os.environ.get("GEMINI_ERROR", "").strip()
+          try:
+              parsed = json.loads(error)
+          except ValueError:
+              parsed = None
+          if isinstance(parsed, dict) and parsed.get("message"):
+              error = str(parsed["message"])
+          else:  # the end of the CLI output, where its error is
+              error = "\n".join(error.splitlines()[-20:])
+          key = os.environ.get("GEMINI_API_KEY", "")
+          if key:
+              error = error.replace(key, "***")
+          error = error[-2000:] or "(no error output)"
+          fence = "`" * max([3] + [len(run) + 1 for run in re.findall(r"`+", error)])
+          run = "{GITHUB_SERVER_URL}/{GITHUB_REPOSITORY}/actions/runs/{GITHUB_RUN_ID}".format(**os.environ)
+          body = (f"**The review failed**, so this push has no review: the Gemini CLI stopped with an error. Once the "
+                  f"cause is fixed (credits or billing, say), re-run the failed job or push again.\n\n"
+                  f"{fence}\n{error}\n{fence}\n\n[The run]({run})\n")
+          pathlib.Path(os.environ["BODY_FILE"]).write_text(body, encoding="utf-8")
+          '
+          gh pr review "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --comment --body-file "$BODY_FILE"
+
       - name: Post review to pull request
         if: steps.api-key.outputs.present == 'true'
         env:
@@ -197,6 +232,8 @@ jobs:
           echo "**Verdict:** $verdict" >> "$GITHUB_STEP_SUMMARY"
           case "$verdict" in
             EMPTY)
+              gh pr review "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --comment --body \
+                "**The review failed**, so this push has no review: Gemini returned nothing. Re-run the failed job or push again."
               echo "::error::Gemini code review produced no output."
               exit 1 ;;
             BLOCK)
