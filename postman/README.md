@@ -29,10 +29,25 @@ marks is gone. Add the parameter to `PATH_VARIABLES`, or update the lists, then:
    through the API.
 3. In the new collection, paste `prerequest.js` and `test.js` into the *Pre-request* and *Post-response* scripts,
    and copy the variables from the old collection: they hold IDs of production objects.
-4. Delete the old collection.
+4. Delete the old collection, and the spec if the import added one to the workspace: `postman workspace pull`
+   refuses a workspace that holds two specs of one name.
 
 `NOT_ALLOWED` in `test.js` is the same list as `NOT_ALLOWED` in the command; `tests/test_postman_spec.py` checks
 that they match.
+
+## Changing the collection in place
+
+A small change, such as a renamed endpoint, can be made in the cloud collection with the Postman CLI instead.
+`postman collection get <collection id>` prints the collection as JSON after a summary table, and
+`postman collection request|folder|example update` or `rm`, given `--collection <collection id> -w <workspace id>`
+and a note with `-m`, change one item. Its limits:
+
+- An update of a request's URL or body takes about a minute, and the CLI may answer `ESOCKETTIMEDOUT` though it was
+  saved: read the item back with `get` before trying again.
+- A body given with `-d` replaces the old one without the schema that the import gave it. A generated example is
+  better left as it is than stripped of its schema.
+- The CLI doesn't change the collection's own scripts and variables, or the value of a path variable. Edit those in
+  the app; that includes pasting `prerequest.js` or `test.js` again when they change.
 
 ## Running it
 
