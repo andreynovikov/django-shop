@@ -186,7 +186,7 @@ export class FakeBackend {
 
   private users: FakeUser[] = []
   private sessionUserId: number | null = null
-  private basket: { id: number, items: { id: number, product: FakeProduct, quantity: number }[], utm_source: string } | null = null
+  private basket: { id: number, items: { id: number, product: FakeProduct, quantity: number }[] } | null = null
   private favorites = new Map<number, number[]>()
   // an anonymous visitor's favorites, which signing in adds to the account's, see sign_in()
   private sessionFavorites: number[] = []
@@ -376,7 +376,6 @@ export class FakeBackend {
     this.basket = {
       id: this.nextId.basket++,
       items: items.map(({ product, quantity = 1 }) => ({ id: this.nextId.item++, product: toBasketProduct(product), quantity })),
-      utm_source: '',
     }
     return this.basket.id
   }
@@ -386,10 +385,6 @@ export class FakeBackend {
     const sign = `${id}:signature`
     this.signedBaskets.set(sign, id)
     return sign
-  }
-
-  get basketUtmSource() {
-    return this.basket?.utm_source
   }
 
   get basketItems() {
@@ -760,7 +755,7 @@ export class FakeBackend {
     if (method === 'GET' && id === undefined)
       return ok(this.basket ? [this.basketJson()] : [])
     if (method === 'POST' && id === undefined) {
-      this.basket ??= { id: this.nextId.basket++, items: [], utm_source: '' }
+      this.basket ??= { id: this.nextId.basket++, items: [] }
       return { status: 201, body: this.basketJson() }
     }
     if (method === 'POST' && id === 'restore')
@@ -822,7 +817,7 @@ export class FakeBackend {
         items.push({ id: this.nextId.item++, product, quantity: this.wholePacks(product, quantity) })
     }
     if (items.length > 0)
-      this.basket = { id: this.nextId.basket++, items, utm_source: String(body.utm_source ?? '').replaceAll(/\W/g, '_').slice(0, 20) }
+      this.basket = { id: this.nextId.basket++, items }
     return noContent()
   }
 
@@ -1120,7 +1115,6 @@ export class FakeBackend {
       total: items.reduce((total, item) => total + item.price, 0),
       quantity: items.reduce((quantity, item) => quantity + item.quantity, 0),
       phone: '',
-      utm_source: this.basket!.utm_source,
     }
   }
 

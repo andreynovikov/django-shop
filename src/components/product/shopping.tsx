@@ -36,7 +36,6 @@ export default function ProductShopping({ product }: { product: Product }) {
   }
 
   const handleCartClick = () => {
-    // TODO: {% if utm_source %}?utm_source={{ utm_source }}{% endif %}
     addItem(product, quantity)
   }
 

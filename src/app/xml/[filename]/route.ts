@@ -5,7 +5,7 @@ import sanitizeHtml from 'sanitize-html'
 
 import { flattenCategoryTree, getCategoryDescendants } from '@/lib/categories'
 import { HttpError, loadCategories, loadCurrentSite, loadFeedProducts } from '@/lib/queries'
-import { retriveIntegrationByUtm, retriveIntegrationProducts } from '@/lib/queries'
+import { retriveIntegrationByCode, retriveIntegrationProducts } from '@/lib/queries'
 import { CategoryTree, CategoryTreeItem, Integration, IntegrationProduct } from '@/lib/types'
 
 export const revalidate = 3600
@@ -17,7 +17,7 @@ const globalXmls = [
   'products',
   'search',
 ]
-// A feed's file: an integration's utm_source, at most 20 characters in the backend, or a name above, then .xml. Other
+// A feed's file: an integration's code, at most 20 characters in the backend, or a name above, then .xml. Other
 // names are answered at once, before any request to the backend.
 const feedFilename = /^([\w-]{1,20})\.xml$/
 // An integration's output_template, the name of a file in templates/xml
@@ -62,18 +62,18 @@ function topCategoryMap(categories: CategoryTree) {
 // or 500 response would be cached in place of the feed until revalidate runs out.
 export async function GET(request: Request, { params }: RouteContext<'/xml/[filename]'>) {
   const { filename } = await params
-  const utm = feedFilename.exec(filename)?.[1]
-  if (!utm)
+  const code = feedFilename.exec(filename)?.[1]
+  if (!code)
     return notFound()
 
   let integration: Integration | undefined
   let products: IntegrationProduct[]
-  let template = utm
+  let template = code
 
   const site = await loadCurrentSite()
-  // Custom feed names are integration UTM sources. Django selects the template for each one.
-  if (!globalXmls.includes(utm)) {
-    integration = await retriveIntegrationByUtm(utm).catch(error => {
+  // Custom feed names are integration codes. Django selects the template for each one.
+  if (!globalXmls.includes(code)) {
+    integration = await retriveIntegrationByCode(code).catch(error => {
       if (error instanceof HttpError && error.status === 404)
         return undefined
       throw error
@@ -120,7 +120,7 @@ export async function GET(request: Request, { params }: RouteContext<'/xml/[file
   }
 
   const data = {
-    utm_source: utm,
+    utm_source: code,  // of the feed's product links, which name the integration
     site,
     integration,
     categories,

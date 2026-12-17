@@ -19,7 +19,6 @@ test('restore link fills the basket and opens the cart', async ({ page, request,
   await expect(cartItem(page, first).getByRole('spinbutton')).toHaveValue('2')
   await expect(cartItem(page, second).getByRole('spinbutton')).toHaveValue('1')
   expect(backend.basketItems).toEqual([{ product: first.id, quantity: 2 }, { product: second.id, quantity: 1 }])
-  expect(backend.basketUtmSource).toBe('email')
 })
 
 test('restore link leaves the basket the visitor has', async ({ page, request, backend }) => {
