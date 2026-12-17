@@ -59,6 +59,7 @@ export async function updateProductReview(id: number, reviewId: number, formData
   })
 }
 
-export async function loadPromoReviews() {
-  return await apiFetch<ProductReviewList>("reviews/?model=shop.product&user=1&site=10&page_size=10", tagged(cacheTags.reviews))
+// The product reviews that a user wrote on a site, which a storefront's home page may show
+export async function loadPromoReviews(user: number, site: number) {
+  return await apiFetch<ProductReviewList>(`reviews/?model=shop.product&user=${user}&site=${site}&page_size=10`, tagged(cacheTags.reviews))
 }

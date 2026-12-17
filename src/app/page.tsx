@@ -6,6 +6,7 @@ import NewsCarousel from '@/components/home/news-carousel'
 import ReviewsCarousel from '@/components/home/reviews-carousel'
 
 import { loadPromoReviews, loadNews } from '@/lib/queries'
+import { storefront } from '@/storefront'
 
 // Catches the changes that revalidation by cache tags misses (lib/queries/cache-tags.ts)
 export const revalidate = 3600
@@ -17,7 +18,7 @@ const bannerTitleLinkClass = 'text-dark hover:no-underline'
 const sectionClass = 'container py-12 sm:py-24'
 
 export default async function IndexPage() {
-  const [news, reviews] = await Promise.all([loadNews(), loadPromoReviews()])
+  const [news, reviews] = await Promise.all([loadNews(), loadPromoReviews(storefront.promoReviews.user, storefront.promoReviews.site)])
 
   return (
     <ParallaxProvider>
