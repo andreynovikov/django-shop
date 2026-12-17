@@ -47,12 +47,6 @@ LOGGING = {
             'filename': os.path.join(LOG_DIR, 'kassa.log'),
             'formatter': 'verbose',
         },
-        'sber_file': {
-            'level': 'DEBUG',
-            'class': 'logging.handlers.WatchedFileHandler',
-            'filename': os.path.join(LOG_DIR, 'sber.log'),
-            'formatter': 'verbose',
-        },
         'ozon_file': {
             'level': 'DEBUG',
             'class': 'logging.handlers.WatchedFileHandler',
@@ -63,12 +57,6 @@ LOGGING = {
             'level': 'DEBUG',
             'class': 'logging.handlers.WatchedFileHandler',
             'filename': os.path.join(LOG_DIR, 'wb.log'),
-            'formatter': 'verbose',
-        },
-        'rarus_file': {
-            'level': 'DEBUG',
-            'class': 'logging.handlers.WatchedFileHandler',
-            'filename': os.path.join(LOG_DIR, 'rarus.log'),
             'formatter': 'verbose',
         },
         'api_keyless_file': {
@@ -122,11 +110,6 @@ LOGGING = {
             'level': 'DEBUG',
             'propagate': False,
         },
-        'sber': {
-            'handlers': ['sber_file'],
-            'level': 'DEBUG',
-            'propagate': False,
-        },
         'ozon': {
             'handlers': ['ozon_file'],
             'level': 'DEBUG',
@@ -134,11 +117,6 @@ LOGGING = {
         },
         'wb': {
             'handlers': ['wb_file'],
-            'level': 'DEBUG',
-            'propagate': False,
-        },
-        'rarus': {
-            'handlers': ['rarus_file'],
             'level': 'DEBUG',
             'propagate': False,
         },

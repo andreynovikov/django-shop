@@ -10,8 +10,6 @@ from django.conf import settings
 from django.test import SimpleTestCase
 
 PACKAGES = ('blog', 'forum', 'integrations', 'sewingworld', 'shop')
-# Sber's calls wait for the business decision on Sber, and rarus, never installed, for the one on the bonus program
-EXCLUDED = ('integrations/sber/', 'integrations/rarus/')
 CONNECTIONS = {'urlopen', 'HTTPConnection', 'HTTPSConnection'}
 REQUESTS = {'get', 'post', 'put', 'patch', 'delete', 'head', 'request'}
 
@@ -37,7 +35,7 @@ class OutboundTimeoutTests(SimpleTestCase):
         for package in PACKAGES:
             for path in sorted((base / package).rglob('*.py')):
                 relative = path.relative_to(base).as_posix()
-                if '/migrations/' in relative or relative.startswith(EXCLUDED):
+                if '/migrations/' in relative:
                     continue
                 for call in outbound_calls(ast.parse(path.read_text(), relative)):
                     found += 1

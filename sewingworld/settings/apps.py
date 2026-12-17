@@ -35,7 +35,6 @@ INSTALLED_APPS = (
     'django_tagulous',
     'shop',
     'integrations.ym',
-    'integrations.sber',
     'integrations.ozon',
     'integrations.wb',
     'integrations.yookassa',

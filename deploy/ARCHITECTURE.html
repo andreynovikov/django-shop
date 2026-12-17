@@ -189,7 +189,7 @@ details live in the documents listed in <a href="#docs">Where to read more</a>, 
   <text class="s" x="935" y="252">Telegram channels</text>
   <text class="s" x="935" y="272">Yandex Disk (1C export)</text>
   <text class="s" x="935" y="292">Ozon, Yandex Market,</text>
-  <text class="s" x="935" y="309">Wildberries, Sber Megamarket</text>
+  <text class="s" x="935" y="309">Wildberries</text>
   <text class="s" x="935" y="333">ModulPOS, Unisender,</text>
   <text class="s" x="935" y="350">Yandex Metrika, CBR rates</text>
 
@@ -290,8 +290,8 @@ falls back to the default site and refuses writes that carry no token.</p>
     Celery tasks into <code>shop/tasks/</code>. Also the storefront revalidation (<code>revalidation.py</code>), order
     locking and the signals.</td></tr>
   <tr><td><code>integrations/</code></td><td>Marketplaces and payment: <code>ozon</code>, <code>ym</code> (Yandex
-    Market), <code>wb</code> (Wildberries), <code>sber</code> (Sber Megamarket), <code>yookassa</code> (online
-    payment). Their callbacks are under <code>/integrations/&lt;app&gt;/</code>.</td></tr>
+    Market), <code>wb</code> (Wildberries), <code>yookassa</code> (online payment).
+    Their callbacks are under <code>/integrations/&lt;app&gt;/</code>.</td></tr>
   <tr><td><code>blog/</code>, <code>forum/</code></td><td>Content. The forum is read-only over legacy tables.</td></tr>
   <tr><td><code>deploy/</code></td><td>Server documentation, the Ansible playbook and roles (nginx, units, scripts), the
     backup host's scripts.</td></tr>
@@ -432,7 +432,7 @@ availability a visitor sees changes. The 1C import sends one batch, never produc
   <text class="t h" x="315" y="170">Payment webhook</text><text class="s" x="315" y="190">/integrations/yookassa/</text>
 
   <rect class="x" x="10" y="250" width="170" height="70" rx="8"/>
-  <text class="t h" x="95" y="280">Marketplaces</text><text class="s" x="95" y="300">Ozon, YM, WB, Sber MM</text>
+  <text class="t h" x="95" y="280">Marketplaces</text><text class="s" x="95" y="300">Ozon, YM, WB</text>
   <rect class="b" x="220" y="250" width="190" height="70" rx="8"/>
   <text class="t h" x="315" y="280">Celery: polling and</text><text class="s" x="315" y="300">push notifications</text>
 
@@ -496,7 +496,7 @@ and its import from 1C are retired, though some code remains.</figcaption>
 <h3>Marketplaces</h3>
 <p>Each sales channel is an <code>Integration</code> in the admin: which site it belongs to, which products it sells
 (with its own prices), its API credentials and settings. Product feeds go out as XML (see the storefronts). Orders and
-their statuses come in through the marketplace APIs, polled by Celery beat and, for Ozon, Yandex Market and Sber Megamarket, pushed to
+their statuses come in through the marketplace APIs, polled by Celery beat and, for Ozon and Yandex Market, pushed to
 <code>/integrations/…</code> callbacks. Every marketplace exchange records its outcome as a health check, so a channel
 that stops working is raised (see <a href="#ops">monitoring</a>). <code>deploy/INTEGRATIONS.md</code> has the setup
 steps of the callbacks.</p>

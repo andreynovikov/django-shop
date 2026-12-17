@@ -176,7 +176,7 @@ class Order(models.Model):
     # as Idempotency-Key gets this order back instead of a second one, see OrderViewSet.create()
     basket_checkout_key = models.CharField(max_length=40, unique=True, null=True, blank=True, editable=False)
     integration = models.ForeignKey(Integration, verbose_name='интеграция', blank=True, null=True, on_delete=models.PROTECT)
-    # The integration's own number of the order: Ozon's posting number, Sber's shipment id, WB's and Yandex Market's order id
+    # The integration's own number of the order: Ozon's posting number, WB's and Yandex Market's order id
     integration_number = models.CharField('номер в интеграции', max_length=50, blank=True, db_index=True)
     payment = models.SmallIntegerField('оплата', choices=PAYMENT_CHOICES, default=PAYMENT_UNKNOWN)
     paid = models.BooleanField('оплачен', default=False)

@@ -27,20 +27,6 @@ UNISENDER_KEY = _get('UNISENDER_KEY')
 UNISENDER_PRODUCT_REVIEW_LIST = _int('UNISENDER_PRODUCT_REVIEW_LIST')
 UNISENDER_ABANDONED_BASKET_LIST = _int('UNISENDER_ABANDONED_BASKET_LIST')
 
-RARUS = {
-    'login': _get('RARUS_LOGIN'),
-    'password': _get('RARUS_PASSWORD'),
-}
-
-# The API of SberMegaMarket, and the basic auth of its notifications to us
-SBER_MARKET = {
-    'api': _get('SBER_MARKET_API'),
-    'token': _get('SBER_MARKET_TOKEN'),
-    'merchant_code': _get('SBER_MARKET_MERCHANT_CODE'),
-    'auth_user': _get('SBER_MARKET_AUTH_USER'),
-    'auth_password': _get('SBER_MARKET_AUTH_PASSWORD'),
-}
-
 # The bot that posts to the staff channel: its token from @BotFather, and the channel as its chat id (-100…) or @name.
 # The bot must be an administrator of the channel allowed to post. Unset, nothing is posted.
 TELEGRAM_BOT_TOKEN = _get('TELEGRAM_BOT_TOKEN')

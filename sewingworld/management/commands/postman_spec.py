@@ -88,8 +88,6 @@ SIDE_EFFECTS = {
     ('patch', '/reviews/{model}/{identifier}/{id}/'): 'changes a review.',
     ('delete', '/reviews/{model}/{identifier}/{id}/'): 'deletes a review.',
     ('post', '/integrations/yookassa/callback/'): 'YooKassa notification: fetches the payment from YooKassa and updates the order.',
-    ('post', '/integrations/sber/order/new'): 'SberMegaMarket notification: registers a marketplace order.',
-    ('post', '/integrations/sber/order/cancel'): 'SberMegaMarket notification: cancels marketplace order items.',
 }
 
 # Operations that always answer 405, so they need no guard. postman/test.js has the same list.
@@ -165,7 +163,7 @@ TAGS = [
     ('integrations', 'Sales channels and the products they export. Needs a token of a user with the model permission.'),
     ('schema', 'This OpenAPI schema, as production serves it. Needs a token.'),
     ('payments', 'YooKassa payments of an order. They use the session, not the token.'),
-    ('webhooks', 'Notifications that YooKassa and SberMegaMarket send. All of them have side effects.'),
+    ('webhooks', 'Notifications that YooKassa sends. They have side effects.'),
 ]
 
 DESCRIPTION = """\
@@ -245,21 +243,6 @@ def extra_paths():
             'responses': {'200': text('Accepted'), '400': text('Not a notification of YooKassa\'s'),
                           '403': text('YooKassa does not confirm the payment of the order')},
         }},
-        '/integrations/sber/order/new': {'post': {
-            'operationId': 'sber_order_new', 'tags': ['webhooks'],
-            'description': 'SberMegaMarket new order notification. Basic auth with the marketplace credentials of '
-                           '`SBER_MARKET_AUTH_USER` and `SBER_MARKET_AUTH_PASSWORD` in .env.',
-            'security': [{'sberAuth': []}],
-            'requestBody': {'content': {'application/json': {'schema': {'type': 'object'}}}},
-            'responses': {'200': text('Accepted'), '401': text('Wrong credentials')},
-        }},
-        '/integrations/sber/order/cancel': {'post': {
-            'operationId': 'sber_order_cancel', 'tags': ['webhooks'],
-            'description': 'SberMegaMarket order cancellation notification. Basic auth as for `integrations/sber/order/new`.',
-            'security': [{'sberAuth': []}],
-            'requestBody': {'content': {'application/json': {'schema': {'type': 'object'}}}},
-            'responses': {'200': text('Accepted'), '401': text('Wrong credentials')},
-        }},
     }
     for item in paths.values():
         item['servers'] = STOREFRONT_SERVERS
@@ -280,7 +263,6 @@ def postman_spec(schema):
     spec['info'] = {'title': 'Sewing World API', 'version': '0', 'description': DESCRIPTION}
     spec['servers'] = [{'url': PRODUCTION, 'description': 'Production'}]
     spec['tags'] = [{'name': name, 'description': description} for name, description in TAGS]
-    spec['components']['securitySchemes']['sberAuth'] = {'type': 'http', 'scheme': 'basic'}
     spec['paths'] = {**spec['paths'], **extra_paths()}
 
     known_tags = {name for name, _ in TAGS}

@@ -56,7 +56,6 @@ else:
         # Callbacks of the integrations
         path('integrations/ozon/', include('integrations.ozon.urls')),
         path('integrations/ym/', include('integrations.ym.urls')),
-        path('integrations/sber/', include('integrations.sber.urls')),
         path('integrations/grafana/', grafana.alert),
         path('integrations/grafana/watchdog/', grafana.watchdog),
         path('integrations/yookassa/', include('integrations.yookassa.urls')),
