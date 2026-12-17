@@ -95,8 +95,9 @@ jobs:
             Output requirements:
             - Output ONLY the final Markdown code review (no tool narration or preamble).
             - The review is posted to the pull request as it is, so GitHub renders its Markdown: do not wrap it in a code block.
-            - Group findings by severity (Critical, Important, Minor) with file paths and line references.
-            - If no significant issues are found, briefly summarize the changes and note that no blocking issues were found.
+            - List only the findings, grouped by severity (Critical, Important, Minor), each with its file path and line reference. Leave out a severity that has none.
+            - Do not summarize or describe the changes, and do not comment on what is done well.
+            - If there are no findings, the review is the single line `No findings.`
             - End your response with a final line containing exactly `VERDICT: BLOCK` if there is at least one Critical finding, or `VERDICT: PASS` otherwise.
 
       - name: Post review to pull request
@@ -161,7 +162,7 @@ jobs:
               cleaned = ("**Inconclusive:** the review ends without a verdict, so it may be cut short. "
                          "Push again or re-run the review.\n\n" + cleaned)
           elif not cleaned:  # a review comment needs a body
-              cleaned = "*(The review gives its verdict without a summary.)*"
+              cleaned = "*(The review gives only its verdict.)*"
           limit = 64000
           if len(cleaned) > limit:
               cleaned = cleaned[:limit] + "\n\n*(Review truncated to fit GitHub comment size limit.)*"

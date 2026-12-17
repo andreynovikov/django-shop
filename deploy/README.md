@@ -974,10 +974,11 @@ Migrations applied before a failed `migrate` stay. A service that fails after th
 see `journalctl -u uwsgi@prod` and the logs in `logs/`.
 
 To deploy from GitHub, open Actions → Backend deploy → Run workflow on `main`. It deploys the head of `main`, or the
-commit given, which must be on `main` and must have passed the Tests workflow. An earlier commit rolls back to it. A
-rollback leaves the database migrated: when the commits it leaves out have migrations, the run warns, and if the
-older code can't work with them, deploy the newer commit again, unapply them with `manage.py migrate <app>
-<migration>`, then roll back.
+commit given, which must be on `main` and must have passed the Tests workflow, or have the same tree as a commit that
+has. The merge of a pull request whose branch was up to date with `main` has the tree of the branch's head, so it
+deploys right away, without waiting for its own Tests run. An earlier commit rolls back to it. A rollback leaves the
+database migrated: when the commits it leaves out have migrations, the run warns, and if the older code can't work
+with them, deploy the newer commit again, unapply them with `manage.py migrate <app> <migration>`, then roll back.
 
 On the server, `sudo deploy-backend` deploys the head of `main`, and `sudo deploy-backend <commit>` another commit.
 The deploy runs as the unit `deploy-backend.service`: a dropped connection or Ctrl-C stops only its output, and a

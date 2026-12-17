@@ -1,10 +1,11 @@
 name: Backend deploy
 
 # "Run workflow" deploys a commit of main to production, the head of main unless another commit is given, which also
-# rolls back. The commit must have passed the Tests workflow. The server's deploy-backend (the Ansible role's
-# templates/deploy-backend.j2) checks it out, keeping the emergency amendments made on the server, installs the
-# packages, migrates, collects the static files and restarts the services. See "Backend deployment" in
-# deploy/README.md.
+# rolls back. The commit must have passed the Tests workflow, or a commit with the same tree must have: a merge of a
+# pull request whose branch was up to date with main has the tree of the branch's head, so it deploys without waiting
+# for its own Tests run. The server's deploy-backend (the Ansible role's templates/deploy-backend.j2) checks it out,
+# keeping the emergency amendments made on the server, installs the packages, migrates, collects the static files and
+# restarts the services. See "Backend deployment" in deploy/README.md.
 on:
   workflow_dispatch:
     inputs:
@@ -43,7 +44,9 @@ jobs:
           case $COMMIT in
             *[!0-9a-f]*) echo "::error::Not a commit hash: $COMMIT"; exit 1 ;;
           esac
-          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/${COMMIT:-$GITHUB_SHA}" --jq .sha)
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/${COMMIT:-$GITHUB_SHA}" --jq '.sha + " " + .commit.tree.sha')
+          sha=${commit% *}
+          tree=${commit#* }
           # main is the same as the commit, or ahead of it
           status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$sha...main" --jq .status)
           case $status in
@@ -54,8 +57,16 @@ jobs:
           passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/tests.yml/runs?head_sha=$sha&per_page=100" \
             --jq '[.workflow_runs[] | select(.conclusion == "success")] | length')
           if [ "$passed" -eq 0 ]; then
-            echo "::error::Tests haven't passed for $sha, see the Tests workflow"
-            exit 1
+            # A commit with the same tree was tested on the same files. Only the latest runs are searched: an older
+            # commit of main has a run of its own. A run without a head commit has a null tree, which matches none.
+            tested=$(TREE=$tree gh api "repos/$GITHUB_REPOSITORY/actions/workflows/tests.yml/runs?per_page=100" \
+              --jq '[.workflow_runs[] | select(.conclusion == "success" and .head_commit.tree_id == env.TREE)]
+                | .[0].head_sha // empty')
+            if [ -z "$tested" ]; then
+              echo "::error::Tests haven't passed for $sha or a commit with the same tree, see the Tests workflow"
+              exit 1
+            fi
+            echo "::notice::Tests passed for $tested, which has the same tree as $sha"
           fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
