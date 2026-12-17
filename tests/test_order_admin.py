@@ -364,7 +364,7 @@ class ShippingTests(Base):
         self.admin.save_related(self.request({}), form, [items, box_forms], True)
 
     def marketplace_order(self):
-        integration = Integration.objects.create(name='Маркет', utm_source='market', source_site=self.site,
+        integration = Integration.objects.create(name='Маркет', code='market', source_site=self.site,
                                                  target_site=self.site, uses_api=True)
         return self.order(integration=integration)
 
@@ -536,7 +536,7 @@ class ListTests(Base):
         SiteProfile.objects.update_or_create(site=self.site, defaults={'order_prefix': 'SW'})
         self.manager = Manager.objects.create(name='Менеджер', color='#ba2121')
         self.courier = Courier.objects.create(name='Курьер')
-        self.integration = Integration.objects.create(name='Маркет', utm_source='market', source_site=self.site,
+        self.integration = Integration.objects.create(name='Маркет', code='market', source_site=self.site,
                                                       target_site=self.site, uses_api=True)
 
     def changelist(self):
@@ -555,7 +555,7 @@ class ListTests(Base):
         self.assertEqual(count_queries(self.changelist), few)
 
     def test_title_takes_the_integration_prefix_before_the_site_prefix(self):
-        other = Integration.objects.create(name='Другая', utm_source='other', source_site=self.site, target_site=self.site,
+        other = Integration.objects.create(name='Другая', code='other', source_site=self.site, target_site=self.site,
                                            order_prefix='ДР')
         own = self.order(integration=other)
         plain = self.order(integration=self.integration)  # no prefix of its own
@@ -570,7 +570,7 @@ class ListTests(Base):
         self.assertIn(f'>{plain.pk}</b>', html)
 
     def test_express_orders_are_marked_until_complete_or_canceled(self):
-        taxi = Integration.objects.create(name='Такси', utm_source='taxi', source_site=self.site, target_site=self.site,
+        taxi = Integration.objects.create(name='Такси', code='taxi', source_site=self.site, target_site=self.site,
                                           uses_api=True, settings={'is_taxi': True})
         marked = [self.order(delivery=Order.DELIVERY_EXPRESS), self.order(integration=taxi),
                   self.order(delivery=Order.DELIVERY_EXPRESS, status=Order.STATUS_SENT)]
@@ -925,7 +925,7 @@ class IntegrationNumberTests(Base):
         Contractor.objects.filter(pk=self.seller.pk).update(is_seller=True)  # else the form can't show it
         mock.patch('sewingworld.notifications.publish').start()
         self.addCleanup(mock.patch.stopall)
-        self.market = Integration.objects.create(name='Маркет', utm_source='market', source_site=self.site,
+        self.market = Integration.objects.create(name='Маркет', code='market', source_site=self.site,
                                                  target_site=self.site, uses_api=True, admin_user_fields=['name'])
 
     def open(self, order):
@@ -956,9 +956,9 @@ class IntegrationNumberTests(Base):
         self.assertEqual((order.integration_number, order.delivery_tracking_number), ('790', 'TRACK1'))
 
     def test_a_number_the_integration_has_is_refused(self):
-        other = Integration.objects.create(name='Другая', utm_source='other', source_site=self.site, target_site=self.site)
+        other = Integration.objects.create(name='Другая', code='other', source_site=self.site, target_site=self.site)
         for integration in (self.market, other):  # the form of the other has no integration field
-            with self.subTest(integration=integration.utm_source):
+            with self.subTest(integration=integration.code):
                 taken = self.order(integration=integration, integration_number='789')
                 order = self.order(integration=integration, integration_number='790')
                 _, _, data = self.open(order)
@@ -980,9 +980,9 @@ class IntegrationNumberTests(Base):
         self.assertEqual(order.integration_number, '789')
 
     def test_empty_number_or_one_of_an_integration_without_an_api_is_not_locked(self):
-        other = Integration.objects.create(name='Другая', utm_source='other', source_site=self.site, target_site=self.site)
+        other = Integration.objects.create(name='Другая', code='other', source_site=self.site, target_site=self.site)
         for order in (self.order(integration=self.market), self.order(integration=other, integration_number='789')):
-            with self.subTest(integration=order.integration.utm_source):
+            with self.subTest(integration=order.integration.code):
                 html, inputs, _ = self.open(order)
                 number, after = inputs['integration_number']
                 self.assertNotIn('readonly', number)
@@ -1020,16 +1020,16 @@ class StaffIntegrationTests(Base):
         self.addCleanup(mock.patch.stopall)
         self.ozon_site = Site.objects.create(domain='ozon-fbo', name='Ozon FBO')
         self.service = ShopUser.objects.create(phone='0002', name='Ozon')  # the marketplace's service user
-        self.ozon = Integration.objects.create(name='Ozon FBO', utm_source='ozon_fbo', source_site=self.ozon_site, target_site=self.site,
+        self.ozon = Integration.objects.create(name='Ozon FBO', code='ozon_fbo', source_site=self.ozon_site, target_site=self.site,
                                                enabled=True, manual_orders=True, uses_fbo=True, seller=self.seller, buyer=self.buyer,
                                                user=self.service)
         self.wb_site = Site.objects.create(domain='wb-fbo', name='WB FBO')
-        self.wb = Integration.objects.create(name='WB FBO', utm_source='wb_fbo', source_site=self.wb_site, target_site=self.site,
+        self.wb = Integration.objects.create(name='WB FBO', code='wb_fbo', source_site=self.wb_site, target_site=self.site,
                                              enabled=True, manual_orders=True, uses_fbo=True)
         # none of these takes staff's orders
-        Integration.objects.create(name='Выключена', utm_source='off', source_site=self.site, target_site=self.site, manual_orders=True)
-        Integration.objects.create(name='Фид', utm_source='feed', source_site=self.site, target_site=self.site, enabled=True)
-        Integration.objects.create(name='Маркет', utm_source='market', source_site=self.site, target_site=self.site, enabled=True,
+        Integration.objects.create(name='Выключена', code='off', source_site=self.site, target_site=self.site, manual_orders=True)
+        Integration.objects.create(name='Фид', code='feed', source_site=self.site, target_site=self.site, enabled=True)
+        Integration.objects.create(name='Маркет', code='market', source_site=self.site, target_site=self.site, enabled=True,
                                    uses_api=True)
         self.add_url = reverse('admin:shop_order_add')
 
@@ -1124,7 +1124,7 @@ class StaffIntegrationTests(Base):
                 self.assertEqual(order.items.count(), 2)
 
     def test_an_integration_with_an_api_takes_no_staff_orders(self):
-        both = Integration(name='Оба', utm_source='both', source_site=self.site, target_site=self.site, uses_api=True, manual_orders=True)
+        both = Integration(name='Оба', code='both', source_site=self.site, target_site=self.site, uses_api=True, manual_orders=True)
         with self.assertRaisesMessage(ValidationError, 'Заказы интеграции, использующей API, персонал не вносит.'):
             both.validate_constraints()
         with transaction.atomic(), self.assertRaises(IntegrityError):

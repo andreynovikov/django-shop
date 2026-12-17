@@ -27,7 +27,7 @@ class ExchangeSetup:
         SiteProfile.objects.create(site=site)
         self.user = ShopUser.objects.create(phone='0003')
         self.integration = Integration.objects.create(
-            name='Wildberries', utm_source='wb', source_site=site,
+            name='Wildberries', code='wb', source_site=site,
             target_site=Site.objects.get_current(), uses_api=True, enabled=True, user=self.user,
         )
         self.product = add_product(1, article='machine')
@@ -56,7 +56,7 @@ class RegistrationTests(ExchangeSetup, TestCase):
         self.assertEqual(self.orders().count(), 1)
 
     def test_the_database_refuses_a_number_the_integration_has(self):
-        other = Integration.objects.create(name='Ozon', utm_source='ozon', source_site=self.integration.source_site,
+        other = Integration.objects.create(name='Ozon', code='ozon', source_site=self.integration.source_site,
                                            target_site=self.integration.target_site, uses_api=True)
         user = ShopUser.objects.get(phone='0003')
 
@@ -75,7 +75,7 @@ class RegistrationTests(ExchangeSetup, TestCase):
 
     def test_the_order_is_the_integrations_users_and_none_is_placed_without_one(self):
         other_user = ShopUser.objects.create(phone='0004')
-        other = Integration.objects.create(name='WB 2', utm_source='wb2', source_site=self.integration.source_site,
+        other = Integration.objects.create(name='WB 2', code='wb2', source_site=self.integration.source_site,
                                            target_site=self.integration.target_site, uses_api=True, enabled=True, user=other_user)
         self.assertEqual(self.exchange.register(self.integration, 555, self.lines).user, self.user)
         self.assertEqual(self.exchange.register(other, 556, self.lines).user, other_user)
@@ -91,9 +91,9 @@ class RegistrationTests(ExchangeSetup, TestCase):
     def test_an_account_shared_by_integrations_of_the_api_only(self):
         """ Not by one on the marketplace's site whose orders staff add, whose numbers are theirs """
         exchange = OrderExchange('Wildberries', 'Wildberries', logger='wb', shared_accounts=True)
-        other = Integration.objects.create(name='WB 2', utm_source='wb2', source_site=self.integration.source_site,
+        other = Integration.objects.create(name='WB 2', code='wb2', source_site=self.integration.source_site,
                                            target_site=self.integration.target_site, uses_api=True)
-        Integration.objects.create(name='WB FBO', utm_source='wb_fbo', source_site=self.integration.source_site,
+        Integration.objects.create(name='WB FBO', code='wb_fbo', source_site=self.integration.source_site,
                                    target_site=self.integration.target_site, manual_orders=True, uses_fbo=True)
         self.assertEqual(set(exchange.scope(self.integration)), {self.integration, other})
 
@@ -110,8 +110,8 @@ class ServiceUserMigrationTests(TestCase):
         storefront = Site.objects.get_current()
         own = ShopUser.objects.create(phone='0005')
 
-        def integration(utm_source, domain, **fields):
-            return Integration.objects.create(name=utm_source, utm_source=utm_source, source_site=sites[domain], target_site=storefront,
+        def integration(code, domain, **fields):
+            return Integration.objects.create(name=code, code=code, source_site=sites[domain], target_site=storefront,
                                               **{'uses_api': True, **fields})
 
         expected = {
@@ -126,11 +126,11 @@ class ServiceUserMigrationTests(TestCase):
         self.migration.name_service_users(apps, None)
         for item, user in expected.items():
             item.refresh_from_db()
-            self.assertEqual(item.user, user, item.utm_source)
+            self.assertEqual(item.user, user, item.code)
 
     def test_nothing_without_the_users(self):
         add_marketplace_sites()
-        ozon = Integration.objects.create(name='Ozon', utm_source='ozon', source_site=Site.objects.get(domain='ozon.ru'),
+        ozon = Integration.objects.create(name='Ozon', code='ozon', source_site=Site.objects.get(domain='ozon.ru'),
                                           target_site=Site.objects.get_current(), uses_api=True)
         self.migration.name_service_users(apps, None)
         ozon.refresh_from_db()

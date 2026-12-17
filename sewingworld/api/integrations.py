@@ -48,11 +48,17 @@ class IntegrationViewSet(viewsets.ReadOnlyModelViewSet):
         return queryset.filter(target_site=site) if site else queryset.none()
 
     @action(detail=True)
-    def byutm(self, request, pk=None):
-        integration = self.get_queryset().filter(utm_source=pk).first()
+    def bycode(self, request, pk=None):
+        integration = self.get_queryset().filter(code=pk).first()
         if integration is None:
             raise NotFound()
         return Response(self.get_serializer(integration, context=self.get_serializer_context()).data)
+
+    # The name of bycode for the storefronts built before the field was renamed: remove with the old column
+    @extend_schema(deprecated=True)
+    @action(detail=True)
+    def byutm(self, request, pk=None):
+        return self.bycode(request, pk)
 
     @extend_schema(responses=IntegrationProductSerializer(many=True))
     @action(detail=True)

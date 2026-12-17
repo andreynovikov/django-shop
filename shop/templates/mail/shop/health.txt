@@ -1,6 +1,6 @@
 {% autoescape off %}{% if raised %}Не работает:{% else %}Снова работает:{% endif %}
 {% for item in items %}
-{% if item.integration %}{{ item.integration.name }} ({{ item.integration.utm_source }}, витрина {{ item.integration.target_site.domain }}): {% endif %}{{ item.label }}
+{% if item.integration %}{{ item.integration.name }} ({{ item.integration.code }}, витрина {{ item.integration.target_site.domain }}): {% endif %}{{ item.label }}
 {% if raised %}{% if item.since %}Сбой с {{ item.since|date:"d.m.Y H:i" }}{% if item.failures %}, неудачных попыток подряд: {{ item.failures }}{% endif %}
 {% endif %}{% if item.error %}Ошибка:
 {{ item.error }}

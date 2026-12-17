@@ -29,11 +29,12 @@ def manager_phones(site, integration=None):
 class Integration(models.Model):
     """
     A sales channel, such as a marketplace or a site that takes the product feed, keyed by the storefront it is
-    attached to (target_site) and its utm_source. source_site is the channel's own site: its prices go into the feed,
+    attached to (target_site) and its code. source_site is the channel's own site: its prices go into the feed,
     and the orders that the channel places through its API, or that staff add for it, are placed on it.
     """
     name = models.CharField('название', max_length=100)
-    utm_source = models.CharField('источник', max_length=20)
+    # Names the channel in its feed's file, its tasks' arguments and the utm_source of the feed's product links
+    code = models.CharField('код', max_length=20)
     source_site = models.ForeignKey(Site, verbose_name='сайт-источник', related_name='source_integrations',
                                     related_query_name='source_integration', on_delete=models.PROTECT)
     target_site = models.ForeignKey(Site, verbose_name='сайт-витрина', related_name='integrations',
@@ -45,7 +46,7 @@ class Integration(models.Model):
     # Added to the site's managers' phones, see manager_phones()
     manager_phones = models.CharField('телефоны менеджеров', max_length=255, blank=True,
                                       help_text='Можно несколько через запятую, получают SMS вместе с менеджерами сайта')
-    # The output_ fields shape the channel's product feed: the storefront renders /xml/<utm_source>.xml with the EJS
+    # The output_ fields shape the channel's product feed: the storefront renders /xml/<code>.xml with the EJS
     # template named here, none without one, from the products that IntegrationViewSet.products() selects
     output_template = models.CharField('шаблон выгрузки', max_length=20, blank=True)
     output_all = models.BooleanField('выгражать все', default=False, help_text="Выгружать товары по дереву категорий, а не по флагу интеграции")
@@ -84,7 +85,7 @@ class Integration(models.Model):
         verbose_name_plural = 'интеграции'
         ordering = ['name']
         constraints = [
-            models.UniqueConstraint(fields=['target_site', 'utm_source'], name='shop_integration_target_utm_unique'),
+            models.UniqueConstraint(fields=['target_site', 'code'], name='shop_integration_target_code_unique'),
             # an API's orders come only from its exchange (integrations/orders.py)
             models.CheckConstraint(condition=~Q(manual_orders=True, uses_api=True), name='shop_integration_manual_orders_without_api',
                                    violation_error_message='Заказы интеграции, использующей API, персонал не вносит.'),
@@ -94,10 +95,10 @@ class Integration(models.Model):
         return self.name
 
     @classmethod
-    def get_for_utm_source(cls, utm_source, target_site_id=None):
+    def get_for_code(cls, code, target_site_id=None):
         if target_site_id is None:
             target_site_id = Site.objects.get_current().pk
-        return cls.objects.get(utm_source=utm_source, target_site_id=target_site_id)
+        return cls.objects.get(code=code, target_site_id=target_site_id)
 
     def available(self, products):
         """

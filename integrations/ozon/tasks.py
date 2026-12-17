@@ -190,7 +190,7 @@ def _sync_posting(integration, posting, *, reconcile):
 @shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, retry_backoff=300, retry_jitter=False)
 @sensitive_variables()
 def get_integration_unfulfilled_orders(self, account, target_site_id=None):
-    integration = Integration.get_for_utm_source(account, target_site_id)
+    integration = Integration.get_for_code(account, target_site_id)
     reconcile = bool(integration.settings.get('push_token'))
     statuses = list(FBS_IMPORT_STATUSES)
     if reconcile:
@@ -248,14 +248,14 @@ def sync_integration_posting(self, integration_id, posting_number):
 def get_unfulfilled_orders():
     total = 0
     for integration in Integration.objects.filter(source_site__domain='ozon.ru', enabled=True, uses_api=True):
-        get_integration_unfulfilled_orders.s(integration.utm_source, target_site_id=integration.target_site_id).apply_async()
+        get_integration_unfulfilled_orders.s(integration.code, target_site_id=integration.target_site_id).apply_async()
         total += 1
     return total
 
 
 @shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, rate_limit='1/s', retry_backoff=300, retry_jitter=False)
 def notify_product_stocks(self, products, account, target_site_id=None):
-    integration = Integration.get_for_utm_source(account, target_site_id)
+    integration = Integration.get_for_code(account, target_site_id)
 
     stocks = {}
     conflicts = {}
@@ -375,6 +375,6 @@ def notify_marked_stocks(self):
         products = list(products.values_list('product_id', flat=True).distinct())
         size = max(1, STOCK_REQUEST_LIMIT // max(1, len(integration.settings.get('warehouses', []))))
         for chunk in batched(products, size):
-            notify_product_stocks.s(chunk, integration.utm_source, target_site_id=integration.target_site_id).apply_async()
+            notify_product_stocks.s(chunk, integration.code, target_site_id=integration.target_site_id).apply_async()
         total += len(products)
     return total

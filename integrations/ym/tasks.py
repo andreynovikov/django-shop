@@ -312,7 +312,7 @@ def _sync_order(integration, data):
 @shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, retry_backoff=30, retry_backoff_max=300)
 @sensitive_variables()
 def get_integration_orders(self, account, target_site_id=None):
-    integration = Integration.get_for_utm_source(account, target_site_id)
+    integration = Integration.get_for_code(account, target_site_id)
     if not integration.enabled or not integration.uses_api or 'ym_campaign' not in (integration.settings or {}):
         return 0
     lock = Lock(ORDER_SYNC_LOCK, integration.pk)
@@ -367,7 +367,7 @@ def sync_integration_order(self, integration_id, campaign_id, order_id):
 def get_orders():
     total = 0
     for integration in Integration.objects.filter(enabled=True, uses_api=True, settings__has_key='ym_campaign'):
-        get_integration_orders.s(integration.utm_source, target_site_id=integration.target_site_id).apply_async()
+        get_integration_orders.s(integration.code, target_site_id=integration.target_site_id).apply_async()
         total += 1
     return total
 
@@ -488,7 +488,7 @@ def get_labels_data(order_id):
 @shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, rate_limit='1/s', retry_backoff=300, retry_jitter=False)
 @sensitive_variables()
 def notify_product_stocks(self, products, account, target_site_id=None):
-    integration = Integration.get_for_utm_source(account, target_site_id)
+    integration = Integration.get_for_code(account, target_site_id)
     products = list(Product.objects.filter(pk__in=products))
     if not products:
         return None  # Market takes at least one
@@ -517,7 +517,7 @@ def notify_marked_stocks(self):
         products = ProductIntegration.objects.order_by().filter(integration=integration, notify_stock=True)
         products = list(products.values_list('product_id', flat=True).distinct())
         for chunk in batched(products, STOCK_REQUEST_LIMIT):
-            notify_product_stocks.s(chunk, integration.utm_source, target_site_id=integration.target_site_id).apply_async()
+            notify_product_stocks.s(chunk, integration.code, target_site_id=integration.target_site_id).apply_async()
         total += len(products)
     return total
 
@@ -536,7 +536,7 @@ def notify_integration_stocks(self):
 
         countdown = 0
         for chunk in batched(products, 20):
-            notify_product_stocks.s(chunk, integration.utm_source, target_site_id=integration.target_site_id).apply_async(countdown=countdown)
+            notify_product_stocks.s(chunk, integration.code, target_site_id=integration.target_site_id).apply_async(countdown=countdown)
             countdown += 60
 
         total += len(products)

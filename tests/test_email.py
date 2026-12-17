@@ -560,7 +560,7 @@ class StorefrontTests(TestCase):
         return Order.objects.get(pk=order.pk).storefront
 
     def integration(self, target_site):
-        return Integration.objects.create(name='Market', utm_source='market', source_site=self.marketplace, target_site=target_site)
+        return Integration.objects.create(name='Market', code='market', source_site=self.marketplace, target_site=target_site)
 
     def test_the_storefront_the_order_was_made_on(self):
         self.assertEqual(self.storefront(self.other), self.other)

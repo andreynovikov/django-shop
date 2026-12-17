@@ -30,7 +30,7 @@ class StockTests(TestCase):
     def integration(self, domain, *suppliers):
         """ An integration that sells from these suppliers on a site of its own """
         site = Site.objects.create(domain=domain, name=domain)
-        integration = Integration.objects.create(name=domain, utm_source=domain, source_site=site, target_site=Site.objects.get_current(),
+        integration = Integration.objects.create(name=domain, code=domain, source_site=site, target_site=Site.objects.get_current(),
                                                  output_template='market')
         integration.suppliers.set(suppliers)
         return integration

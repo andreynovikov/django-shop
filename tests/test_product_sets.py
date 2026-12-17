@@ -127,7 +127,7 @@ class SaveTests(TestCase):
 
     def test_every_reset_of_a_part_marks_the_set_for_the_marketplaces(self):
         """ Their tasks count the set's stock without saving it, so it stays reset once they have taken the mark """
-        ozon = Integration.objects.create(name='Ozon', utm_source='ozon', source_site=Site.objects.get(domain='ozon.ru'),
+        ozon = Integration.objects.create(name='Ozon', code='ozon', source_site=Site.objects.get(domain='ozon.ru'),
                                           target_site=Site.objects.get_current(), enabled=True, uses_api=True)
         link = ProductIntegration.objects.create(product=self.bundle, integration=ozon)
         for part in (self.machine, self.table, self.machine):

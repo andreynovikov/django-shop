@@ -170,7 +170,7 @@ class OrderExchange:
                 return None
             products, unresolved = lines()
             basket = Basket.objects.create(site=integration.source_site, session_id=self.session(integration).session_key,
-                                           utm_source=integration.utm_source, secondary=True)
+                                           secondary=True)
             for product, (quantity, ext_discount) in products.items():
                 basket.items.create(product=product, quantity=quantity, ext_discount=ext_discount)
             if unresolved or not products:

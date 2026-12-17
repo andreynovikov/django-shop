@@ -83,7 +83,7 @@ class YandexMarketOrderTests(TestCase):
         seller = Contractor.objects.create(code='ym-seller', name='Продавец')
         cls.user = ShopUser.objects.create(phone='0000')  # the marketplace's service user, whom its orders are placed for
         cls.integration = Integration.objects.create(
-            name='Яндекс Маркет', utm_source='beru', source_site=site, target_site=Site.objects.get_current(),
+            name='Яндекс Маркет', code='beru', source_site=site, target_site=Site.objects.get_current(),
             uses_api=True, uses_boxes=True, enabled=True, seller=seller, settings={'ym_campaign': '123', 'api_key': 'test-api-key'},
             user=cls.user,
         )
@@ -113,7 +113,7 @@ class YandexMarketOrderTests(TestCase):
         self.expect(ORDERS, 'POST', response, body={**FILTERS, **filters}, query=query)
 
     def poll(self):
-        return get_integration_orders.run(self.integration.utm_source, target_site_id=self.integration.target_site_id)
+        return get_integration_orders.run(self.integration.code, target_site_id=self.integration.target_site_id)
 
     def local_order(self, market_id=789, status=Order.STATUS_NEW, **fields):
         return Order.objects.create(
@@ -138,7 +138,7 @@ class YandexMarketOrderTests(TestCase):
             ('ozon', {'enabled': True, 'uses_api': True, 'settings': {'client_id': 123}}),
         ):
             Integration.objects.create(
-                name=source, utm_source=source, source_site=self.integration.source_site, target_site=self.integration.target_site,
+                name=source, code=source, source_site=self.integration.source_site, target_site=self.integration.target_site,
                 **fields,
             )
         with patch.object(get_integration_orders, 's') as signature:
@@ -512,7 +512,7 @@ class YandexMarketOrderTests(TestCase):
     def send_stock(self):
         with patch('integrations.ym.tasks.datetime') as clock:
             clock.now.return_value = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
-            return tasks.notify_product_stocks.run([self.product.pk], self.integration.utm_source, target_site_id=self.integration.target_site_id)
+            return tasks.notify_product_stocks.run([self.product.pk], self.integration.code, target_site_id=self.integration.target_site_id)
 
     def expect_stock_update(self, response, status=200):
         skus = [{'sku': 'machine', 'items': [{'count': 0, 'updatedAt': '2026-11-29T12:00:00+00:00'}]}]
@@ -548,7 +548,7 @@ class YandexMarketOrderTests(TestCase):
         self.assertEqual(sorted(pk for chunk in chunks for pk in chunk), [1, 2, 3])
 
     def test_sends_no_stock_for_products_gone(self):
-        self.assertIsNone(tasks.notify_product_stocks.run([0], self.integration.utm_source, target_site_id=self.integration.target_site_id))
+        self.assertIsNone(tasks.notify_product_stocks.run([0], self.integration.code, target_site_id=self.integration.target_site_id))
         self.assertFalse(HealthCheck.objects.filter(integration=self.integration).exists())
 
 
@@ -556,7 +556,7 @@ class YandexMarketNotificationTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.integration = Integration.objects.create(
-            name='Яндекс Маркет', utm_source='beru', source_site=Site.objects.create(domain='market.yandex.ru'),
+            name='Яндекс Маркет', code='beru', source_site=Site.objects.create(domain='market.yandex.ru'),
             target_site=Site.objects.get_current(), uses_api=True, enabled=True,
             settings={'ym_campaign': '123', 'api_key': 'test-api-key', 'notifications': True},
         )
