@@ -676,7 +676,7 @@ def check_tokens(now=None):
     """
     now = now or timezone.now()
     raised, restored = [], []
-    for integration in Integration.objects.filter(source_site__domain='wildberries.ru', enabled=True):
+    for integration in Integration.objects.filter(source_site__domain='wildberries.ru', enabled=True, uses_api=True):
         expiry = token_expiry((integration.settings or {}).get('api_key', ''))
         if expiry is None:
             continue

@@ -39,7 +39,7 @@ def product_integration_deleted(sender, instance, **kwargs):
     integration_id = instance.integration_id
 
     def zero_out():
-        integration = Integration.objects.filter(pk=integration_id, source_site__domain='wildberries.ru', enabled=True).first()
+        integration = Integration.objects.filter(pk=integration_id, source_site__domain='wildberries.ru', enabled=True, uses_api=True).first()
         if integration is not None and integration.settings.get('warehouse_id'):
             zero_out_stocks.s([chrt_id], integration.utm_source, target_site_id=integration.target_site_id).apply_async()
 

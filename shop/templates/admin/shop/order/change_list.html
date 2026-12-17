@@ -1,5 +1,5 @@
 {% extends "admin/change_list.html" %}
-{% load shop_admin %}
+{% load i18n admin_urls shop_admin %}
 {% block extrastyle %}
     {{ block.super }}
     <style>
@@ -20,5 +20,61 @@
             <li><a style="background: #ba2121" href="{% url 'admin:shop_order_changelist' %}?alert__gt=&status=all"><i class="ti ti-filter"></i></a></li>
         {% endif %}
     {% endif %}
+    {% if new_order_menu %}
+    {# A menu in place of the add button: a plain order, or one of an integration whose orders staff add #}
+    {% url cl.opts|admin_urlname:'add' as add_url %}
+    <li><a id="newordermenulink" href="{% add_preserved_filters add_url %}" class="addlink">{% blocktranslate with cl.opts.verbose_name as name %}Add {{ name }}{% endblocktranslate %}</a></li>
+    {% else %}
     {{ block.super }}
+    {% endif %}
+{% endblock %}
+{% block content %}
+    {{ block.super }}
+{% if new_order_menu %}
+<div id="newordermenu" class="documentbox module" style="display: none; position: absolute">
+    <ul class="documentlist">
+    {% url cl.opts|admin_urlname:'add' as add_url %}
+    <li><a href="{% add_preserved_filters add_url %}">Обычный заказ</a></li>
+    {% for url, name in new_order_menu %}
+    <li><a href="{% add_preserved_filters url %}">{{ name }}</a></li>
+    {% endfor %}
+    </ul>
+    <p class="documentlist-cancel"><a href="#">{% translate "Cancel" %}</a></p>
+</div>
+<script>
+(function() {
+    var link = document.getElementById('newordermenulink');
+    var menu = document.getElementById('newordermenu');
+    document.body.appendChild(menu);  // placed in the page's coordinates, whatever the list's layout
+    function close() {
+        menu.style.display = 'none';
+        document.removeEventListener('click', close);
+        document.removeEventListener('keyup', closeOnEscape);
+    }
+    function closeOnEscape(e) {
+        if (e.key === 'Escape') {
+            close();
+        }
+    }
+    link.addEventListener('click', function(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (menu.style.display === 'block') {
+            close();
+            return;
+        }
+        menu.style.display = 'block';
+        // under the button, their right edges in line
+        var box = link.getBoundingClientRect();
+        menu.style.top = box.bottom + window.scrollY + 'px';
+        menu.style.left = Math.max(0, box.right + window.scrollX - menu.offsetWidth) + 'px';
+        document.addEventListener('click', close);
+        document.addEventListener('keyup', closeOnEscape);
+    });
+    menu.querySelector('.documentlist-cancel a').addEventListener('click', function(e) {
+        e.preventDefault();
+    });
+}());
+</script>
+{% endif %}
 {% endblock %}

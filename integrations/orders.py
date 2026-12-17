@@ -117,9 +117,9 @@ class OrderExchange:
         self.shared_accounts = shared_accounts
 
     def scope(self, integration):
-        """ The integrations whose order a number of the integration's account may be """
+        """ The integrations whose order a number of the integration's account may be: those of the API """
         if self.shared_accounts:
-            return Integration.objects.filter(source_site_id=integration.source_site_id)
+            return Integration.objects.filter(source_site_id=integration.source_site_id, uses_api=True)
         return Integration.objects.filter(pk=integration.pk)
 
     def open_ids(self, integration):

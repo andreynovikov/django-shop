@@ -515,7 +515,7 @@ class AddIntegrationsActionTests(AdminPageTests):
 
     def test_selected_products_are_removed(self):
         wb = Integration.objects.create(name='WB', utm_source='wb', source_site=Site.objects.get(domain='wildberries.ru'),
-                                        target_site=Site.objects.get_current(), enabled=True, settings={'warehouse_id': 7})
+                                        target_site=Site.objects.get_current(), uses_api=True, enabled=True, settings={'warehouse_id': 7})
         self.product.integrations.add(self.ozon, through_defaults={'price': 0})
         self.product.integrations.add(wb, through_defaults={'price': 0, 'meta': {'chrtID': 42}})  # its stock sent there
         Product.objects.get(pk=2).integrations.add(self.ozon, through_defaults={'price': 0})

@@ -1,5 +1,6 @@
 from django.contrib.sites.models import Site
 from django.db import models
+from django.db.models import Q
 
 from . import Product, Supplier, Contractor
 
@@ -28,7 +29,7 @@ class Integration(models.Model):
     """
     A sales channel, such as a marketplace or a site that takes the product feed, keyed by the storefront it is
     attached to (target_site) and its utm_source. source_site is the channel's own site: its prices go into the feed,
-    and orders of an integration that uses the API are placed on it.
+    and the orders that the channel places through its API, or that staff add for it, are placed on it.
     """
     name = models.CharField('название', max_length=100)
     utm_source = models.CharField('источник', max_length=20)
@@ -56,6 +57,13 @@ class Integration(models.Model):
     # change the quantities of their items, and the orders send nothing to customers
     uses_api = models.BooleanField('использует API', default=False)
     uses_boxes = models.BooleanField('использует коробки', default=False)
+    # Staff add the channel's orders in the admin (OrderAdmin), placed on its source site like those of the API
+    manual_orders = models.BooleanField('персонал может вносить заказы', default=False,
+                                        help_text='Заказ размещается на сайте-источнике интеграции')
+    # The orders send goods to the marketplace's warehouse, which sells them to buyers nobody knows: the warranty card
+    # of such a product is approved for whoever registers it, see Serial.register()
+    uses_fbo = models.BooleanField('используется склад площадки (FBO)', default=False,
+                                   help_text='Гарантийный талон на товар из её заказа переносит товар в заказ того, кто его регистрирует')
     settings = models.JSONField('настройки', null=True, blank=True)
     # Order fields that the admin shows in the buyer's section of the channel's orders
     admin_user_fields = models.JSONField('поля покупателя', null=True, blank=True)
@@ -70,7 +78,12 @@ class Integration(models.Model):
         verbose_name = 'интеграция'
         verbose_name_plural = 'интеграции'
         ordering = ['name']
-        constraints = [models.UniqueConstraint(fields=['target_site', 'utm_source'], name='shop_integration_target_utm_unique')]
+        constraints = [
+            models.UniqueConstraint(fields=['target_site', 'utm_source'], name='shop_integration_target_utm_unique'),
+            # an API's orders come only from its exchange (integrations/orders.py)
+            models.CheckConstraint(condition=~Q(manual_orders=True, uses_api=True), name='shop_integration_manual_orders_without_api',
+                                   violation_error_message='Заказы интеграции, использующей API, персонал не вносит.'),
+        ]
 
     def __str__(self):
         return self.name

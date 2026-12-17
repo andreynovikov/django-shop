@@ -528,7 +528,7 @@ class OzonNotificationTests(TestCase):
         add_marketplace_sites()
         cls.integration = Integration.objects.create(
             name='Ozon', utm_source='ozon', source_site=Site.objects.get(domain='ozon.ru'),
-            target_site=Site.objects.get_current(), enabled=True, settings={'push_token': 'test-push-token'},
+            target_site=Site.objects.get_current(), uses_api=True, enabled=True, settings={'push_token': 'test-push-token'},
         )
 
     def setUp(self):
@@ -601,3 +601,30 @@ class OzonNotificationTests(TestCase):
             response = self.notify({'message_type': 'TYPE_NEW_POSTING', 'posting_number': '123-1-1'})
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json()['error']['code'], 'ERROR_UNKNOWN')
+
+
+class OtherIntegrationsOfTheSiteTests(TestCase):
+    """
+    An integration on Ozon's site without the API, such as one of the goods staff send to its warehouse (FBO), takes
+    no part in the exchange: it has none of its settings
+    """
+
+    def setUp(self):
+        add_marketplace_sites()
+        site, storefront = Site.objects.get(domain='ozon.ru'), Site.objects.get_current()
+        self.integration = Integration.objects.create(name='Ozon', utm_source='ozon', source_site=site, target_site=storefront,
+                                                      uses_api=True, enabled=True, settings={'warehouses': [{'id': 1}]})
+        self.fbo = Integration.objects.create(name='Ozon FBO', utm_source='ozon_fbo', source_site=site, target_site=storefront,
+                                              enabled=True, manual_orders=True, uses_fbo=True)
+        product = add_product(1)
+        for integration in (self.integration, self.fbo):
+            ProductIntegration.objects.create(product=product, integration=integration, notify_stock=True)
+
+    def test_polls_stock_and_notices_take_only_the_integrations_of_the_api(self):
+        with patch('integrations.ozon.tasks.get_integration_unfulfilled_orders') as polled:
+            self.assertEqual(tasks.get_unfulfilled_orders.run(), 1)
+        polled.s.assert_called_once_with('ozon', target_site_id=self.integration.target_site_id)
+        with patch('integrations.ozon.tasks.notify_product_stocks') as notify:
+            self.assertEqual(tasks.notify_marked_stocks.run(), 1)
+        notify.s.assert_called_once_with((1,), 'ozon', target_site_id=self.integration.target_site_id)
+        self.assertFalse(tasks.sync_integration_posting.run(self.fbo.pk, '123-1-1'))

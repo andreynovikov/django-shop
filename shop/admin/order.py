@@ -26,7 +26,7 @@ from daterangefilter.filters import FutureDateRangeFilter, PastDateRangeFilter
 from more_admin_filters import ChoicesDropdownFilter, RelatedDropdownFilter
 
 from shop import order_lock
-from shop.models import ShopUserManager, ShopUser, Supplier, Order, OrderItem, Box, PosTerminal
+from shop.models import ShopUserManager, ShopUser, Supplier, Order, OrderItem, Box, PosTerminal, Integration
 from shop.tasks.user_interaction import send_message
 
 from .forms import WarrantyCardPrintForm, OrderAdminForm, OrderCombineForm, \
@@ -320,7 +320,8 @@ class OrderAdmin(admin.ModelAdmin):
             ('1С', {'fields': (('buyer', 'seller'), ('wirehouse', 'wiring_date'))}),
             ('Покупатель', {'fields': []})
         )
-        if obj and obj.integration:
+        staff_integration = self.staff_integration_page(request, obj)
+        if (obj and obj.integration) or staff_integration:
             fieldsets[0][1]['fields'][3].append('integration_number')
         if obj and obj.integration and obj.integration.uses_api:
             fieldsets[0][1]['fields'][0][2] = 'integration'
@@ -328,6 +329,8 @@ class OrderAdmin(admin.ModelAdmin):
             if obj.meta is not None and obj.meta.get('barcode'):
                 fieldsets[0][1]['fields'][3].append('delivery_barcode')
         else:
+            if staff_integration:  # in place of the site, which follows it (OrderAdminForm.clean())
+                fieldsets[0][1]['fields'][0][2] = 'integration'
             if obj and obj.status == Order.STATUS_RESERVED:  # the supplier whose stock the reservation holds
                 fieldsets[0][1]['fields'].append(['store', 'reserve_supplier'])
             else:
@@ -346,6 +349,16 @@ class OrderAdmin(admin.ModelAdmin):
         if not fieldsets[0][1]['fields'][3]:  # the row of the integration's number, of an order without one
             del fieldsets[0][1]['fields'][3]
         return fieldsets
+
+    @staticmethod
+    def staff_integration_page(request, obj):
+        """
+        Whether the page is that of an order of an integration whose orders staff add (Integration.manual_orders):
+        an order that has one, or a new one that the list's menu asked for (?integration=) or whose form posts one
+        """
+        if obj is not None:
+            return bool(obj.integration_id and obj.integration.manual_orders)
+        return 'integration' in request.GET or 'integration' in request.POST
 
     @staticmethod
     def paid_with_receipt(obj):
@@ -388,6 +401,8 @@ class OrderAdmin(admin.ModelAdmin):
         readonly_fields = [elem for elem in self.readonly_fields]
         if obj and not request.user.is_superuser:
             readonly_fields += ['site']
+            if obj.integration_id and obj.integration.manual_orders:
+                readonly_fields += ['integration']  # which decides the site
         # if obj and obj.integration and obj.integration.uses_api:
         #     readonly_fields += ['delivery_handing_date']
         if self.paid_with_receipt(obj):
@@ -403,7 +418,22 @@ class OrderAdmin(admin.ModelAdmin):
                 post['select_across'] = '1'
                 post.setlist(admin.helpers.ACTION_CHECKBOX_NAME, ['0'])
                 request._set_post(post)
-        return super().changelist_view(request, extra_context)
+        # The menu of new orders: a plain one, or one of each integration whose orders staff add
+        integrations = Integration.objects.filter(manual_orders=True, enabled=True) if self.has_add_permission(request) else []
+        add_url = reverse('admin:shop_order_add')
+        menu = [(f'{add_url}?{urlencode({"integration": integration.pk})}', integration.name) for integration in integrations]
+        return super().changelist_view(request, {**(extra_context or {}), 'new_order_menu': menu})
+
+    def get_changeform_initial_data(self, request):
+        initial = super().get_changeform_initial_data(request)
+        # A new order of an integration that the list's menu asked for gets its 1C details, as Order.register() gives them
+        pk = request.GET.get('integration', '')
+        integration = Integration.objects.filter(pk=pk, manual_orders=True, enabled=True).first() if pk.isdigit() else None
+        if integration is not None:
+            for name in ('seller', 'buyer', 'wirehouse'):
+                if getattr(integration, f'{name}_id') is not None:
+                    initial[name] = getattr(integration, f'{name}_id')
+        return initial
 
     def change_view(self, request, object_id, form_url='', extra_context=None):
         # The page that opens an order takes the lock on it unless another staff member's page holds it, see
@@ -460,6 +490,8 @@ class OrderAdmin(admin.ModelAdmin):
         # wrote in the meantime stays, and the lock is not the form's to save
         if change:
             fields = form.changed_model_fields()
+            if 'integration' in fields and obj.integration and obj.integration.manual_orders:
+                fields.append('site')  # which follows it, see OrderAdminForm.clean()
             if fields:
                 obj.save(update_fields=fields)
         else:

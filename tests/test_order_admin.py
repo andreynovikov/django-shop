@@ -20,7 +20,8 @@ from django.contrib.admin.sites import site as admin_site
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.contrib.sessions.backends.db import SessionStore
 from django.contrib.sites.models import Site
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import IntegrityError, transaction
 from django.db.models.signals import post_save
 from django.http import Http404, QueryDict
 from django.template import Context, Template
@@ -1003,6 +1004,128 @@ class IntegrationNumberTests(Base):
     def test_orders_without_an_integration_have_only_the_tracking_number(self):
         _, inputs, _ = self.open(self.order(delivery_tracking_number='TRACK1'))
         self.assertEqual(list(inputs), ['delivery_tracking_number'])
+
+
+class StaffIntegrationTests(Base):
+    """
+    Orders of an integration whose orders staff add (Integration.manual_orders), such as goods sent to a marketplace's
+    warehouse: the list's menu of new orders, and the integration in place of the site, which follows it
+    """
+
+    def setUp(self):
+        super().setUp()
+        Contractor.objects.filter(pk=self.seller.pk).update(is_seller=True)  # else the form can't show it
+        self.buyer = Contractor.objects.create(code='buyer', name='ООО Площадка')
+        mock.patch('sewingworld.notifications.publish').start()
+        self.addCleanup(mock.patch.stopall)
+        self.ozon_site = Site.objects.create(domain='ozon-fbo', name='Ozon FBO')
+        self.ozon = Integration.objects.create(name='Ozon FBO', utm_source='ozon_fbo', source_site=self.ozon_site, target_site=self.site,
+                                               enabled=True, manual_orders=True, uses_fbo=True, seller=self.seller, buyer=self.buyer)
+        self.wb_site = Site.objects.create(domain='wb-fbo', name='WB FBO')
+        self.wb = Integration.objects.create(name='WB FBO', utm_source='wb_fbo', source_site=self.wb_site, target_site=self.site,
+                                             enabled=True, manual_orders=True, uses_fbo=True)
+        # none of these takes staff's orders
+        Integration.objects.create(name='Выключена', utm_source='off', source_site=self.site, target_site=self.site, manual_orders=True)
+        Integration.objects.create(name='Фид', utm_source='feed', source_site=self.site, target_site=self.site, enabled=True)
+        Integration.objects.create(name='Маркет', utm_source='market', source_site=self.site, target_site=self.site, enabled=True,
+                                   uses_api=True)
+        self.add_url = reverse('admin:shop_order_add')
+
+    def menu(self, user=None):
+        """ The list's new orders, [(link, title)], None without the menu, and whether it has the plain add button """
+        html = self.admin.changelist_view(self.request(query={}, user=user)).render().content.decode()
+        plain = f'href="{self.add_url}" class="addlink">' in html
+        if 'id="newordermenu"' not in html:
+            return None, plain
+        menu = html[html.index('id="newordermenu"'):].split('</ul>', 1)[0]
+        return [tuple(item.split('</a>', 1)[0].split('">', 1)) for item in menu.split('<li><a href="')[1:]], plain
+
+    def page(self, response):
+        """ The form of an order's page and what the page posts """
+        html = response.render().content.decode()
+        data = FormData('order_form')
+        data.feed(html)
+        return response.context_data['adminform'].form, data.data
+
+    def test_list_offers_a_plain_order_or_one_of_each_integration_taking_them(self):
+        self.assertEqual(self.menu(), ([
+            (self.add_url, 'Обычный заказ'),
+            (f'{self.add_url}?integration={self.ozon.pk}', 'Ozon FBO'),
+            (f'{self.add_url}?integration={self.wb.pk}', 'WB FBO'),
+        ], True))  # the button falls back to the plain order without the menu's script
+        Integration.objects.filter(manual_orders=True).update(enabled=False)
+        self.assertEqual(self.menu(), (None, True))
+        viewer = ShopUser.objects.create(phone='+79990000009', is_staff=True)
+        viewer.user_permissions.set(Permission.objects.filter(content_type__app_label='shop', codename='view_order'))
+        Integration.objects.filter(manual_orders=True).update(enabled=True)
+        self.assertEqual(self.menu(ShopUser.objects.get(pk=viewer.pk)), (None, False))
+
+    def test_new_order_of_an_integration(self):
+        form, data = self.page(self.admin.add_view(self.request(query={'integration': self.ozon.pk})))
+        self.assertNotIn('site', form.fields)
+        self.assertEqual(list(form.fields['integration'].queryset), [self.ozon, self.wb])
+        self.assertEqual((data['integration'], data['seller'], data['buyer']), ([str(self.ozon.pk)], [str(self.seller.pk)], [str(self.buyer.pk)]))
+        self.assertIn('integration_number', form.fields)  # such as the number of the supply
+
+        # posted to the plain add page, as a list with filters does: the form tells
+        response = self.admin.add_view(self.request({**data, 'user': [str(self.user.pk)], 'integration_number': ['SUP-1'], '_save': ['yes']}))
+        self.assertEqual(response.status_code, 302, getattr(response, 'context_data', None) and response.context_data['adminform'].form.errors)
+        order = Order.objects.get(integration=self.ozon)
+        self.assertEqual((order.site, order.seller, order.buyer, order.integration_number, order.user),
+                         (self.ozon_site, self.seller, self.buyer, 'SUP-1', self.user))
+
+    def test_plain_new_order_has_its_site_and_no_integration(self):
+        for query in ({}, {'integration_number': '1'}):
+            with self.subTest(query=query):
+                form, _ = self.page(self.admin.add_view(self.request(query=query)))
+                self.assertIn('site', form.fields)
+                self.assertNotIn('integration', form.fields)
+
+    def test_the_site_follows_the_integration_that_only_a_superuser_changes(self):
+        order = self.order((self.machine, 1), integration=self.ozon, site=self.ozon_site)
+        form, data = self.page(self.admin.change_view(self.request(query={}), str(order.pk)))
+        self.assertNotIn('site', form.fields)
+        self.assertEqual(list(form.fields['integration'].queryset), [self.ozon, self.wb])
+        response = self.admin.change_view(self.request({**data, '_continue': 'yes', 'integration': [str(self.wb.pk)]}), str(order.pk))
+        self.assertEqual(response.status_code, 302)
+        order.refresh_from_db()
+        self.assertEqual((order.integration, order.site), (self.wb, self.wb_site))
+
+        manager = ShopUser.objects.create(phone='+79990000008', is_staff=True)
+        manager.user_permissions.set(Permission.objects.filter(content_type__app_label='shop', codename__in=['view_order', 'change_order']))
+        readonly = self.admin.get_readonly_fields(self.request(query={}, user=ShopUser.objects.get(pk=manager.pk)), order)
+        self.assertTrue({'site', 'integration'} <= set(readonly))
+
+    def test_a_disabled_integration_stays_with_its_orders(self):
+        order = self.order((self.machine, 1), integration=self.ozon, site=self.ozon_site)
+        Integration.objects.filter(pk=self.ozon.pk).update(enabled=False)
+        form, data = self.page(self.admin.change_view(self.request(query={}), str(order.pk)))
+        self.assertEqual(list(form.fields['integration'].queryset), [self.ozon, self.wb])
+        response = self.admin.change_view(self.request({**data, '_continue': 'yes', 'manager_comment': ['Отгружено']}), str(order.pk))
+        self.assertEqual(response.status_code, 302)
+        order.refresh_from_db()
+        self.assertEqual((order.integration, order.site, order.manager_comment), (self.ozon, self.ozon_site, 'Отгружено'))
+
+    def test_saved_as_new_it_keeps_the_integration_and_the_items(self):
+        for fields in ({'integration': self.ozon, 'site': self.ozon_site}, {}):
+            with self.subTest(integration=bool(fields)):
+                order = self.order((self.machine, 2), (self.needles, 1), **fields)
+                _, data = self.page(self.admin.change_view(self.request(query={}), str(order.pk)))
+                response = self.admin.change_view(self.request({**data, '_saveasnew': 'yes'}), str(order.pk))
+                self.assertEqual(response.status_code, 302)
+                copy = Order.objects.order_by('-pk').first()
+                self.assertNotEqual(copy, order)
+                self.assertEqual((copy.integration, copy.site), (fields.get('integration'), fields.get('site', self.site)))
+                self.assertEqual(sorted(copy.items.values_list('product', 'quantity', 'product_price')),
+                                 [(self.machine.pk, 2, 1000), (self.needles.pk, 1, 1000)])
+                self.assertEqual(order.items.count(), 2)
+
+    def test_an_integration_with_an_api_takes_no_staff_orders(self):
+        both = Integration(name='Оба', utm_source='both', source_site=self.site, target_site=self.site, uses_api=True, manual_orders=True)
+        with self.assertRaisesMessage(ValidationError, 'Заказы интеграции, использующей API, персонал не вносит.'):
+            both.validate_constraints()
+        with transaction.atomic(), self.assertRaises(IntegrityError):
+            both.save()
 
 
 class ReservationTests(Base):
