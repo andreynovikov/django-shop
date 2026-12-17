@@ -31,6 +31,8 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
+        # first, so that a rollback adds it back only once the integrations' codes are copied back
+        migrations.RemoveConstraint(model_name='integration', name='shop_integration_target_utm_unique'),
         migrations.AddField(
             model_name='integration',
             name='code',
@@ -38,7 +40,6 @@ class Migration(migrations.Migration):
             preserve_default=False,
         ),
         migrations.RunPython(copy_to_code, copy_from_code),
-        migrations.RemoveConstraint(model_name='integration', name='shop_integration_target_utm_unique'),
         migrations.AddConstraint(
             model_name='integration',
             constraint=models.UniqueConstraint(fields=['target_site', 'code'], name='shop_integration_target_code_unique'),
