@@ -63,6 +63,8 @@ jobs:
         uses: google-github-actions/run-gemini-cli@f77273f4c914e4bf38440cf36a0369cb64a37489  # v0.1.22
         env:
           GEMINI_CLI_TRUST_WORKSPACE: 'true'
+        # Neon thinks at medium, not its default high: thinking is most of a review's billed output. Its levels are
+        # low, medium, high and xhigh; it can't think less than low.
         with:
           gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
           gemini_model: gemini-4-neon
@@ -70,6 +72,14 @@ jobs:
             {
               "model": {
                 "maxSessionTurns": 25
+              },
+              "modelConfigs": {
+                "customOverrides": [
+                  {
+                    "match": {"model": "gemini-4-neon"},
+                    "modelConfig": {"generateContentConfig": {"thinkingConfig": {"thinkingLevel": "MEDIUM"}}}
+                  }
+                ]
               },
               "tools": {
                 "core": [
