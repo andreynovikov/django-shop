@@ -425,15 +425,11 @@ certificate, and its sites stay off until a run after the DNS switch. A certific
 touched, and a run never removes a name from one.
 
 Until a site has its certificate, nginx can't load its configuration, so the playbook leaves it disabled, and the
-default server answers Let's Encrypt for its names. Every run also points the renewal settings of all the certificates
-in `/etc/letsencrypt/renewal/` at the shared directory, keeping a backup of a changed file: those got before it renew
-into their site's own directory, for each name (`webroot_map`) and as the default (`webroot_path`), and
-`certbot reconfigure` can't change the map. Don't point `server_certbot_server` at a test or staging ACME server on a
-real server: the certificates it issues count as present, and the run never replaces them.
+default server answers Let's Encrypt for its names. Don't point `server_certbot_server` at a test or staging ACME
+server on a real server: the certificates it issues count as present, and the run never replaces them.
 
 Moving to a new server, you can also copy all of `/etc/letsencrypt`, so that the sites start before the DNS switch.
-`tar` keeps the links from `live/` to `archive/`, and the next run points the settings in `renewal/` at the shared
-directory:
+`tar` keeps the links from `live/` to `archive/`, and the settings in `renewal/` already name the shared directory:
 
 ```sh
 sudo tar -C /etc -czf letsencrypt.tgz letsencrypt    # on the old server

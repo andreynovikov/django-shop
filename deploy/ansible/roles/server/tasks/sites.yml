@@ -1,5 +1,6 @@
 # "Environment setup": which sites of the uWSGI, Celery and ASGI apps are deployed, what the service user may write
-# in them and who may read their secrets. The sites themselves are cloned into /www by hand.
+# in them and who may read their secrets. backend.yml clones the sites into /www, but only those with secret files in
+# the vault: another one is cloned by hand.
 - name: Check which sites are deployed
   ansible.builtin.stat:
     path: /www/{{ item }}/.venv
@@ -34,24 +35,6 @@
     group: "{{ server_app_directories[item.1].group }}"
     mode: "{{ server_app_directories[item.1].mode }}"
   loop: "{{ server_deployed_sites | product(server_app_directories.keys()) | list }}"
-
-# Once, for the logs written while every account in www-data could read them. The directory alone keeps the other
-# accounts out, but a log copied or moved elsewhere keeps its group and mode. chgrp -R changes links themselves and
-# chmod -R skips them, so neither reaches a file elsewhere through a link put in logs/.
-- name: Give the existing logs to the group that reads them
-  ansible.builtin.command:
-    argv:
-      - sh
-      - -c
-      - >-
-        if [ -n "$(find "$1" \( ! -group "$2" -o ! -type l -perm /o=rwx \) -print -quit)" ];
-        then chgrp -R "$2" "$1" && chmod -R o-rwx "$1" && echo changed; fi
-      - sh
-      - /www/{{ item }}/logs
-      - "{{ server_app_directories.logs.group }}"
-  loop: "{{ server_deployed_sites }}"
-  register: existing_logs
-  changed_when: existing_logs.stdout == 'changed'
 
 - name: Find the secrets
   ansible.builtin.stat:

@@ -94,12 +94,6 @@
     validate: /usr/bin/promtool check config %s
   notify: Reload Prometheus
 
-# The alert rules of an earlier playbook, which nobody received: Grafana's rules alert now
-- name: Remove Prometheus' former alert rules
-  ansible.builtin.file:
-    path: /etc/prometheus/rules.yml
-    state: absent
-
 - name: Start Prometheus
   ansible.builtin.systemd_service:
     name: "{{ item }}"
