@@ -1,3 +1,10 @@
+# Crawlers of SEO link indexes, which the shop has no use for
+User-Agent: DotBot
+User-Agent: MJ12bot
+User-Agent: AhrefsBot
+User-Agent: SemrushBot
+Disallow: /
+
 User-Agent: *
 Allow: /
 Host: https://singer.ru
