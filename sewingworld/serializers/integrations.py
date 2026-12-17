@@ -4,7 +4,7 @@ from django.db.models.manager import BaseManager
 from rest_framework import serializers
 
 from drf_spectacular.extensions import OpenApiSerializerExtension
-from drf_spectacular.utils import Direction, extend_schema_serializer
+from drf_spectacular.utils import Direction
 
 from shop.models import Category, Product, Stock, Integration
 
@@ -22,11 +22,7 @@ class StockSerializer(serializers.ModelSerializer):
         exclude = ('id',)
 
 
-@extend_schema_serializer(deprecate_fields=['utm_source'])
 class IntegrationSerializer(NonNullModelSerializer):
-    # The name of code for the storefronts built before the field was renamed: remove with the old column
-    utm_source = serializers.CharField(source='code', read_only=True)
-
     class Meta:
         model = Integration
         exclude = ('suppliers', 'products', 'settings')  # settings hold the marketplaces' API keys
