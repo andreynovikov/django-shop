@@ -49,6 +49,15 @@ def validate_email(email):
         return False
 
 
+def usable_email(email):
+    """
+    The address as other services take it, without the spaces around it; '' when it is no address. They refuse the
+    whole request over a malformed one, and accounts of the old storefront keep such addresses, which orders copy.
+    """
+    email = (email or '').strip()
+    return email if validate_email(email) else ''
+
+
 # A postponed mail is checked again after the time it has already waited: 10 minutes, 20, 40 and so on up to 6 hours
 MAIL_POSTPONE_FIRST = timedelta(minutes=10)
 MAIL_POSTPONE_MAX = timedelta(hours=6)

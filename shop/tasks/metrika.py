@@ -37,6 +37,7 @@ from shop.health import IntegrationFailure, monitor, read_body
 from shop.models import Order, ShopUser
 
 from .common import existing_order
+from .user_interaction import usable_email
 
 log = logging.getLogger('shop')
 
@@ -121,8 +122,9 @@ def ym_upload_user(self, user_id, order_id):
     }
     if user.name:
         contact['name'] = user.name
-    if user.email:
-        contact['emails'] = [user.email.lower()]
+    email = usable_email(user.email)
+    if email:
+        contact['emails'] = [email.lower()]
     if re.fullmatch(r'\+7[0-9]{10}', user.phone):
         contact['phones'] = [user.phone[1:]]  # digits only, with the country code
     with monitor(None, self.name):

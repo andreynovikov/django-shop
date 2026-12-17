@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from yookassa import Payment
 
 from shop.models import Order
+from shop.tasks.user_interaction import usable_email
 
 from . import exchange, has_account
 
@@ -145,8 +146,9 @@ def create_payment(order, return_to):
         'capture': True,
         'description': f'Заказ №{order.id}',
     }
-    if order.email:
-        details['receipt']['customer']['email'] = order.email
+    email = usable_email(order.email)
+    if email:
+        details['receipt']['customer']['email'] = email
     if order.payment == Order.PAYMENT_CREDIT:
         details['payment_method_data'] = {'type': 'installments'}
     # A new idempotence key every time: with the order's own, YooKassa would answer with the same payment for a day,
