@@ -45,10 +45,8 @@ class LimitedRetryTests(SimpleTestCase):
             self.autoretry()
 
     def test_tasks_give_a_limit_of_their_own_through_it(self):
-        """ The Sber tasks wait for the business to decide on the integration """
         base = Path(settings.BASE_DIR)
-        integrations = [path for path in (base / 'integrations').glob('*/tasks.py') if path.parent.name != 'sber']
-        modules = [*(base / 'shop' / 'tasks').glob('*.py'), *integrations]
+        modules = [*(base / 'shop' / 'tasks').glob('*.py'), *(base / 'integrations').glob('*/tasks.py')]
         self.assertGreater(len(modules), 8)
         plain = []
         for path in modules:

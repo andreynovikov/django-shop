@@ -16,7 +16,6 @@ from rest_framework.response import Response
 from drf_spectacular.utils import extend_schema, extend_schema_view, inline_serializer, OpenApiParameter, \
     OpenApiResponse, PolymorphicProxySerializer
 
-# from integrations.rarus.tasks import get_bonus_value
 from shop import email_confirmation
 from shop.models import Basket, Favorites, ShopUser, ShopUserManager, LoginCode, PhoneCode, Bonus
 from shop.tasks.user_interaction import send_password, send_phone_code, send_email_confirmation
@@ -340,11 +339,7 @@ class UserViewSet(viewsets.ModelViewSet):
         user = self.request.user
         if not hasattr(user, 'bonus'):
             user.bonus = Bonus()
-        # The bonus program is retired: the stored balance is no longer refreshed from 1C-Rarus
-        # if not user.bonus.is_fresh and not user.bonus.is_updating:
-        #     user.bonus.status = Bonus.STATUS_PENDING
-        #     user.bonus.save()
-        #     get_bonus_value.delay(user.phone)
+        # The bonus program is paused: nothing refreshes the stored balance, as 1C-Rarus is gone
         return Response(self.get_serializer(user.bonus, context=self.get_serializer_context()).data)
 
     @extend_schema(

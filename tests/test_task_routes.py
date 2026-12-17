@@ -50,7 +50,7 @@ class TaskRouteTests(SimpleTestCase):
                 self.assertEqual(queue_of(name), queue)
 
     def test_marketplace_tasks_run_on_the_integrations_queue(self):
-        """ Each of them, not to wait behind customer mail on default; Sber's wait for the decision on it """
+        """ Each of them, not to wait behind customer mail on default """
         names = [name for name in app.tasks if name.startswith(('integrations.ozon.', 'integrations.wb.', 'integrations.ym.'))]
         self.assertGreater(len(names), 20)
         self.assertEqual({name: queue_of(name) for name in names if queue_of(name) != 'integrations'}, {})
