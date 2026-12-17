@@ -25,8 +25,15 @@ log = logging.getLogger('shop')
 
 
 def new_order_title(order):
-    """ What staff notices call a new order: a reservation (OrderViewSet.reserve()) or an order """
-    return 'Резерв' if order.status == Order.STATUS_RESERVED else 'Новый заказ'
+    """
+    What staff notices call a new order: a reservation (OrderViewSet.reserve()) or an order, one with express delivery
+    marked first, so that it stands out among the others (StaffNotification.EXPRESS)
+    """
+    if order.status == Order.STATUS_RESERVED:
+        return 'Резерв'
+    if order.delivery == Order.DELIVERY_EXPRESS:
+        return 'ЭКСПРЕСС: новый заказ'
+    return 'Новый заказ'
 
 
 @shared_task(name='shop.tasks.notify_manager', autoretry_for=(Exception,), default_retry_delay=60, retry_backoff=True)
@@ -159,7 +166,7 @@ def notify_manager_telegram(self, order_id):
 
 @shared_task(name='shop.tasks.notify_manager_sms', autoretry_for=(Exception,), default_retry_delay=60, retry_backoff=True)
 def notify_manager_sms(order_id, phone):
-    """ Texts a manager's phone the number of a new order or reservation """
+    """ Texts a manager's phone the number of a new order or reservation, under its title (new_order_title()) """
     order = existing_order(order_id)
     if order is None:
         return None

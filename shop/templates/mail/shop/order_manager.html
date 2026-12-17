@@ -1,6 +1,7 @@
 <table>
 <tr><td>Заказ:</td><td      style="font-size: 14pt;">{{ order.id }} от {{ order.created|date:"j.m.Y" }}</td></tr>
-<tr><td>Покупатель:</td><td style="font-size: 14pt;">{{ order.name }}</td></tr>
+{% if order.delivery == order.DELIVERY_EXPRESS %}<tr><td>Доставка:</td><td style="font-size: 14pt; font-weight: bold; color: #c00;">ЭКСПРЕСС</td></tr>
+{% endif %}<tr><td>Покупатель:</td><td style="font-size: 14pt;">{{ order.name }}</td></tr>
 <tr><td>Телефон:</td><td    style="font-size: 14pt;">{{ order.phone }}</td></tr>
 <tr><td>Адрес:</td><td      style="font-size: 14pt;">{{ order.address }}</td></tr>
 <tr><td>E-mail:</td><td                             >{{ order.email }}</td></tr>
