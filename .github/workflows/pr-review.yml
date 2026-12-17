@@ -63,13 +63,23 @@ jobs:
         uses: google-github-actions/run-gemini-cli@f77273f4c914e4bf38440cf36a0369cb64a37489  # v0.1.22
         env:
           GEMINI_CLI_TRUST_WORKSPACE: 'true'
+        # Neon thinks at medium, not its default high: thinking is most of a review's billed output. Its levels are
+        # low, medium, high and xhigh; it can't think less than low.
         with:
           gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
-          gemini_model: gemini-3.5-flash-lite
+          gemini_model: gemini-4-neon
           settings: |
             {
               "model": {
                 "maxSessionTurns": 25
+              },
+              "modelConfigs": {
+                "customOverrides": [
+                  {
+                    "match": {"model": "gemini-4-neon"},
+                    "modelConfig": {"generateContentConfig": {"thinkingConfig": {"thinkingLevel": "MEDIUM"}}}
+                  }
+                ]
               },
               "tools": {
                 "core": [
@@ -99,6 +109,66 @@ jobs:
             - Do not summarize or describe the changes, and do not comment on what is done well.
             - If there are no findings, the review is the single line `No findings.`
             - End your response with a final line containing exactly `VERDICT: BLOCK` if there is at least one Critical finding, or `VERDICT: PASS` otherwise.
+
+      # The CLI's JSON output, which run-gemini-cli keeps in gemini-artifacts/, counts the tokens of each model used.
+      # prompt is all input, cached included; the output billed is candidates and thoughts. A failed review spent
+      # tokens too; one that didn't run, or was cancelled, has no output.
+      - name: Report token use
+        if: always() && (steps.gemini.outcome == 'success' || steps.gemini.outcome == 'failure')
+        continue-on-error: true
+        run: |
+          python3 -c '
+          import json, pathlib
+          path = pathlib.Path("gemini-artifacts/stdout.log")
+          try:
+              models = json.loads(path.read_text(encoding="utf-8"))["stats"]["models"]
+              for name, metrics in models.items():
+                  tokens, requests = metrics["tokens"], metrics["api"]["totalRequests"]
+                  prompt, cached = tokens["prompt"], tokens["cached"]
+                  thoughts = tokens["thoughts"]
+                  output = tokens["candidates"] + thoughts
+                  print(f"::notice::{name}: {requests} requests, {prompt:,} input tokens ({cached:,} cached), "
+                        f"{output:,} output tokens ({thoughts:,} thinking)")
+          except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+              print(f"::warning::No token counts in {path}: {e!r}")
+          '
+
+      # A failed review says so on the pull request, which would otherwise show only the failed check. Google's error is
+      # posted without the API key, in case it quotes it: GitHub masks secrets only in the logs.
+      - name: Report a failed review
+        if: failure() && steps.gemini.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GEMINI_ERROR: ${{ steps.gemini.outputs.error }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          BODY_FILE: ${{ runner.temp }}/failed.md
+        run: |
+          python3 -c '
+          import json, os, pathlib, re
+          error = os.environ.get("GEMINI_ERROR", "").strip()
+          try:
+              parsed = json.loads(error)
+          except ValueError:
+              parsed = None
+          structured = isinstance(parsed, dict) and bool(parsed.get("message"))
+          if structured:
+              error = str(parsed["message"])
+          else:  # the end of the CLI output, where its error is
+              error = "\n".join(error.splitlines()[-20:])
+          key = os.environ.get("GEMINI_API_KEY", "")
+          if key:
+              error = error.replace(key, "***")
+          # a message starts with its status and summary, the CLI output ends with its error
+          error = (error[:2000] if structured else error[-2000:]) or "(no error output)"
+          fence = "`" * max([3] + [len(run) + 1 for run in re.findall(r"`+", error)])
+          run = "{GITHUB_SERVER_URL}/{GITHUB_REPOSITORY}/actions/runs/{GITHUB_RUN_ID}".format(**os.environ)
+          body = (f"**The review failed**, so this push has no review: the Gemini CLI stopped with an error. Once the "
+                  f"cause is fixed (credits or billing, say), re-run the failed job or push again.\n\n"
+                  f"{fence}\n{error}\n{fence}\n\n[The run]({run})\n")
+          pathlib.Path(os.environ["BODY_FILE"]).write_text(body, encoding="utf-8")
+          '
+          gh pr review "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --comment --body-file "$BODY_FILE"
 
       - name: Post review to pull request
         if: steps.api-key.outputs.present == 'true'
@@ -174,6 +244,8 @@ jobs:
           echo "**Verdict:** $verdict" >> "$GITHUB_STEP_SUMMARY"
           case "$verdict" in
             EMPTY)
+              gh pr review "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --comment --body \
+                "**The review failed**, so this push has no review: Gemini returned nothing. Re-run the failed job or push again."
               echo "::error::Gemini code review produced no output."
               exit 1 ;;
             BLOCK)
