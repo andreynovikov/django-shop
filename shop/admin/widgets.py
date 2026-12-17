@@ -144,7 +144,7 @@ class OrderItemProductLink(Widget):
         else:
             dimensions = ""
         return format_html(
-            '<p><a href="{}/products/{}.html" target="_blank" style="margin-right: 8px"><i class="ti ti-external-link"></i></a>'
+            '<p><a href="{}/products/{}/" target="_blank" style="margin-right: 8px"><i class="ti ti-external-link"></i></a>'
             '<input{} /><a href="{}?_popup=1" class="related-widget-wrapper-link" data-popup="yes">{}</a>'
             ' <a href="{}?_popup=1" class="related-widget-wrapper-link" data-popup="yes" title="Гарантийный талон"><i class="ti ti-ticket"></i></a>'
             '&nbsp;<span class="tiny">{}</span>{}</p>', SHOP_INFO.get('url_prefix', ''), quote(self.object.product.code), flatatt(final_attrs),

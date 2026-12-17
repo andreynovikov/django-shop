@@ -438,14 +438,14 @@ class ReviewListTests(AdminPageTests):
         few = count_queries(self.page)
         self.reviews(3, 4, 5, user=ShopUser.objects.create(phone='+79990000001'))
         self.assertEqual(count_queries(self.page), few)
-        self.assertContains(self.page(), '/products/p3.html#r')
+        self.assertContains(self.page(), '/products/p3/#r')
 
     def test_review_of_a_deleted_product_has_no_link(self):
         self.reviews(1)
         self.reviews(2, deleted=True)
         html = self.page().content.decode()
-        self.assertIn('/products/p1.html#r', html)
-        self.assertNotIn('/products/p2.html', html)
+        self.assertIn('/products/p1/#r', html)
+        self.assertNotIn('/products/p2/', html)
 
 
 @override_settings(ROOT_URLCONF=__name__)

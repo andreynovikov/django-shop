@@ -470,7 +470,7 @@ class ProductAdmin(ImportExportMixin, SortableAdminBase, admin.ModelAdmin, Dynam
 
     def view_on_site(self, obj):
         prefix = SHOP_INFO.get('url_prefix', '')
-        return f'{prefix}/products/{quote(obj.code)}.html'
+        return f'{prefix}/products/{quote(obj.code)}/'
 
     def get_changelist(self, request, **kwargs):
         return ProductChangeList
@@ -890,7 +890,7 @@ class ProductReviewAdmin(ReviewAdmin):
         if obj.is_public and product is not None:
             prefix = SHOP_INFO.get('url_prefix', '')
             # the symbol is HTML from the settings
-            return format_html('<a href="{}/products/{}.html#r{}">{}</a>', prefix, quote(product.code), obj.id,
+            return format_html('<a href="{}/products/{}/#r{}">{}</a>', prefix, quote(product.code), obj.id,
                                mark_safe(REVIEW_ADMIN_LINK_SYMBOL))
         else:
             return ''
