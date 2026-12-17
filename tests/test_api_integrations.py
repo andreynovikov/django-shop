@@ -79,12 +79,6 @@ class IntegrationTests(Base):
         self.assertEqual(self.client.get(f'/api/v0/integrations/{self.ozon.id}/').json(), integration)
         self.assertEqual(self.client.get('/api/v0/integrations/nope/bycode/').status_code, 404)
 
-    def test_old_names_until_the_storefronts_read_code(self):
-        integration = self.client.get('/api/v0/integrations/ozon/bycode/').json()
-        self.assertEqual(integration['utm_source'], 'ozon')
-        self.assertEqual(self.client.get('/api/v0/integrations/ozon/byutm/').json(), integration)
-        self.assertEqual(self.client.get('/api/v0/integrations/nope/byutm/').status_code, 404)
-
     def test_integrations_are_scoped_to_the_storefront(self):
         other_site = Site.objects.create(domain='other.test', name='Other storefront')
         SiteProfile.objects.create(site=other_site, frontend_key='other-storefront-key')

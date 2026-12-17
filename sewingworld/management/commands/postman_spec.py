@@ -34,7 +34,6 @@ PATH_VARIABLES = {
     ('/forum/topics/{id}/', 'id'): 'forumTopicId',
     ('/integrations/{id}/', 'id'): 'integrationId',
     ('/integrations/{id}/bycode/', 'id'): 'integrationCode',
-    ('/integrations/{id}/byutm/', 'id'): 'integrationCode',
     ('/kinds/{id}/', 'id'): 'kindId',
     ('/news/{id}/', 'id'): 'newsId',
     ('/orders/{id}/', 'id'): 'orderId',
