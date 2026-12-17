@@ -6,11 +6,14 @@
     update_cache: true
     cache_valid_time: 3600
 
-# The package makes a cluster, such as 17 main, and an upgrade another one beside it
+# The package makes a cluster, such as 17 main, and an upgrade another one beside it. Read in check mode too, where a
+# server that is to get PostgreSQL has no pg_lsclusters yet, and so no clusters.
 - name: List the PostgreSQL clusters
   ansible.builtin.command: pg_lsclusters --no-header
   register: server_postgresql_clusters
   changed_when: false
+  failed_when: server_postgresql_clusters.rc != 0 and not ansible_check_mode
+  check_mode: false
 
 - name: PostgreSQL settings
   ansible.builtin.template:
@@ -19,7 +22,7 @@
     owner: postgres
     group: postgres
     mode: "0644"
-  loop: "{{ server_postgresql_clusters.stdout_lines }}"
+  loop: "{{ server_postgresql_clusters.stdout_lines | default([]) }}"
   loop_control:
     label: "{{ item.split()[:2] | join(' ') }}"
   notify: Restart PostgreSQL

@@ -124,8 +124,11 @@
       - data_directory
   become: true
   become_user: postgres
+  # Not ~/.ansible/tmp, which Ansible would make in postgres's home with a warning
+  vars:
+    ansible_remote_tmp: /tmp
   changed_when: false
-  loop: "{{ server_postgresql_clusters.stdout_lines }}"
+  loop: "{{ server_postgresql_clusters.stdout_lines | default([]) }}"
   loop_control:
     label: "{{ item.split()[:2] | join(' ') }}"
   listen: Restart PostgreSQL
