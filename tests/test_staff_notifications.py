@@ -15,12 +15,14 @@ from django.test import RequestFactory, TestCase, override_settings
 from django.urls import path
 from django.utils import timezone
 
+from sewingworld.models import SiteProfile
+
 from shop.models import Order, Product, ProductReview, ShopUser, StaffNotification
 from shop.signals import review_posted
 from shop.tasks import stocks
-from shop.tasks.admin import notify_manager_sms, notify_review_posted
+from shop.tasks.admin import notify_manager, notify_manager_sms, notify_manager_telegram, notify_review_posted
 
-from .fixtures import add_product
+from .fixtures import add_product, mock_constance
 
 urlpatterns = [path('admin/', admin_site.urls)]
 
@@ -84,6 +86,28 @@ class OrderTests(TestCase):
         with mock.patch('shop.tasks.admin.send_sms') as send:
             notify_manager_sms.run(reservation.id, '+79990000001')
         send.assert_called_once_with('+79990000001', f'Резерв №{reservation.id}')
+
+    def test_express_order_is_marked_in_every_channel(self):
+        """ Staff hurry it, so its notices must not look like those of the other orders """
+        mock_constance(self)
+        SiteProfile.objects.create(site=self.site, manager_emails='main@shop.test')
+        express = Order.objects.create(user=self.user, site=self.site, delivery=Order.DELIVERY_EXPRESS)
+        ordinary = Order.objects.create(user=self.user, site=self.site)
+        with mock.patch('shop.tasks.admin.get_default_site', return_value=self.site), \
+                mock.patch('shop.tasks.admin.send_sms') as sms, mock.patch('shop.tasks.admin.send_message') as post:
+            for order in (express, ordinary):
+                notify_manager.run(order.id)
+                notify_manager_sms.run(order.id, '+79990000001')
+                notify_manager_telegram.run(order.id)
+        titles = [f'ЭКСПРЕСС: новый заказ №{express.id}', f'Новый заказ №{ordinary.id}']
+        self.assertEqual([call.args[1] for call in sms.call_args_list], titles)
+        self.assertEqual([call.args[0].splitlines()[0] for call in post.call_args_list], titles)
+        self.assertEqual([message.subject for message in mail.outbox], titles)
+        express_mail, ordinary_mail = mail.outbox
+        self.assertIn('ЭКСПРЕСС-ДОСТАВКА', express_mail.body)
+        self.assertIn('>ЭКСПРЕСС<', express_mail.alternatives[0].content)
+        self.assertNotIn('ЭКСПРЕСС', ordinary_mail.body)
+        self.assertNotIn('ЭКСПРЕСС', ordinary_mail.alternatives[0].content)
 
 
 class OtherEventTests(TestCase):
