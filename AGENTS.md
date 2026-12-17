@@ -95,7 +95,7 @@ python manage.py postman_spec /tmp/spec.json  # OpenAPI spec of the Postman coll
 ## Operations
 
 - Infrastructure, deployment, Celery units, frontends, backups and monitoring: `deploy/README.md`; the Ansible playbook: `deploy/ansible/README.md`; Postman: `postman/README.md`. Read the relevant one before infrastructure changes.
-- Change nginx in `deploy/ansible/roles/server/files/nginx/`, never on the server, and check a change doesn't reintroduce a weakness recorded in `PROBLEMS.md`. Site logs go to `/var/log/nginx`, never into `/www`.
+- Change nginx in `deploy/ansible/roles/server/files/nginx/`, never on the server. Site logs go to `/var/log/nginx`, never into `/www`.
 - Test playbook changes on a local systemd container with Pebble as the ACME server, never against production or Let's Encrypt.
 - Preserve per-connection `lock_timeout=5s` and its propagation to `pg_dump` (`sewingworld/settings/__init__.py`). Put frequently changing models in `DB_BACKUP['HOT_MODELS']`, log tables in `EXCLUDE_DATA_APPS`.
 - Keep `postman/prerequest.js`, `postman/test.js` and `tests/test_postman_spec.py` in sync; retain `allowSideEffects`. Look up current Postman IDs rather than assuming old ones.

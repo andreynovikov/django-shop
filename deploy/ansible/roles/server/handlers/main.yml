@@ -110,3 +110,31 @@
   ansible.builtin.systemd_service:
     name: docker
     state: restarted
+
+# Both handlers listen to "Restart PostgreSQL" and run in this order, so that a wrong setting stops the run before a
+# restart that would leave PostgreSQL down. postgres -C reads the configuration as a start would, and a running server
+# doesn't keep it from that.
+- name: Validate the PostgreSQL settings
+  ansible.builtin.command:
+    argv:
+      - "/usr/lib/postgresql/{{ item.split()[0] }}/bin/postgres"
+      - -D
+      - "/etc/postgresql/{{ item.split()[0] }}/{{ item.split()[1] }}"
+      - -C
+      - data_directory
+  become: true
+  become_user: postgres
+  # Not ~/.ansible/tmp, which Ansible would make in postgres's home with a warning
+  vars:
+    ansible_remote_tmp: /tmp
+  changed_when: false
+  loop: "{{ server_postgresql_clusters.stdout_lines | default([]) }}"
+  loop_control:
+    label: "{{ item.split()[:2] | join(' ') }}"
+  listen: Restart PostgreSQL
+
+- name: Restart PostgreSQL service
+  ansible.builtin.systemd_service:
+    name: postgresql
+    state: restarted
+  listen: Restart PostgreSQL

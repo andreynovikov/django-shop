@@ -34,8 +34,10 @@ DATABASES = {
         'CONN_HEALTH_CHECKS': True,
     },
 }
-# The DBaaS server has lock_timeout = 1 ms, so that any wait for a row lock fails, and its settings are out of reach.
-# Each connection sets its own, after any options of DATABASE_URL. backup_db passes it to pg_dump as PGOPTIONS.
+# Each connection waits at most 5 s for a lock, whatever the server's lock_timeout: production's DBaaS had 1 ms, which
+# failed any wait for a row lock, until it got 5 s in the hosting's panel (server_postgresql_settings in
+# deploy/ansible/roles/server/defaults/main.yml lists its settings). The value goes after any options of DATABASE_URL.
+# backup_db passes it to pg_dump as PGOPTIONS.
 _db_options = DATABASES['default'].setdefault('OPTIONS', {})
 _db_options['options'] = ' '.join(filter(None, [_db_options.get('options'), '-c lock_timeout=5s']))
 
