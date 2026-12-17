@@ -22,7 +22,7 @@ export default function BasketLink({ action, value }: { action: 'restore' | 'cle
 
   const { mutate, error } = useMutation({
     mutationFn: () => action === 'restore'
-      ? restoreBasket(value, new URLSearchParams(window.location.search).get('utm_source'))
+      ? restoreBasket(value)
       : clearBasket(value),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: basketKeys.all })

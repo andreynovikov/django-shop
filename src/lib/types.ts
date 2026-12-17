@@ -380,7 +380,6 @@ export interface Basket {
   total: number
   quantity: number
   phone: string
-  utm_source: string
 }
 
 export interface OrderInfo {
@@ -738,7 +737,7 @@ export interface ForumTopic {
 export interface Integration {
   id: number
   name: string
-  utm_source: string
+  code: string
   enabled: boolean
   output_template?: string  // the feed's template in templates/xml/, without .ejs; none means no feed
   output_all: boolean
