@@ -307,6 +307,14 @@ class PaymentTests(Base):
         self.assertEqual(self.details()['receipt']['customer']['email'], 'buyer@shop.test')
         self.assertEqual(self.details()['payment_method_data'], {'type': 'installments'})
 
+    def test_email_of_the_old_storefront(self):
+        """ Accounts of the old storefront keep addresses with spaces around them, or no address at all, which orders copy """
+        for email, receipt_email in ((' buyer@shop.test ', 'buyer@shop.test'), ('buyer@shop,test', None)):
+            with self.subTest(email=email):
+                Order.objects.filter(pk=self.order.pk).update(email=email)
+                self.pay()
+                self.assertEqual(self.details()['receipt']['customer'].get('email'), receipt_email)
+
     def test_bank_transfer_can_be_paid_by_card(self):
         """ The order page has the bill as well """
         Order.objects.filter(pk=self.order.pk).update(payment=Order.PAYMENT_TRANSFER)

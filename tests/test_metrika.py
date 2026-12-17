@@ -109,6 +109,19 @@ class UploadTests(Shop, TestCase):
         (url, data), = sent(self.urlopen)
         self.assertNotIn('emails', data['contacts'][0])
 
+    def test_buyer_with_an_address_of_the_old_storefront(self):
+        """ Accounts of the old storefront keep addresses with spaces around them, or no address at all: Metrika would refuse the contact """
+        order = self.visited()
+        for email, emails in ((' Buyer@Example.COM ', ['buyer@example.com']), ('buyer@example,com', None), ('buyer example.com', None)):
+            with self.subTest(email=email):
+                ShopUser.objects.filter(pk=self.user.pk).update(email=email)
+                self.urlopen.reset_mock()
+                result = metrika.ym_upload_user.apply((self.user.id, order.id))
+                self.assertEqual(result.status, 'SUCCESS', result.traceback)
+                (url, data), = sent(self.urlopen)
+                contact, = data['contacts']
+                self.assertEqual((contact['client_ids'], contact.get('emails')), ([CLIENT_ID], emails))
+
     def test_order(self):
         order = self.visited()
         result = metrika.ym_upload_order.apply((order.id,))
