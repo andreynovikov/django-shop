@@ -6,16 +6,21 @@ from types import SimpleNamespace
 from unittest import mock
 
 from django.contrib.admin.sites import site as admin_site
+from django.contrib.contenttypes.models import ContentType
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.contrib.sessions.backends.db import SessionStore
 from django.contrib.sites.models import Site
+from django.core import mail
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import path
+from django.utils import timezone
 
-from shop.models import Order, ShopUser, StaffNotification
+from shop.models import Order, Product, ProductReview, ShopUser, StaffNotification
 from shop.signals import review_posted
 from shop.tasks import stocks
 from shop.tasks.admin import notify_manager_sms, notify_review_posted
+
+from .fixtures import add_product
 
 urlpatterns = [path('admin/', admin_site.urls)]
 
@@ -94,6 +99,14 @@ class OtherEventTests(TestCase):
             with self.captureOnCommitCallbacks(execute=True):
                 review_posted(None, review, None)
         send.assert_called_once()
+
+    def test_review_mail(self):
+        """ Sent by a worker, which doesn't route the admin's URLs (settings.IS_ADMIN_SITE): the link is written out """
+        review = ProductReview.objects.create(content_type=ContentType.objects.get_for_model(Product), object_pk=str(add_product(1).pk),
+                                              site=Site.objects.get_current(), rating=5, comment='Хорошо', submit_date=timezone.now())
+        notify_review_posted.run(review.id)
+        message, = mail.outbox
+        self.assertIn(f'https://admin.sewing-world.ru/admin/shop/productreview/{review.id}/change/', message.body)
 
     def test_import_start_and_failure(self):
         with mock.patch.object(stocks.notify_staff, 'delay') as post:
