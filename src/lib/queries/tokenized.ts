@@ -20,8 +20,8 @@ export async function retriveIntegration(id: number) {
   return await tokenizedFetch<Integration>(`integrations/${id}/`)
 }
 
-export async function retriveIntegrationByUtm(utm: string) {
-  return await tokenizedFetch<Integration>(`integrations/${encodeURIComponent(utm)}/byutm/`)
+export async function retriveIntegrationByCode(code: string) {
+  return await tokenizedFetch<Integration>(`integrations/${encodeURIComponent(code)}/bycode/`)
 }
 
 export async function retriveIntegrationProducts(id: number) {
