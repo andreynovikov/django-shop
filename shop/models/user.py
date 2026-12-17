@@ -6,6 +6,7 @@ from datetime import timedelta
 from math import ceil
 
 from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, PermissionsMixin
+from django.contrib.postgres.indexes import GinIndex, OpClass
 from django.db import models, transaction
 from django.db.models.functions import Upper
 from django.utils import timezone
@@ -135,6 +136,12 @@ class ShopUser(AbstractBaseUser, PermissionsMixin):
             models.Index(fields=['id'], condition=models.Q(is_staff=True), name='shop_shopuser_staff'),
             # the checks that an email is taken (email__iexact)
             models.Index(Upper('email'), name='shop_shopuser_email_upper'),
+            # the order list's search (OrderAdmin.get_search_results): UPPER() of each field it looks in, as icontains compares
+            GinIndex(OpClass(Upper('name'), name='gin_trgm_ops'), name='shop_shopuser_name_trgm'),
+            GinIndex(OpClass(Upper('phone'), name='gin_trgm_ops'), name='shop_shopuser_phone_trgm'),
+            GinIndex(OpClass(Upper('email'), name='gin_trgm_ops'), name='shop_shopuser_email_trgm'),
+            GinIndex(OpClass(Upper('address'), name='gin_trgm_ops'), name='shop_shopuser_address_trgm'),
+            GinIndex(OpClass(Upper('postcode'), name='gin_trgm_ops'), name='shop_shopuser_postcode_trgm'),
         ]
         permissions = (
             ('wholesale', "Может покупать оптом"),

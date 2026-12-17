@@ -2,10 +2,11 @@ import logging
 
 from decimal import Decimal, ROUND_UP, ROUND_DOWN, ROUND_HALF_EVEN
 
+from django.contrib.postgres.indexes import GinIndex, OpClass
 from django.contrib.sites.models import Site
 from django.db import models
 from django.db.models import Index, Prefetch
-from django.db.models.functions import Upper
+from django.db.models.functions import Cast, Upper
 from django.utils import timezone
 from django.utils.formats import date_format
 
@@ -463,6 +464,20 @@ class Order(models.Model):
             # Granted to an account or its group, never implied by superuser, see sewingworld/api/common.py
             ('api_read_orders', "Может читать все заказы через API"),
         )
+        # the order list's search (OrderAdmin.get_search_results): UPPER() of each field it looks in, as icontains compares
+        indexes = [
+            GinIndex(OpClass(Upper(Cast('id', models.TextField())), name='gin_trgm_ops'), name='shop_order_id_trgm'),
+            GinIndex(OpClass(Upper('name'), name='gin_trgm_ops'), name='shop_order_name_trgm'),
+            GinIndex(OpClass(Upper('phone'), name='gin_trgm_ops'), name='shop_order_phone_trgm'),
+            GinIndex(OpClass(Upper('email'), name='gin_trgm_ops'), name='shop_order_email_trgm'),
+            GinIndex(OpClass(Upper('address'), name='gin_trgm_ops'), name='shop_order_address_trgm'),
+            GinIndex(OpClass(Upper('city'), name='gin_trgm_ops'), name='shop_order_city_trgm'),
+            GinIndex(OpClass(Upper('comment'), name='gin_trgm_ops'), name='shop_order_comment_trgm'),
+            GinIndex(OpClass(Upper('manager_comment'), name='gin_trgm_ops'), name='shop_order_mgr_comment_trgm'),
+            GinIndex(OpClass(Upper('integration_number'), name='gin_trgm_ops'), name='shop_order_int_number_trgm'),
+            GinIndex(OpClass(Upper('delivery_tracking_number'), name='gin_trgm_ops'), name='shop_order_tracking_trgm'),
+            GinIndex(OpClass(Upper('delivery_info'), name='gin_trgm_ops'), name='shop_order_deliv_info_trgm'),
+        ]
         constraints = [
             # A marketplace's order is registered once: integrations/orders.py looks the number up under a lock
             models.UniqueConstraint(fields=['integration', 'integration_number'], condition=~models.Q(integration_number=''),
@@ -518,7 +533,9 @@ class OrderItem(models.Model):
         verbose_name_plural = 'товарные позиции'
         ordering = ['id']
         indexes = [
-            Index(Upper('serial_number'), name='shop_orderitm_serialnumber_idx')
+            Index(Upper('serial_number'), name='shop_orderitm_serialnumber_idx'),
+            # the order list's search (OrderAdmin.get_search_results), which looks for a part of the number
+            GinIndex(OpClass(Upper('serial_number'), name='gin_trgm_ops'), name='shop_orderitem_serial_trgm'),
         ]
 
     @property
