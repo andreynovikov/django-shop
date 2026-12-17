@@ -53,6 +53,9 @@ all:
         # deploy/README.md. Leave out what there isn't.
         # server_prometheus_db_node_exporter: 10.0.0.4:9100
         # server_prometheus_postgres_exporter: 10.0.0.4:9187
+        # A PostgreSQL on this server, with production's settings (server_postgresql_settings of
+        # roles/server/defaults/main.yml)
+        # server_postgresql: true
     # Leave it empty until the backup host is ready, the production server skips its backup section then
     backup:
       hosts:

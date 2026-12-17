@@ -446,7 +446,14 @@ A new site's port 80 server includes `snippets/acme-challenge.conf` and redirect
 
 # PostgreSql setup\*
 
-- currently we use separate postgresql server, so this step should be skipped
+\* Production's database runs on the hosting's own server, so this step is skipped there. That server's settings are
+changed in the hosting's panel.
+
+With `server_postgresql: true` in `inventory.yml`, the `postgresql` tag installs Debian's PostgreSQL and writes
+`server_postgresql_settings` of [the server role's defaults](ansible/roles/server/defaults/main.yml) into each
+cluster's `conf.d/sewing-world.conf`. They are production's settings where they differ from PostgreSQL's defaults,
+each with its reason. Keep them in step with the hosting's panel, and scale the memory sizes to what the database gets
+on this server. A change of them restarts PostgreSQL once `postgres -C` has read them without an error.
 
 Create necessary roles and databases:
 
@@ -468,6 +475,12 @@ Import data from backup:
 
 ```sh
 cat sworld.db | psql sworld
+```
+
+The settings load `pg_stat_statements`. Its query statistics are read in a database that has the extension:
+
+```sql
+CREATE EXTENSION pg_stat_statements;
 ```
 
 # UWSGI setup

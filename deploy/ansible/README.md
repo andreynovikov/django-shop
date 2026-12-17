@@ -121,7 +121,9 @@ Then build new images, with a push or by re-running the last push's workflow, if
 The uploaded files in `media/` of a new server come back from the backups by themselves, once the backup host lets
 the server in, see "Uploaded files" in the quick setup of [deploy/README.md](../README.md#uploaded-files).
 
-PostgreSQL runs on a separate server.
+PostgreSQL runs on a separate server. The `postgresql` tag sets one up on this server only with
+`server_postgresql: true`, with production's settings, see "PostgreSql setup" in
+[deploy/README.md](../README.md#postgresql-setup).
 
 ## Nginx sites
 

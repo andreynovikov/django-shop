@@ -192,6 +192,30 @@ server_prometheus_static_jobs:
 server_prometheus_db_node_exporter: ""
 server_prometheus_postgres_exporter: ""
 
+# A PostgreSQL on this server, "PostgreSql setup" in deploy/README.md. Off, as production's database runs on the
+# hosting's own server. On, the postgresql tag installs Debian's PostgreSQL and writes the settings below into each
+# cluster's conf.d/sewing-world.conf; a change of them restarts PostgreSQL.
+server_postgresql: false
+# Production's settings where they differ from PostgreSQL 17's defaults, read from its pg_settings on 2026-12-17.
+# Production's server has one vCPU, 2 GB of RAM and NVMe storage, and its settings are changed in the hosting's panel:
+# keep the two in step. The memory sizes are for those 2 GB, so scale them to what the database gets on this server.
+# work_mem keeps its default of 4MB: the hosting's 436kB sent sorts and hashes to temporary files.
+server_postgresql_settings:
+  # These take effect on a restart
+  max_connections: 200
+  shared_buffers: 512MB  # a quarter of the RAM
+  wal_buffers: 16MB  # what the default, -1, gives with this shared_buffers
+  shared_preload_libraries: pg_stat_statements  # query statistics, see "PostgreSql setup" in deploy/README.md
+  # These on a reload
+  effective_cache_size: 1GB  # half the RAM: shared_buffers and the system's file cache together
+  maintenance_work_mem: 123MB  # index builds and VACUUM
+  random_page_cost: "1.1"  # NVMe reads a random page about as fast as the next one
+  effective_io_concurrency: 200  # reads in flight at once for bitmap heap scans, which NVMe serves
+  max_parallel_workers_per_gather: 0  # with one CPU, starting workers took most of a short query's time
+  jit: "off"  # compiling a stock query took ~77 ms of every call
+  lock_timeout: 5s  # the backend also sets it on each connection, see sewingworld/settings/__init__.py
+  idle_session_timeout: 15min  # closes sessions left idle
+
 # nginx-module-vts, which counts the traffic of each nginx site and upstream for the nginx job, see "nginx metrics" in
 # deploy/README.md. Debian has no package of it: the run builds it for the installed nginx from these sources, which
 # it checks against the checksums. A new nginx version needs the checksum of its source, nginx-<version>.tar.gz of

@@ -1,4 +1,5 @@
-# Sections of deploy/README.md. "PostgreSql setup" is skipped, the database runs on a separate server.
+# Sections of deploy/README.md. "PostgreSql setup" runs only with server_postgresql, as production's database runs on a
+# separate server.
 # Each section creates what the later ones need, so a run on a clean server sets it up completely: the backend before
 # its services, the storefronts before nginx, whose sites wait for their certificates.
 - name: Server setup
@@ -17,6 +18,12 @@
 - name: Docker setup
   ansible.builtin.import_tasks: docker.yml
   tags: docker
+
+# Before the backend's first start, which migrates its database
+- name: PostgreSQL setup
+  ansible.builtin.import_tasks: postgresql.yml
+  when: server_postgresql | bool
+  tags: postgresql
 
 - name: Web root setup
   ansible.builtin.import_tasks: www.yml

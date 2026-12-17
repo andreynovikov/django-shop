@@ -1,0 +1,5 @@
+# {{ ansible_managed }}
+# server_postgresql_settings of the server role, whose defaults give the reasons
+{% for name, value in server_postgresql_settings.items() %}
+{{ name }} = '{{ value | string | replace("'", "''") }}'
+{% endfor %}
