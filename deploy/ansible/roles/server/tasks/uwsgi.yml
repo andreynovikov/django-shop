@@ -73,20 +73,18 @@
   loop: "{{ server_uwsgi_apps | selectattr('site', 'in', server_deployed_sites) | list }}"
   loop_control:
     label: "{{ item.name }}"
-  register: uwsgi_sockets
 
-# A running app is restarted when its configuration or its site's secrets changed, or when it has just got its socket
-# unit: until then it accepts on a socket it bound itself.
+# A running app is restarted when its configuration or its site's secrets changed
 - name: Start uWSGI apps
   ansible.builtin.systemd_service:
-    name: uwsgi@{{ item.item.name }}.service
+    name: uwsgi@{{ item.name }}.service
     enabled: true
     state: >-
-      {{ 'restarted' if item is changed or uwsgi_units is changed or item.item.name in changed_configs
-         or item.item.site in backend_changed_sites | default([]) else 'started' }}
+      {{ 'restarted' if uwsgi_units is changed or item.name in changed_configs
+         or item.site in backend_changed_sites | default([]) else 'started' }}
     daemon_reload: true
-  loop: "{{ uwsgi_sockets.results }}"
+  loop: "{{ server_uwsgi_apps | selectattr('site', 'in', server_deployed_sites) | list }}"
   loop_control:
-    label: "{{ item.item.name }}"
+    label: "{{ item.name }}"
   vars:
     changed_configs: "{{ uwsgi_configs.results | select('changed') | map(attribute='item.name') | list }}"
