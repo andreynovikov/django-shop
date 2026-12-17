@@ -58,7 +58,7 @@ jobs:
             --jq '[.workflow_runs[] | select(.conclusion == "success")] | length')
           if [ "$passed" -eq 0 ]; then
             # A commit with the same tree was tested on the same files. Only the latest runs are searched: an older
-            # commit of main has a run of its own.
+            # commit of main has a run of its own. A run without a head commit has a null tree, which matches none.
             tested=$(TREE=$tree gh api "repos/$GITHUB_REPOSITORY/actions/workflows/tests.yml/runs?per_page=100" \
               --jq '[.workflow_runs[] | select(.conclusion == "success" and .head_commit.tree_id == env.TREE)]
                 | .[0].head_sha // empty')
