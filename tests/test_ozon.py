@@ -61,15 +61,15 @@ class OzonTests(TestCase):
         site = Site.objects.get(domain='ozon.ru')
         SiteProfile.objects.create(site=site)
         seller = Contractor.objects.create(code='ozon-seller', name='Продавец')
+        cls.user = ShopUser.objects.create(phone='0002')  # the marketplace's service user, whom its orders are placed for
         cls.integration = Integration.objects.create(
             name='Ozon', utm_source='ozon', source_site=site, target_site=Site.objects.get_current(),
-            uses_api=True, enabled=True, seller=seller,
+            uses_api=True, enabled=True, seller=seller, user=cls.user,
             settings={
                 'client_id': '42', 'api_key': 'test-ozon-key',
                 'warehouses': [{'id': 101}, {'id': 102, 'is_express': True}],
             },
         )
-        cls.user = ShopUser.objects.create(phone='0002')
         ShopUser.objects.create(phone='000')  # the system user, under whom the marketplace's changes are recorded
         cls.product = add_product(1, article='machine')
 
@@ -183,7 +183,7 @@ class OzonTests(TestCase):
         # ozon and ozon_rfbs share a seller account: rFBS duplicated the orders of the other integration once.
         rfbs = Integration.objects.create(
             name='Ozon rFBS', utm_source='ozon_rfbs', source_site=self.integration.source_site,
-            target_site=self.integration.target_site, uses_api=True, enabled=True, seller=self.integration.seller,
+            target_site=self.integration.target_site, uses_api=True, enabled=True, seller=self.integration.seller, user=self.user,
             settings={**self.integration.settings, 'warehouses': [{'id': 201, 'is_express': True}, {'id': 201}]},
         )
         own, other = posting('123-1-1', delivery_method={'warehouse_id': 101}), posting('123-2-1', delivery_method={'warehouse_id': 201})
@@ -206,7 +206,7 @@ class OzonTests(TestCase):
         order = Order.objects.get()
 
         shared = Integration.objects.create(
-            name='Ozon 2', utm_source='ozon_2', source_site=self.integration.source_site,
+            name='Ozon 2', utm_source='ozon_2', source_site=self.integration.source_site, user=self.user,
             target_site=self.integration.target_site, uses_api=True, enabled=True, seller=self.integration.seller, settings={'client_id': '42', 'api_key': 'test-ozon-key'},
         )
         filters = {key: value for key, value in POSTING_REQUEST['filter'].items() if key != 'warehouse_ids'}

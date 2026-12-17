@@ -81,11 +81,12 @@ class YandexMarketOrderTests(TestCase):
         site = Site.objects.create(domain='market.yandex.ru', name='Яндекс Маркет')
         SiteProfile.objects.create(site=site)
         seller = Contractor.objects.create(code='ym-seller', name='Продавец')
+        cls.user = ShopUser.objects.create(phone='0000')  # the marketplace's service user, whom its orders are placed for
         cls.integration = Integration.objects.create(
             name='Яндекс Маркет', utm_source='beru', source_site=site, target_site=Site.objects.get_current(),
             uses_api=True, uses_boxes=True, enabled=True, seller=seller, settings={'ym_campaign': '123', 'api_key': 'test-api-key'},
+            user=cls.user,
         )
-        cls.user = ShopUser.objects.create(phone='0000')
         ShopUser.objects.create(phone='000')  # the system user, under whom the marketplace's changes are recorded
         cls.product = add_product(1, article='machine')
 

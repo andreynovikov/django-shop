@@ -50,12 +50,12 @@ class WildberriesTests(TestCase):
         site = Site.objects.get(domain='wildberries.ru')
         SiteProfile.objects.create(site=site, manager_phones='+79990000001')
         seller = Contractor.objects.create(code='wb-seller', name='Продавец')
+        cls.user = ShopUser.objects.create(phone='0003')  # the marketplace's service user, whom its orders are placed for
         cls.integration = Integration.objects.create(
             name='Wildberries', utm_source='wb', source_site=site, target_site=Site.objects.get_current(),
             uses_api=True, enabled=True, seller=seller, settings={'warehouse_id': 101, 'api_key': 'test-wb-key'},
-            manager_phones='+79990000002, +79990000001',
+            manager_phones='+79990000002, +79990000001', user=cls.user,
         )
-        cls.user = ShopUser.objects.create(phone='0003')
         ShopUser.objects.create(phone='000')  # the system user, under whom the marketplace's changes are recorded
         cls.product = add_product(1, article='machine', gtin='4603743187500', gtins=['4603743187517'])
         cls.product_link = ProductIntegration.objects.create(product=cls.product, integration=cls.integration, notify_stock=True)

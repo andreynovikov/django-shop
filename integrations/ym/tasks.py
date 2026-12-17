@@ -35,7 +35,7 @@ from shop.models import Integration, Order, Product, ProductIntegration
 
 logger = logging.getLogger('ym')
 
-EXCHANGE = OrderExchange('Яндекс Маркет', 'Яндекс Маркетом', user_phone='0000', logger='ym')
+EXCHANGE = OrderExchange('Яндекс Маркет', 'Яндекс Маркетом', logger='ym')
 
 
 class TaskFailure(IntegrationFailure):

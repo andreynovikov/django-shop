@@ -34,7 +34,7 @@ from shop.tasks.user_interaction import send_message
 
 logger = logging.getLogger('wb')
 
-EXCHANGE = OrderExchange('Wildberries', 'Wildberries', user_phone='0003', logger='wb')
+EXCHANGE = OrderExchange('Wildberries', 'Wildberries', logger='wb')
 
 # The statuses of an assembly task (сборочное задание, an order) that change the order: wbStatus, Wildberries' own,
 # takes precedence over supplierStatus, the seller's. The others leave it as it is: supplierStatus new (a new

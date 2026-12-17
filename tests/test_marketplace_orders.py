@@ -5,8 +5,10 @@ tasks. See settings.py on how to run.
 """
 import threading
 import time
+from importlib import import_module
 from unittest import mock
 
+from django.apps import apps
 from django.contrib.sites.models import Site
 from django.db import DatabaseError, IntegrityError, connection, transaction
 from django.test import TestCase, TransactionTestCase
@@ -23,13 +25,13 @@ class ExchangeSetup:
         add_marketplace_sites()
         site = Site.objects.get(domain='wildberries.ru')
         SiteProfile.objects.create(site=site)
+        self.user = ShopUser.objects.create(phone='0003')
         self.integration = Integration.objects.create(
             name='Wildberries', utm_source='wb', source_site=site,
-            target_site=Site.objects.get_current(), uses_api=True, enabled=True,
+            target_site=Site.objects.get_current(), uses_api=True, enabled=True, user=self.user,
         )
-        ShopUser.objects.create(phone='0003')
         self.product = add_product(1, article='machine')
-        self.exchange = OrderExchange('Wildberries', 'Wildberries', user_phone='0003', logger='wb')
+        self.exchange = OrderExchange('Wildberries', 'Wildberries', logger='wb')
 
     def lines(self):
         return {self.product: (1, 0)}, []
@@ -71,14 +73,68 @@ class RegistrationTests(ExchangeSetup, TestCase):
             order(self.integration, '')
         self.assertEqual(Order.objects.filter(integration_number='555').count(), 2)
 
+    def test_the_order_is_the_integrations_users_and_none_is_placed_without_one(self):
+        other_user = ShopUser.objects.create(phone='0004')
+        other = Integration.objects.create(name='WB 2', utm_source='wb2', source_site=self.integration.source_site,
+                                           target_site=self.integration.target_site, uses_api=True, enabled=True, user=other_user)
+        self.assertEqual(self.exchange.register(self.integration, 555, self.lines).user, self.user)
+        self.assertEqual(self.exchange.register(other, 556, self.lines).user, other_user)
+
+        Integration.objects.filter(pk=other.pk).update(user=None)
+        other.refresh_from_db()
+        baskets = Basket.objects.count()
+        with self.assertRaisesMessage(ValueError, 'Wildberries: у интеграции WB 2 не указан пользователь заказов'):
+            self.exchange.register(other, 557, self.lines)
+        self.assertFalse(Order.objects.filter(integration_number='557').exists())
+        self.assertEqual(Basket.objects.count(), baskets)
+
     def test_an_account_shared_by_integrations_of_the_api_only(self):
         """ Not by one on the marketplace's site whose orders staff add, whose numbers are theirs """
-        exchange = OrderExchange('Wildberries', 'Wildberries', user_phone='0003', logger='wb', shared_accounts=True)
+        exchange = OrderExchange('Wildberries', 'Wildberries', logger='wb', shared_accounts=True)
         other = Integration.objects.create(name='WB 2', utm_source='wb2', source_site=self.integration.source_site,
                                            target_site=self.integration.target_site, uses_api=True)
         Integration.objects.create(name='WB FBO', utm_source='wb_fbo', source_site=self.integration.source_site,
                                    target_site=self.integration.target_site, manual_orders=True, uses_fbo=True)
         self.assertEqual(set(exchange.scope(self.integration)), {self.integration, other})
+
+
+class ServiceUserMigrationTests(TestCase):
+    """ Migration shop 0305 names the users that the exchanges placed their orders for, by phone until then """
+    migration = import_module('shop.migrations.0305_integration_user')
+
+    def test_integrations_of_the_api_get_the_user_of_their_marketplace(self):
+        add_marketplace_sites()
+        sites = {domain: Site.objects.get_or_create(domain=domain, defaults={'name': domain})[0]
+                 for domain in ('market.yandex.ru', 'ozon.ru', 'wildberries.ru', 'mvideo.ru')}
+        users = {phone: ShopUser.objects.create(phone=phone) for phone in ('0000', '0002', '0003')}
+        storefront = Site.objects.get_current()
+        own = ShopUser.objects.create(phone='0005')
+
+        def integration(utm_source, domain, **fields):
+            return Integration.objects.create(name=utm_source, utm_source=utm_source, source_site=sites[domain], target_site=storefront,
+                                              **{'uses_api': True, **fields})
+
+        expected = {
+            integration('beru', 'market.yandex.ru'): users['0000'],
+            integration('taxi', 'market.yandex.ru', enabled=False): users['0000'],
+            integration('ozon', 'ozon.ru'): users['0002'],
+            integration('wb', 'wildberries.ru'): users['0003'],
+            integration('wb_own', 'wildberries.ru', user=own): own,  # named already
+            integration('wb_fbo', 'wildberries.ru', uses_api=False, manual_orders=True): None,  # no exchange's
+            integration('mvideo', 'mvideo.ru'): None,  # no exchange
+        }
+        self.migration.name_service_users(apps, None)
+        for item, user in expected.items():
+            item.refresh_from_db()
+            self.assertEqual(item.user, user, item.utm_source)
+
+    def test_nothing_without_the_users(self):
+        add_marketplace_sites()
+        ozon = Integration.objects.create(name='Ozon', utm_source='ozon', source_site=Site.objects.get(domain='ozon.ru'),
+                                          target_site=Site.objects.get_current(), uses_api=True)
+        self.migration.name_service_users(apps, None)
+        ozon.refresh_from_db()
+        self.assertIsNone(ozon.user)
 
 
 class RegistrationRaceTests(ExchangeSetup, TransactionTestCase):
