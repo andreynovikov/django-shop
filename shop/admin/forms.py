@@ -8,6 +8,7 @@ from django import forms
 from django.conf import settings
 from django.contrib.admin.widgets import FilteredSelectMultiple
 from django.contrib.sites.models import Site
+from django.db.models import Q
 
 from mptt.forms import TreeNodeMultipleChoiceField
 from import_export.forms import ImportForm, ConfirmImportForm, ExportForm
@@ -389,6 +390,15 @@ class ProductSetFormSet(forms.BaseInlineFormSet):
 
 class ChangedFieldsInlineFormSet(forms.BaseInlineFormSet):
     """ Saves the fields of each row that the staff member changed, see ChangedFieldsFormMixin """
+    def _construct_form(self, i, **kwargs):
+        form = super()._construct_form(i, **kwargs)
+        if self.save_as_new:
+            # Every row of a copy ("Сохранить как новый") is new: its values, as the page showed them, are no reason
+            # to skip it as unchanged
+            for field in form.fields.values():
+                field.show_hidden_initial = False
+        return form
+
     def save_existing(self, form, obj, commit=True):
         if not commit:
             return super().save_existing(form, obj, commit=commit)
@@ -473,9 +483,17 @@ class OrderAdminForm(ChangedFieldsFormMixin, forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super(OrderAdminForm, self).__init__(*args, **kwargs)
-        if 'integration' in self.fields:
-            self.fields['integration'].queryset = self.fields['integration'].queryset.select_related('target_site')
         instance = kwargs.get('instance')
+        if 'integration' in self.fields:
+            field = self.fields['integration']
+            field.queryset = field.queryset.select_related('target_site')
+            current = instance.integration if instance and instance.integration_id else None
+            if current is None or current.manual_orders:
+                # The order of an integration whose orders staff add (OrderAdmin.staff_integration_page()): one of those
+                # that take them, or the one it has
+                taking = Q(manual_orders=True, enabled=True)
+                field.queryset = field.queryset.filter(taking | Q(pk=current.pk) if current else taking)
+                field.required = True
         if 'buyer' in self.fields:
             self.fields['buyer'].queryset = Contractor.objects.filter(is_seller=False)
         if 'seller' in self.fields:
@@ -496,8 +514,15 @@ class OrderAdminForm(ChangedFieldsFormMixin, forms.ModelForm):
         # OrderAdmin.change_view() sets it when the page doesn't hold the lock on the order (shop/order_lock.py)
         if self.lock_error:
             raise forms.ValidationError(self.lock_error)
+        # An order that staff add for an integration is placed on its source site, as its API's orders are; on a
+        # change of the integration OrderAdmin.save_model() saves the site with it
+        integration = cleaned_data.get('integration')
+        if (integration is not None and integration.manual_orders
+                and (self.instance.pk is None or 'integration' in self.changed_data)):
+            self.instance.site = integration.source_site
         # The form checks the model's constraint only when it has both fields, and an order of an integration without
-        # an API has no integration field; the field's error also skips the model's check, not to say it twice
+        # an API has no integration field unless staff add its orders; the field's error also skips the model's check,
+        # not to say it twice
         if {'integration', 'integration_number'} & set(self.changed_data):
             integration, number = (cleaned_data.get(name) if name in self.fields else getattr(self.instance, name)
                                    for name in ('integration', 'integration_number'))

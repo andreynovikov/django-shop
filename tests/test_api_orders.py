@@ -344,11 +344,16 @@ class CreateTests(Base):
         self.assertEqual((order.integration, order.site, order.utm_source), (integration, self.site, 'agg'))
 
     def test_no_marketplace_or_disabled_integration_for_a_storefront_order(self):
-        """ A marketplace's order would go to its site, prices and 1C contractors, and stop the buyer's notices """
+        """
+        A marketplace's order would go to its site, prices and 1C contractors, and stop the buyer's notices; one that
+        staff add for an integration would hand its products to whoever registers their warranty cards
+        """
         ozon = Integration.objects.create(name='Ozon', utm_source='ozon', source_site=Site.objects.get(domain='ozon.ru'),
                                           target_site=self.site, enabled=True, uses_api=True, seller=self.seller)
         Integration.objects.create(name='Disabled', utm_source='off', source_site=self.site, target_site=self.site)
-        for utm_source in (ozon.utm_source, 'off'):
+        Integration.objects.create(name='Ozon FBO', utm_source='ozon_fbo', source_site=self.site, target_site=self.site, enabled=True,
+                                   manual_orders=True, uses_fbo=True)
+        for utm_source in (ozon.utm_source, 'off', 'ozon_fbo'):
             with self.subTest(utm_source):
                 Basket.objects.filter(pk=self.fill_basket()).update(utm_source=utm_source)
                 response = self.client.post('/api/v0/orders/')
@@ -1380,10 +1385,13 @@ class SerialTests(Base):
                 self.assertEqual(self.register(number, client=other).status_code, 400)
         self.assertEqual(Serial.objects.get().user, self.user)
 
-    def fbo_sale(self, number):
-        """ A machine with the serial number sold on a marketplace's own warehouse, as staff record it """
-        seller = ShopUser.objects.create(phone='+74950000000')
-        order = Order.objects.create(user=seller, name='Озон FBO', site=self.site, status=Order.STATUS_FINISHED)
+    def fbo_sale(self, number, **integration):
+        """ A machine with the serial number sent to a marketplace's warehouse, as staff record it, which sold it there """
+        fbo_site = Site.objects.get_or_create(domain='ozon-fbo', defaults={'name': 'Ozon FBO'})[0]
+        integration = Integration.objects.create(name='Ozon FBO', utm_source=f'fbo_{number.lower()}', source_site=fbo_site,
+                                                 target_site=self.site, enabled=True, **{'manual_orders': True, 'uses_fbo': True, **integration})
+        seller = ShopUser.objects.get_or_create(phone='+74950000000')[0]
+        order = Order.objects.create(user=seller, name='Озон FBO', site=fbo_site, integration=integration, status=Order.STATUS_WAITING)
         order.items.create(product=self.machine, product_price=20000, serial_number=number)
         return order
 
@@ -1396,9 +1404,24 @@ class SerialTests(Base):
             self.assertEqual(self.register('fbo1').status_code, 400)
         copy = Order.objects.get(user=self.user)
         self.assertEqual((copy.status, copy.items.get().serial_number), (Order.STATUS_DONE, 'FBO1'))
-        self.assertEqual(Serial.objects.get().number, 'FBO1')  # stripped
+        self.assertEqual((copy.site, copy.integration, copy.created), (sale.site, None, sale.created))  # the customer's own order
+        self.assertEqual((Serial.objects.get().number, Serial.objects.get().order, Serial.objects.get().approved), ('FBO1', copy, True))  # stripped
         send_task.assert_called_once_with('shop.tasks.update_order', (sale.pk, {}),
                                           {'append': {'manager_comment': f'Товар с серийным номером FBO1 перенесён в заказ №{copy.pk}'}})
+
+    def test_only_an_integration_that_uses_fbo_hands_its_sales_over(self):
+        """ Not an order named so, nor one of another integration whose orders staff add """
+        named = self.fbo_sale('FBO3', uses_fbo=False)
+        Order.objects.filter(pk=named.pk).update(integration=None)
+        self.fbo_sale('FBO4', uses_fbo=False)
+        for number, sale in (('FBO3', named), ('FBO4', Order.objects.get(item__serial_number='FBO4'))):
+            with self.subTest(number):
+                with mock.patch('shop.models.serial.current_app.send_task') as send_task, self.captureOnCommitCallbacks(execute=True):
+                    self.assertEqual(self.register(number).status_code, 201)
+                send_task.assert_not_called()
+                serial = Serial.objects.get(number=number)
+                self.assertEqual((serial.order, serial.approved), (sale, False))  # staff check it
+        self.assertFalse(Order.objects.filter(user=self.user).exists())
 
     def test_a_submit_that_loses_the_race_leaves_no_copy_of_the_order(self):
         self.fbo_sale('FBO2')

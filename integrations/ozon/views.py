@@ -48,7 +48,7 @@ def notifications(request, integration_id):
     if not any(sender in network for network in OZON_NETWORKS):
         return _error(403, 'Forbidden')
 
-    integration = Integration.objects.filter(pk=integration_id, source_site__domain='ozon.ru', enabled=True).only('settings').first()
+    integration = Integration.objects.filter(pk=integration_id, source_site__domain='ozon.ru', enabled=True, uses_api=True).only('settings').first()
     token = (integration.settings or {}).get('push_token') if integration else None
     if not isinstance(token, str) or not token or not constant_time_compare(request.GET.get('token', ''), token):
         return _error(403, 'Forbidden')

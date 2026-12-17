@@ -37,9 +37,10 @@ class Serial(models.Model):
     def register(cls, sn, user):
         """
         Registers the user's warranty card of the serial number. It is approved when an order of the user has the
-        number, or a marketplace's FBO order, whose item is then copied to a new order of the user; otherwise staff
-        check it. Returns None when the number is registered already, in whatever case: a repeated submit, even at
-        the same time, leaves no second card and no second copy of the order.
+        number, or an order that sent it to a marketplace's warehouse (an integration that uses FBO), whose item is
+        then copied to a new order of the user; otherwise staff check it. Returns None when the number is registered
+        already, in whatever case: a repeated submit, even at the same time, leaves no second card and no second copy
+        of the order.
         """
         sn = sn.strip()
         if cls.objects.filter(number__iexact=sn).exists():
@@ -66,8 +67,9 @@ class Serial(models.Model):
             return cls(number=sn, user=user, product=item.product, order=item.order, purchase_date=purchase_date,
                        approved=True)
 
-        if 'FBO' in item.order.name:  # TODO: find proper way to identify such orders
-            # Record the FBO sale under the claimant while keeping the original purchase date.
+        if item.order.integration_id and item.order.integration.uses_fbo:
+            # Record the FBO sale under the claimant while keeping the original purchase date. The copy has no
+            # integration: it is the claimant's order, not one that sends goods to the marketplace.
             order = Order(
                 site=item.order.site,
                 user=user,

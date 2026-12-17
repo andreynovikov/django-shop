@@ -225,7 +225,7 @@ def get_integration_unfulfilled_orders(self, account, target_site_id=None):
 @shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, retry_backoff=30, retry_backoff_max=300)
 @sensitive_variables()
 def sync_integration_posting(self, integration_id, posting_number):
-    integration = Integration.objects.filter(pk=integration_id, source_site__domain='ozon.ru', enabled=True).first()
+    integration = Integration.objects.filter(pk=integration_id, source_site__domain='ozon.ru', enabled=True, uses_api=True).first()
     if integration is None or not (integration.settings or {}).get('push_token'):
         return False
 
@@ -247,7 +247,7 @@ def sync_integration_posting(self, integration_id, posting_number):
 @shared_task
 def get_unfulfilled_orders():
     total = 0
-    for integration in Integration.objects.filter(source_site__domain='ozon.ru', enabled=True):
+    for integration in Integration.objects.filter(source_site__domain='ozon.ru', enabled=True, uses_api=True):
         get_integration_unfulfilled_orders.s(integration.utm_source, target_site_id=integration.target_site_id).apply_async()
         total += 1
     return total
@@ -370,7 +370,7 @@ def mail_detached_products(integration_id, rows):
 def notify_marked_stocks(self):
     """ Sends the stock of the products marked in each Ozon integration, in chunks that fill a request each """
     total = 0
-    for integration in Integration.objects.filter(source_site__domain='ozon.ru', enabled=True):
+    for integration in Integration.objects.filter(source_site__domain='ozon.ru', enabled=True, uses_api=True):
         products = ProductIntegration.objects.order_by().filter(integration=integration, notify_stock=True)
         products = list(products.values_list('product_id', flat=True).distinct())
         size = max(1, STOCK_REQUEST_LIMIT // max(1, len(integration.settings.get('warehouses', []))))

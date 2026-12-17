@@ -329,7 +329,7 @@ class ProductRemovalTests(TestCase):
         add_marketplace_sites()
         self.integration = Integration.objects.create(
             name='Wildberries', utm_source='wb', source_site=Site.objects.get(domain='wildberries.ru'),
-            target_site=Site.objects.get_current(), enabled=True, settings={'warehouse_id': 101})
+            target_site=Site.objects.get_current(), uses_api=True, enabled=True, settings={'warehouse_id': 101})
         self.product = add_product(1, gtin='4603743187500')
         self.link = ProductIntegration.objects.create(product=self.product, integration=self.integration, meta={'chrtID': 42})
         self.zero_out = self.enterContext(patch('integrations.wb.signals.zero_out_stocks'))
@@ -363,3 +363,31 @@ class ProductRemovalTests(TestCase):
 
     def test_not_when_the_integration_goes_too(self):
         self.assertEqual(self.removed(lambda: Integration.objects.filter(pk=self.integration.pk).delete()), [])
+
+
+class OtherIntegrationsOfTheSiteTests(TestCase):
+    """
+    An integration on Wildberries' site without the API, such as one of the goods staff send to its warehouse (FBO),
+    takes no part in the exchange: it has none of its settings
+    """
+
+    def setUp(self):
+        add_marketplace_sites()
+        site, storefront = Site.objects.get(domain='wildberries.ru'), Site.objects.get_current()
+        self.integration = Integration.objects.create(name='Wildberries', utm_source='wb', source_site=site, target_site=storefront,
+                                                      uses_api=True, enabled=True, settings={'warehouse_id': 101})
+        fbo = Integration.objects.create(name='WB FBO', utm_source='wb_fbo', source_site=site, target_site=storefront, enabled=True,
+                                         manual_orders=True, uses_fbo=True)
+        product = add_product(1, gtin='4603743187500')
+        for integration in (self.integration, fbo):
+            ProductIntegration.objects.create(product=product, integration=integration, notify_stock=True)
+
+    def test_polls_and_stock_take_only_the_integrations_of_the_api(self):
+        for poll, task in ((tasks.get_new_orders, 'get_integration_new_orders'), (tasks.get_detached_orders, 'get_integration_detached_orders'),
+                           (tasks.get_order_statuses, 'get_integration_order_statuses')):
+            with self.subTest(task), patch(f'integrations.wb.tasks.{task}') as polled:
+                self.assertEqual(poll.run(), 1)
+                polled.s.assert_called_once_with('wb', target_site_id=self.integration.target_site_id)
+        with patch('integrations.wb.tasks.notify_product_stocks') as notify:
+            self.assertEqual((tasks.notify_marked_stocks.run(), tasks.notify_integration_stocks.run()), (1, 1))
+        self.assertEqual({call.args[1] for call in notify.s.call_args_list}, {'wb'})

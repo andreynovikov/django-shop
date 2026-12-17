@@ -76,7 +76,7 @@ class Command(BaseCommand):
             self.stdout.write(f"{title}: {status['level']}")
             for item in status['problems']:
                 self.stdout.write(f"  {item['level']}: {item['name']}: {item['error']}")
-        for integration in Integration.objects.filter(source_site__domain='wildberries.ru', enabled=True):
+        for integration in Integration.objects.filter(source_site__domain='wildberries.ru', enabled=True, uses_api=True):
             expiry = health.token_expiry((integration.settings or {}).get('api_key', ''))
             if expiry is not None:
                 self.stdout.write(f'{integration}: token expires {timezone.localtime(expiry):%Y-%m-%d %H:%M}')

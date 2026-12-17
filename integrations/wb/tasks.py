@@ -158,7 +158,7 @@ def get_integration_new_orders(self, account, target_site_id=None):
 @shared_task
 def get_new_orders():
     total = 0
-    for integration in Integration.objects.filter(source_site__domain='wildberries.ru', enabled=True):
+    for integration in Integration.objects.filter(source_site__domain='wildberries.ru', enabled=True, uses_api=True):
         get_integration_new_orders.s(integration.utm_source, target_site_id=integration.target_site_id).apply_async()
         total += 1
     return total
@@ -191,7 +191,7 @@ def get_integration_detached_orders(self, account, target_site_id=None):
 @shared_task
 def get_detached_orders():
     total = 0
-    for integration in Integration.objects.filter(source_site__domain='wildberries.ru', enabled=True):
+    for integration in Integration.objects.filter(source_site__domain='wildberries.ru', enabled=True, uses_api=True):
         get_integration_detached_orders.s(integration.utm_source, target_site_id=integration.target_site_id).apply_async()
         total += 1
     return total
@@ -227,7 +227,7 @@ def get_integration_order_statuses(self, account, target_site_id=None):
 @shared_task
 def get_order_statuses():
     total = 0
-    for integration in Integration.objects.filter(source_site__domain='wildberries.ru', enabled=True):
+    for integration in Integration.objects.filter(source_site__domain='wildberries.ru', enabled=True, uses_api=True):
         get_integration_order_statuses.s(integration.utm_source, target_site_id=integration.target_site_id).apply_async()
         total += 1
     return total
@@ -350,7 +350,7 @@ def _notify_product_stocks(integration, products, zero_out):
 @shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, retry_backoff=300, retry_jitter=False)
 def notify_marked_stocks(self):
     total = 0
-    for integration in Integration.objects.filter(source_site__domain='wildberries.ru', enabled=True):
+    for integration in Integration.objects.filter(source_site__domain='wildberries.ru', enabled=True, uses_api=True):
         if integration.settings.get('warehouse_id', 0) == 0:
             continue
 
@@ -368,7 +368,7 @@ def notify_marked_stocks(self):
 @shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, retry_backoff=300, retry_jitter=False)
 def notify_integration_stocks(self):
     total = 0
-    for integration in Integration.objects.filter(source_site__domain='wildberries.ru', enabled=True):
+    for integration in Integration.objects.filter(source_site__domain='wildberries.ru', enabled=True, uses_api=True):
         if integration.settings.get('warehouse_id', 0) == 0:
             continue
 

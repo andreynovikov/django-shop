@@ -26,7 +26,8 @@ class Basket(models.Model):
     # account with that phone.
     phone = models.CharField(max_length=30, blank=True)
     # Where the customer came from, from the link in an abandoned basket notice or an integration's order: a storefront
-    # order takes the site's enabled integration with this utm_source that doesn't use the API, see Order.register()
+    # order takes the site's enabled integration with this utm_source that uses no API and whose orders staff don't
+    # add, see Order.register()
     utm_source = models.CharField(max_length=20, blank=True)
     # Made for the customer rather than by them: by an integration, a preorder or the link in an abandoned basket
     # notice. It gets no abandoned basket notice.

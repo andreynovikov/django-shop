@@ -71,6 +71,15 @@ class RegistrationTests(ExchangeSetup, TestCase):
             order(self.integration, '')
         self.assertEqual(Order.objects.filter(integration_number='555').count(), 2)
 
+    def test_an_account_shared_by_integrations_of_the_api_only(self):
+        """ Not by one on the marketplace's site whose orders staff add, whose numbers are theirs """
+        exchange = OrderExchange('Wildberries', 'Wildberries', user_phone='0003', logger='wb', shared_accounts=True)
+        other = Integration.objects.create(name='WB 2', utm_source='wb2', source_site=self.integration.source_site,
+                                           target_site=self.integration.target_site, uses_api=True)
+        Integration.objects.create(name='WB FBO', utm_source='wb_fbo', source_site=self.integration.source_site,
+                                   target_site=self.integration.target_site, manual_orders=True, uses_fbo=True)
+        self.assertEqual(set(exchange.scope(self.integration)), {self.integration, other})
+
 
 class RegistrationRaceTests(ExchangeSetup, TransactionTestCase):
     serialized_rollback = True  # the current Site from migrations, which an earlier TransactionTestCase flushes
