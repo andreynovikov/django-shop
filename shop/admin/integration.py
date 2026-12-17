@@ -23,6 +23,7 @@ class IntegrationAdmin(admin.ModelAdmin):
     list_select_related = ('source_site', 'target_site', 'seller')
     exclude = ['products']
     filter_horizontal = ('suppliers',)
+    autocomplete_fields = ('user',)
 
     def get_queryset(self, request):
         return super().get_queryset(request).prefetch_related('suppliers')

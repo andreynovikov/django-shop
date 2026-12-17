@@ -1019,8 +1019,10 @@ class StaffIntegrationTests(Base):
         mock.patch('sewingworld.notifications.publish').start()
         self.addCleanup(mock.patch.stopall)
         self.ozon_site = Site.objects.create(domain='ozon-fbo', name='Ozon FBO')
+        self.service = ShopUser.objects.create(phone='0002', name='Ozon')  # the marketplace's service user
         self.ozon = Integration.objects.create(name='Ozon FBO', utm_source='ozon_fbo', source_site=self.ozon_site, target_site=self.site,
-                                               enabled=True, manual_orders=True, uses_fbo=True, seller=self.seller, buyer=self.buyer)
+                                               enabled=True, manual_orders=True, uses_fbo=True, seller=self.seller, buyer=self.buyer,
+                                               user=self.service)
         self.wb_site = Site.objects.create(domain='wb-fbo', name='WB FBO')
         self.wb = Integration.objects.create(name='WB FBO', utm_source='wb_fbo', source_site=self.wb_site, target_site=self.site,
                                              enabled=True, manual_orders=True, uses_fbo=True)
@@ -1064,15 +1066,16 @@ class StaffIntegrationTests(Base):
         form, data = self.page(self.admin.add_view(self.request(query={'integration': self.ozon.pk})))
         self.assertNotIn('site', form.fields)
         self.assertEqual(list(form.fields['integration'].queryset), [self.ozon, self.wb])
-        self.assertEqual((data['integration'], data['seller'], data['buyer']), ([str(self.ozon.pk)], [str(self.seller.pk)], [str(self.buyer.pk)]))
+        self.assertEqual((data['integration'], data['user'], data['seller'], data['buyer']),
+                         ([str(self.ozon.pk)], [str(self.service.pk)], [str(self.seller.pk)], [str(self.buyer.pk)]))
         self.assertIn('integration_number', form.fields)  # such as the number of the supply
 
         # posted to the plain add page, as a list with filters does: the form tells
-        response = self.admin.add_view(self.request({**data, 'user': [str(self.user.pk)], 'integration_number': ['SUP-1'], '_save': ['yes']}))
+        response = self.admin.add_view(self.request({**data, 'integration_number': ['SUP-1'], '_save': ['yes']}))
         self.assertEqual(response.status_code, 302, getattr(response, 'context_data', None) and response.context_data['adminform'].form.errors)
         order = Order.objects.get(integration=self.ozon)
         self.assertEqual((order.site, order.seller, order.buyer, order.integration_number, order.user),
-                         (self.ozon_site, self.seller, self.buyer, 'SUP-1', self.user))
+                         (self.ozon_site, self.seller, self.buyer, 'SUP-1', self.service))
 
     def test_plain_new_order_has_its_site_and_no_integration(self):
         for query in ({}, {'integration_number': '1'}):

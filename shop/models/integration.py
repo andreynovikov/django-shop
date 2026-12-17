@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.contrib.sites.models import Site
 from django.db import models
 from django.db.models import Q
@@ -64,6 +65,10 @@ class Integration(models.Model):
     # of such a product is approved for whoever registers it, see Serial.register()
     uses_fbo = models.BooleanField('используется склад площадки (FBO)', default=False,
                                    help_text='Гарантийный талон на товар из её заказа переносит товар в заказ того, кто его регистрирует')
+    # The buyer of the channel's orders: those that its exchange places (integrations/orders.py), and those that staff
+    # add, whose form offers it
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, verbose_name='пользователь заказов', related_name='+', blank=True, null=True,
+                             on_delete=models.PROTECT, help_text='Покупатель заказов, которые интеграция размещает через API или вносит персонал')
     settings = models.JSONField('настройки', null=True, blank=True)
     # Order fields that the admin shows in the buyer's section of the channel's orders
     admin_user_fields = models.JSONField('поля покупателя', null=True, blank=True)

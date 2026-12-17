@@ -36,7 +36,7 @@ from shop.tasks.common import get_default_site
 
 logger = logging.getLogger('ozon')
 
-EXCHANGE = OrderExchange('Ozon', 'Ozon', user_phone='0002', logger='ozon', shared_accounts=True)
+EXCHANGE = OrderExchange('Ozon', 'Ozon', logger='ozon', shared_accounts=True)
 
 
 class TaskFailure(IntegrationFailure):

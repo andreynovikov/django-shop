@@ -6,8 +6,8 @@ design. Each of them has an OrderExchange:
   places it in one transaction that holds the rows of the integrations whose order it may be. So polls, their
   retries and pushes that overlap wait for each other instead of placing it twice. The integration's own row is
   enough, unless the marketplace's integrations may share an account (Ozon's do): then it is any of theirs. The
-  order is placed for the marketplace's service user, with the basket of a session of that user, as Order.register()
-  takes it, and an alert lists the items that no product was found for.
+  order is placed for the integration's user (Integration.user, the marketplace's service user), with the basket of a
+  session of that user, as Order.register() takes it, and an alert lists the items that no product was found for.
 - What the marketplace changes in an order (its status, a cancellation, delivery details) goes through
   OrderExchange.sync(), which writes it with write_order(): the fields changed are saved and recorded in the order's
   history under the system user, and a page whose lease on the order (shop/order_lock.py) has ended loses it. A
@@ -105,14 +105,13 @@ def cancelled(order, reason):
 class OrderExchange:
     """
     The order exchange of a marketplace. name heads its alerts ('Яндекс Маркет: …'), by says who changed an order in
-    its history ('Заказ изменён Яндекс Маркетом …'), user_phone is the phone of its service user, and logger its log.
-    shared_accounts: its integrations may share an account, so an order number may be any of theirs.
+    its history ('Заказ изменён Яндекс Маркетом …'), and logger is its log. shared_accounts: its integrations may share
+    an account, so an order number may be any of theirs.
     """
 
-    def __init__(self, name, by, user_phone, logger, *, shared_accounts=False):
+    def __init__(self, name, by, logger, *, shared_accounts=False):
         self.name = name
         self.by = by
-        self.user_phone = user_phone
         self.logger = logging.getLogger(logger)
         self.shared_accounts = shared_accounts
 
@@ -139,9 +138,11 @@ class OrderExchange:
         return sorted(ids)
 
     @sensitive_variables()
-    def session(self):
-        """ A session of the marketplace's service user: Order.register() takes the buyer from the basket's session """
-        user = ShopUser.objects.get(phone=self.user_phone)
+    def session(self, integration):
+        """ A session of the integration's user: Order.register() takes the buyer from the basket's session """
+        user = integration.user
+        if user is None:
+            raise ValueError(f'{self.name}: у интеграции {integration} не указан пользователь заказов')
         session = import_module(settings.SESSION_ENGINE).SessionStore()
         session[auth.SESSION_KEY] = user._meta.pk.value_to_string(user)
         session[auth.BACKEND_SESSION_KEY] = settings.AUTHENTICATION_BACKENDS[0]
@@ -155,8 +156,8 @@ class OrderExchange:
         Places the integration's order of the marketplace's order number, unless an integration of scope() has it,
         and returns it, or None. lines() gives the basket's lines, {product: (quantity, ext_discount)}, and the codes
         of the items that no product was found for; it is called only for a new order. fields are the order's, such
-        as its status and delivery details: those that Order.register() fills from the service user, such as the city,
-        are set over them.
+        as its status and delivery details: those that Order.register() fills from the integration's user, such as the
+        city, are set over them.
         """
         number = str(number)
         scope = self.scope(integration)
@@ -168,7 +169,7 @@ class OrderExchange:
             if Order.objects.filter(integration__in=scope, integration_number=number).exists():
                 return None
             products, unresolved = lines()
-            basket = Basket.objects.create(site=integration.source_site, session_id=self.session().session_key,
+            basket = Basket.objects.create(site=integration.source_site, session_id=self.session(integration).session_key,
                                            utm_source=integration.utm_source, secondary=True)
             for product, (quantity, ext_discount) in products.items():
                 basket.items.create(product=product, quantity=quantity, ext_discount=ext_discount)

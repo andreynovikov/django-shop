@@ -426,11 +426,12 @@ class OrderAdmin(admin.ModelAdmin):
 
     def get_changeform_initial_data(self, request):
         initial = super().get_changeform_initial_data(request)
-        # A new order of an integration that the list's menu asked for gets its 1C details, as Order.register() gives them
+        # A new order of an integration that the list's menu asked for gets its user, and its 1C details as
+        # Order.register() gives them
         pk = request.GET.get('integration', '')
         integration = Integration.objects.filter(pk=pk, manual_orders=True, enabled=True).first() if pk.isdigit() else None
         if integration is not None:
-            for name in ('seller', 'buyer', 'wirehouse'):
+            for name in ('user', 'seller', 'buyer', 'wirehouse'):
                 if getattr(integration, f'{name}_id') is not None:
                     initial[name] = getattr(integration, f'{name}_id')
         return initial
