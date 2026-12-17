@@ -13,7 +13,7 @@ const CAPTURE = [
     [/^GET \/api\/v0\/orders\/$/, 'orderId', 'id'],
     [/^GET \/api\/v0\/baskets\/$/, 'basketId', 'id'],
     [/^GET \/api\/v0\/integrations\/$/, 'integrationId', 'id'],
-    [/^GET \/api\/v0\/integrations\/$/, 'integrationUtm', 'utm_source'],
+    [/^GET \/api\/v0\/integrations\/$/, 'integrationCode', 'code'],
     [/^GET \/api\/v0\/reviews\/[^/]+\/[^/]+\/$/, 'reviewId', 'id'],
 ];
 

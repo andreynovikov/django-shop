@@ -63,9 +63,8 @@ class BasketSerializer(serializers.ModelSerializer):
     class Meta:
         model = Basket
         exclude = ('created', 'secondary', 'session', 'site')
-        # The phone gave the discount of its account, and utm_source can name an integration: the visitor sets neither,
-        # see BasketViewSet.restore() for utm_source
-        read_only_fields = ('phone', 'utm_source')
+        # The phone gave the discount of its account: the visitor doesn't set it
+        read_only_fields = ('phone',)
 
     def create(self, validated_data):
         request = self.context.get('request')

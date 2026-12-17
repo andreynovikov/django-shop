@@ -11,7 +11,7 @@ from django.test import TestCase, override_settings
 
 from sewingworld.models import SiteProfile
 from shop.tasks import user_interaction
-from shop.models import Basket, Integration, Product
+from shop.models import Basket, Product
 
 from .clients import StorefrontClient, add_storefront_key
 from .fixtures import add_product
@@ -37,10 +37,11 @@ class RestoreTests(Base):
             add_product(pk, sites=[self.site], enabled=True)
 
     def test_fills_a_basket_for_the_session(self):
+        # The link's utm_source is for the storefront's statistics: storefronts built before it was dropped send it too
         self.assertEqual(self.restore('1*2,2*1', utm_source='email').status_code, 204)
         [basket] = self.basket()
         self.assertEqual({item['product']['id']: item['quantity'] for item in basket['items']}, {1: 2, 2: 1})
-        self.assertEqual(basket['utm_source'], 'email')
+        self.assertNotIn('utm_source', basket)
         stored = Basket.objects.get()
         self.assertTrue(stored.secondary)  # gets no notice of its own
         self.assertEqual(stored.site, self.site)
@@ -79,22 +80,6 @@ class RestoreTests(Base):
         self.restore('1*3,2*3')
         [basket] = self.basket()
         self.assertEqual({item['product']['id']: item['quantity'] for item in basket['items']}, {1: 10, 2: 3})
-
-    def test_utm_source_is_cleaned_and_cut(self):
-        self.restore('1*1', utm_source='e-mail/' + 'x' * 30)
-        self.assertEqual(Basket.objects.get().utm_source, 'e_mail_' + 'x' * 13)
-
-    def test_utm_source_of_an_integration_is_left_out(self):
-        """ It would make the order the integration's: cash on delivery, its 1C contractors and warehouse """
-        Integration.objects.create(name='Фид', utm_source='feed', source_site=self.site, target_site=self.site, enabled=True)
-        Integration.objects.create(name='Выключена', utm_source='off', source_site=self.site, target_site=self.site)  # until enabled
-        other = Site.objects.create(domain='other.example', name='Other')
-        Integration.objects.create(name='Чужая', utm_source='theirs', source_site=other, target_site=other, enabled=True)
-        for utm_source, kept in (('feed', ''), ('off', ''), ('theirs', 'theirs')):
-            with self.subTest(utm_source):
-                self.restore('1*1', utm_source=utm_source)
-                self.assertEqual(Basket.objects.get().utm_source, kept)
-                Basket.objects.all().delete()
 
     def test_direct_callers_cannot_restore(self):
         response = StorefrontClient(headers={'X-Frontend-Key': ''}).post('/api/v0/baskets/restore/', {'contents': '1*1'}, format='json')

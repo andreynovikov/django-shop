@@ -55,12 +55,12 @@ class BasketTests(Base):
         self.assertEqual([basket['id'] for basket in self.client.get('/api/v0/baskets/').json()], [self.basket])
         self.assertNotEqual(StorefrontClient().post('/api/v0/baskets/').json()['id'], self.basket)
 
-    def test_phone_and_source_are_not_the_visitors(self):
-        """ The phone gave the discount of its account, and utm_source can name an integration """
-        response = self.client.post('/api/v0/baskets/', {'phone': '+79161234567', 'utm_source': 'ozon'}, format='json')
-        self.assertEqual((response.status_code, response.json()['phone'], response.json()['utm_source']), (201, '', ''))
+    def test_phone_is_not_the_visitors(self):
+        """ The phone gave the discount of its account """
+        response = self.client.post('/api/v0/baskets/', {'phone': '+79161234567'}, format='json')
+        self.assertEqual((response.status_code, response.json()['phone']), (201, ''))
         basket = Basket.objects.get()
-        self.assertEqual((basket.id, basket.phone, basket.utm_source), (self.basket, '', ''))
+        self.assertEqual((basket.id, basket.phone), (self.basket, ''))
 
     def test_no_discount_of_the_account_with_the_baskets_phone(self):
         ShopUser.objects.create(phone='+79161234567', discount=10)

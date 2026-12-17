@@ -52,7 +52,7 @@ class WildberriesTests(TestCase):
         seller = Contractor.objects.create(code='wb-seller', name='Продавец')
         cls.user = ShopUser.objects.create(phone='0003')  # the marketplace's service user, whom its orders are placed for
         cls.integration = Integration.objects.create(
-            name='Wildberries', utm_source='wb', source_site=site, target_site=Site.objects.get_current(),
+            name='Wildberries', code='wb', source_site=site, target_site=Site.objects.get_current(),
             uses_api=True, enabled=True, seller=seller, settings={'warehouse_id': 101, 'api_key': 'test-wb-key'},
             manager_phones='+79990000002, +79990000001', user=cls.user,
         )
@@ -66,7 +66,7 @@ class WildberriesTests(TestCase):
         self.enterContext(patch('integrations.wb.tasks.urlopen', side_effect=self.market))
 
     def run_task(self, task, *args, **kwargs):
-        return task.run(*args, self.integration.utm_source, target_site_id=self.integration.target_site_id, **kwargs)
+        return task.run(*args, self.integration.code, target_site_id=self.integration.target_site_id, **kwargs)
 
     def expect_warehouses(self, *, detached=True):
         warehouses = [{'id': 101, 'name': 'Основной склад'}]
@@ -328,7 +328,7 @@ class ProductRemovalTests(TestCase):
     def setUp(self):
         add_marketplace_sites()
         self.integration = Integration.objects.create(
-            name='Wildberries', utm_source='wb', source_site=Site.objects.get(domain='wildberries.ru'),
+            name='Wildberries', code='wb', source_site=Site.objects.get(domain='wildberries.ru'),
             target_site=Site.objects.get_current(), uses_api=True, enabled=True, settings={'warehouse_id': 101})
         self.product = add_product(1, gtin='4603743187500')
         self.link = ProductIntegration.objects.create(product=self.product, integration=self.integration, meta={'chrtID': 42})
@@ -374,9 +374,9 @@ class OtherIntegrationsOfTheSiteTests(TestCase):
     def setUp(self):
         add_marketplace_sites()
         site, storefront = Site.objects.get(domain='wildberries.ru'), Site.objects.get_current()
-        self.integration = Integration.objects.create(name='Wildberries', utm_source='wb', source_site=site, target_site=storefront,
+        self.integration = Integration.objects.create(name='Wildberries', code='wb', source_site=site, target_site=storefront,
                                                       uses_api=True, enabled=True, settings={'warehouse_id': 101})
-        fbo = Integration.objects.create(name='WB FBO', utm_source='wb_fbo', source_site=site, target_site=storefront, enabled=True,
+        fbo = Integration.objects.create(name='WB FBO', code='wb_fbo', source_site=site, target_site=storefront, enabled=True,
                                          manual_orders=True, uses_fbo=True)
         product = add_product(1, gtin='4603743187500')
         for integration in (self.integration, fbo):

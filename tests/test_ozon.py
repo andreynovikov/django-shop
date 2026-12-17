@@ -63,7 +63,7 @@ class OzonTests(TestCase):
         seller = Contractor.objects.create(code='ozon-seller', name='Продавец')
         cls.user = ShopUser.objects.create(phone='0002')  # the marketplace's service user, whom its orders are placed for
         cls.integration = Integration.objects.create(
-            name='Ozon', utm_source='ozon', source_site=site, target_site=Site.objects.get_current(),
+            name='Ozon', code='ozon', source_site=site, target_site=Site.objects.get_current(),
             uses_api=True, enabled=True, seller=seller, user=cls.user,
             settings={
                 'client_id': '42', 'api_key': 'test-ozon-key',
@@ -106,7 +106,7 @@ class OzonTests(TestCase):
 
     def poll(self):
         with patch('integrations.ozon.tasks.timezone.now', return_value=NOW):
-            return tasks.get_integration_unfulfilled_orders.run(self.integration.utm_source, target_site_id=self.integration.target_site_id)
+            return tasks.get_integration_unfulfilled_orders.run(self.integration.code, target_site_id=self.integration.target_site_id)
 
     def test_paginates_and_imports_express_and_standard_postings(self):
         express = posting(
@@ -182,7 +182,7 @@ class OzonTests(TestCase):
     def test_integrations_of_one_account_take_only_the_postings_of_their_warehouses(self):
         # ozon and ozon_rfbs share a seller account: rFBS duplicated the orders of the other integration once.
         rfbs = Integration.objects.create(
-            name='Ozon rFBS', utm_source='ozon_rfbs', source_site=self.integration.source_site,
+            name='Ozon rFBS', code='ozon_rfbs', source_site=self.integration.source_site,
             target_site=self.integration.target_site, uses_api=True, enabled=True, seller=self.integration.seller, user=self.user,
             settings={**self.integration.settings, 'warehouses': [{'id': 201, 'is_express': True}, {'id': 201}]},
         )
@@ -196,7 +196,7 @@ class OzonTests(TestCase):
             self.assertEqual(tasks.get_integration_unfulfilled_orders.run('ozon_rfbs', target_site_id=rfbs.target_site_id), 1)
 
         self.assertEqual(
-            sorted(Order.objects.values_list('integration_number', 'integration__utm_source')),
+            sorted(Order.objects.values_list('integration_number', 'integration__code')),
             [('123-1-1', 'ozon'), ('123-2-1', 'ozon_rfbs')],
         )
 
@@ -206,7 +206,7 @@ class OzonTests(TestCase):
         order = Order.objects.get()
 
         shared = Integration.objects.create(
-            name='Ozon 2', utm_source='ozon_2', source_site=self.integration.source_site, user=self.user,
+            name='Ozon 2', code='ozon_2', source_site=self.integration.source_site, user=self.user,
             target_site=self.integration.target_site, uses_api=True, enabled=True, seller=self.integration.seller, settings={'client_id': '42', 'api_key': 'test-ozon-key'},
         )
         filters = {key: value for key, value in POSTING_REQUEST['filter'].items() if key != 'warehouse_ids'}
@@ -317,7 +317,7 @@ class OzonTests(TestCase):
 
     def send_stock(self, product):
         with patch.object(Product, 'get_stocks', side_effect=[{product.pk: 24}, {product.pk: -3}]) as count:
-            tasks.notify_product_stocks.run([product.pk], self.integration.utm_source, target_site_id=self.integration.target_site_id)
+            tasks.notify_product_stocks.run([product.pk], self.integration.code, target_site_id=self.integration.target_site_id)
         self.assertEqual(count.call_args_list, [
             call([product.pk], integration=self.integration), call([product.pk], integration=self.integration, express=True),
         ])
@@ -366,7 +366,7 @@ class OzonTests(TestCase):
         self.market.expect(SPEC, STOCKS, 'POST', response, body={'stocks': rows})
         stocks = {pk: 24 for pk in ids}
         with patch.object(Product, 'get_stocks', side_effect=[stocks, stocks]):
-            tasks.notify_product_stocks.run(list(ids), self.integration.utm_source, target_site_id=self.integration.target_site_id)
+            tasks.notify_product_stocks.run(list(ids), self.integration.code, target_site_id=self.integration.target_site_id)
         pending = ProductIntegration.objects.filter(integration=self.integration, notify_stock=True)
         self.assertEqual(list(pending.values_list('product', flat=True)), [products[33].pk])
 
@@ -410,7 +410,7 @@ class OzonTests(TestCase):
         with patch.object(Product, 'get_stocks', side_effect=[stock, express]), \
                 patch.object(tasks.mail_detached_products, 'delay') as mail, \
                 self.captureOnCommitCallbacks(execute=True):
-            tasks.notify_product_stocks.run([product.pk for product in products], self.integration.utm_source,
+            tasks.notify_product_stocks.run([product.pk for product in products], self.integration.code,
                                             target_site_id=self.integration.target_site_id)
         return mail
 
@@ -503,7 +503,7 @@ class OzonTests(TestCase):
 
     def test_admin_refuses_a_warehouse_listed_twice(self):
         form_class = modelform_factory(Integration, form=IntegrationAdminForm, exclude=['products'])
-        data = {'name': 'Ozon', 'utm_source': 'ozon', 'source_site': self.integration.source_site_id,
+        data = {'name': 'Ozon', 'code': 'ozon', 'source_site': self.integration.source_site_id,
                 'target_site': self.integration.target_site_id, 'admin_user_fields': 'null'}
         repeated = {'warehouses': [{'id': 101, 'is_express': True}, {'id': 102}, {'id': 101}]}
         form = form_class({**data, 'settings': json.dumps(repeated)}, instance=self.integration)
@@ -513,7 +513,7 @@ class OzonTests(TestCase):
 
     def test_admin_shows_settings_it_refused_as_typed(self):
         form_class = modelform_factory(Integration, form=IntegrationAdminForm, exclude=['products'])
-        data = {'name': 'Ozon', 'utm_source': 'ozon', 'source_site': self.integration.source_site_id,
+        data = {'name': 'Ozon', 'code': 'ozon', 'source_site': self.integration.source_site_id,
                 'target_site': self.integration.target_site_id, 'admin_user_fields': 'null'}
         form = form_class({**data, 'settings': '{"warehouses": ['}, instance=self.integration)
         self.assertIn('settings', form.errors)
@@ -527,7 +527,7 @@ class OzonNotificationTests(TestCase):
     def setUpTestData(cls):
         add_marketplace_sites()
         cls.integration = Integration.objects.create(
-            name='Ozon', utm_source='ozon', source_site=Site.objects.get(domain='ozon.ru'),
+            name='Ozon', code='ozon', source_site=Site.objects.get(domain='ozon.ru'),
             target_site=Site.objects.get_current(), uses_api=True, enabled=True, settings={'push_token': 'test-push-token'},
         )
 
@@ -612,9 +612,9 @@ class OtherIntegrationsOfTheSiteTests(TestCase):
     def setUp(self):
         add_marketplace_sites()
         site, storefront = Site.objects.get(domain='ozon.ru'), Site.objects.get_current()
-        self.integration = Integration.objects.create(name='Ozon', utm_source='ozon', source_site=site, target_site=storefront,
+        self.integration = Integration.objects.create(name='Ozon', code='ozon', source_site=site, target_site=storefront,
                                                       uses_api=True, enabled=True, settings={'warehouses': [{'id': 1}]})
-        self.fbo = Integration.objects.create(name='Ozon FBO', utm_source='ozon_fbo', source_site=site, target_site=storefront,
+        self.fbo = Integration.objects.create(name='Ozon FBO', code='ozon_fbo', source_site=site, target_site=storefront,
                                               enabled=True, manual_orders=True, uses_fbo=True)
         product = add_product(1)
         for integration in (self.integration, self.fbo):

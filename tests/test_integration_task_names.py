@@ -28,7 +28,7 @@ class HealthCheckMigrationTests(TestCase):
 
     def test_checks_take_the_new_names(self):
         add_marketplace_sites()
-        integration = Integration.objects.create(name='Ozon', utm_source='ozon', source_site=Site.objects.get(domain='ozon.ru'),
+        integration = Integration.objects.create(name='Ozon', code='ozon', source_site=Site.objects.get(domain='ozon.ru'),
                                                  target_site=Site.objects.get_current())
         HealthCheck.objects.create(integration=integration, operation='ozon.tasks.notify_product_stocks', failures=2)
         HealthCheck.objects.create(integration=integration, operation='wb.tasks.get_integration_new_orders')

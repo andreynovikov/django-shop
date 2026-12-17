@@ -51,10 +51,10 @@ tests check this API's schema.
 - Checkout also refuses parts of packs, which an item holds from before its product was sold in packs or its pack
   grew. It returns its refusals as responses: an exception inside its `try` becomes `ORDER_FAILED`, a 500 with an
   idempotency key, which the storefront retries.
-- No visitor input picks an order's integration or a discount. `POST baskets/` takes neither `phone`, which used to
-  give the discount of its account, nor `utm_source`. `restore` keeps the link's `utm_source` only when it names
-  none of the site's integrations. `Order.register()` looks the basket's `utm_source` up among the site's enabled
-  integrations that don't use the API; marketplaces pass theirs.
+- No visitor input picks an order's integration or a discount. `POST baskets/` doesn't take `phone`, which used to
+  give the discount of its account. A storefront order has no integration: only the marketplaces' exchanges pass
+  theirs to `Order.register()`. The `utm_source` of the abandoned basket link is for the storefront's statistics, and
+  `restore` ignores it.
 - An order's items price their products for the order's site (`OrderSerializer.get_items()`), not for the storefront
   that reads it: a customer's order can be read through any storefront, and a dealers' one would tell the dealers'
   price of anything in a retail order.

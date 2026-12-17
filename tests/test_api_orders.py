@@ -330,37 +330,22 @@ class CreateTests(Base):
         for notice in self.notices.values():
             notice.apply_async.assert_called_once_with((order.id,), countdown=300)
 
-    def test_checkout_uses_the_storefronts_integration(self):
-        source_site = Site.objects.create(domain='aggregator.test', name='Aggregator')
-        other_site = Site.objects.create(domain='other.test', name='Other storefront')
-        Integration.objects.create(name='A different integration', utm_source='agg', source_site=source_site, target_site=other_site, enabled=True)
-        integration = Integration.objects.create(name='Aggregator', utm_source='agg', source_site=source_site, target_site=self.site, enabled=True)
-        Basket.objects.filter(pk=self.fill_basket()).update(utm_source='agg')
-
-        response = self.client.post('/api/v0/orders/')
-
-        self.assertEqual(response.status_code, 200, response.content)
-        order = Order.objects.get(pk=response.json()['id'])
-        self.assertEqual((order.integration, order.site, order.utm_source), (integration, self.site, 'agg'))
-
-    def test_no_marketplace_or_disabled_integration_for_a_storefront_order(self):
+    def test_no_integration_for_a_storefront_order(self):
         """
         A marketplace's order would go to its site, prices and 1C contractors, and stop the buyer's notices; one that
-        staff add for an integration would hand its products to whoever registers their warranty cards
+        staff add for an integration would hand its products to whoever registers their warranty cards; a feed's
+        would be cash on delivery with its 1C contractors and warehouse
         """
-        ozon = Integration.objects.create(name='Ozon', utm_source='ozon', source_site=Site.objects.get(domain='ozon.ru'),
-                                          target_site=self.site, enabled=True, uses_api=True, seller=self.seller)
-        Integration.objects.create(name='Disabled', utm_source='off', source_site=self.site, target_site=self.site)
-        Integration.objects.create(name='Ozon FBO', utm_source='ozon_fbo', source_site=self.site, target_site=self.site, enabled=True,
+        Integration.objects.create(name='Ozon', code='ozon', source_site=Site.objects.get(domain='ozon.ru'),
+                                   target_site=self.site, enabled=True, uses_api=True, seller=self.seller)
+        Integration.objects.create(name='Ozon FBO', code='ozon_fbo', source_site=self.site, target_site=self.site, enabled=True,
                                    manual_orders=True, uses_fbo=True)
-        for utm_source in (ozon.utm_source, 'off', 'ozon_fbo'):
-            with self.subTest(utm_source):
-                Basket.objects.filter(pk=self.fill_basket()).update(utm_source=utm_source)
-                response = self.client.post('/api/v0/orders/')
-                self.assertEqual(response.status_code, 200, response.content)
-                order = Order.objects.get(pk=response.json()['id'])
-                self.assertEqual((order.integration, order.site, order.payment, order.utm_source), (None, self.site, Order.PAYMENT_UNKNOWN, utm_source))
-                self.assertEqual(order.total, 40300)
+        Integration.objects.create(name='Feed', code='feed', source_site=self.site, target_site=self.site, enabled=True)
+        self.fill_basket()
+        response = self.client.post('/api/v0/orders/')
+        self.assertEqual(response.status_code, 200, response.content)
+        order = Order.objects.get(pk=response.json()['id'])
+        self.assertEqual((order.integration, order.site, order.payment, order.total), (None, self.site, Order.PAYMENT_UNKNOWN, 40300))
 
     def test_products_that_cannot_be_ordered_are_named(self):
         basket = self.fill_basket()
@@ -1388,7 +1373,7 @@ class SerialTests(Base):
     def fbo_sale(self, number, **integration):
         """ A machine with the serial number sent to a marketplace's warehouse, as staff record it, which sold it there """
         fbo_site = Site.objects.get_or_create(domain='ozon-fbo', defaults={'name': 'Ozon FBO'})[0]
-        integration = Integration.objects.create(name='Ozon FBO', utm_source=f'fbo_{number.lower()}', source_site=fbo_site,
+        integration = Integration.objects.create(name='Ozon FBO', code=f'fbo_{number.lower()}', source_site=fbo_site,
                                                  target_site=self.site, enabled=True, **{'manual_orders': True, 'uses_fbo': True, **integration})
         seller = ShopUser.objects.get_or_create(phone='+74950000000')[0]
         order = Order.objects.create(user=seller, name='Озон FBO', site=fbo_site, integration=integration, status=Order.STATUS_WAITING)

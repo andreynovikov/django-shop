@@ -33,7 +33,7 @@ class OrderStatusTests(TestCase):
 
     def test_marketplace_gets_the_boxes_filled_after_the_order(self):
         market = Site.objects.create(domain='market.yandex.ru', name='Яндекс Маркет')
-        integration = Integration.objects.create(name='Маркет', utm_source='beru', source_site=market, target_site=Site.objects.get_current(),
+        integration = Integration.objects.create(name='Маркет', code='beru', source_site=market, target_site=Site.objects.get_current(),
                                                  output_template='beru', uses_api=True, enabled=True, settings={'ym_campaign': 1})
         order = self.order(integration=integration)
         order.items.create(product=add_product(1), product_price=1000, quantity=1)
@@ -52,7 +52,7 @@ class OrderStatusTests(TestCase):
     def test_express_order_texts_the_site_managers_and_its_integration_ones(self):
         site = Site.objects.get_current()
         SiteProfile.objects.update_or_create(site=site, defaults={'manager_phones': '+79990000001, +79990000002'})
-        integration = Integration.objects.create(name='Агрегатор', utm_source='agg', source_site=site, target_site=site,
+        integration = Integration.objects.create(name='Агрегатор', code='agg', source_site=site, target_site=site,
                                                  manager_phones='+79990000002,+79990000003')
         cases = [
             ({}, ['+79990000001', '+79990000002']),

@@ -76,10 +76,10 @@ class HealthTestCase(TestCase):
         SiteProfile.objects.create(site=cls.ozon_site, manager_emails='ozon@shop.test, boss@shop.test')
         cls.wb_site = Site.objects.get(domain='wildberries.ru')
         SiteProfile.objects.create(site=cls.wb_site)
-        cls.ozon = Integration.objects.create(name='Ozon', utm_source='ozon', source_site=cls.ozon_site,
+        cls.ozon = Integration.objects.create(name='Ozon', code='ozon', source_site=cls.ozon_site,
                                               target_site=Site.objects.get_current(), uses_api=True, enabled=True,
                                               settings={})
-        cls.wb = Integration.objects.create(name='Wildberries', utm_source='wb', source_site=cls.wb_site,
+        cls.wb = Integration.objects.create(name='Wildberries', code='wb', source_site=cls.wb_site,
                                             target_site=Site.objects.get_current(), uses_api=True, enabled=True,
                                             settings={'api_key': 'not-a-jwt'})
 

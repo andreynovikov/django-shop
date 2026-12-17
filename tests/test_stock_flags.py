@@ -35,14 +35,14 @@ class StockFlagTests(TestCase):
         }
         cls.product = add_product(1)
         cls.other = add_product(2)
-        for utm_source, (site, settings) in integrations.items():
-            integration = Integration.objects.create(name=utm_source, utm_source=utm_source, source_site=site,
+        for code, (site, settings) in integrations.items():
+            integration = Integration.objects.create(name=code, code=code, source_site=site,
                                                      target_site=storefront, enabled=True, settings=settings)
             for product in (cls.product, cls.other):
                 ProductIntegration.objects.create(product=product, integration=integration)
 
     def marked(self):
-        return set(ProductIntegration.objects.filter(notify_stock=True).values_list('product', 'integration__utm_source'))
+        return set(ProductIntegration.objects.filter(notify_stock=True).values_list('product', 'integration__code'))
 
     def reset(self, product):
         product = Product.objects.get(pk=product.pk)

@@ -72,7 +72,7 @@ class ProductListTests(TestCase):
         site = Site.objects.get_current()
         self.suppliers = [Supplier.objects.create(code='С%d' % i, code1c='s%d' % i, name='Склад %d' % i, order=i,
                                                   show_in_order=i < 3) for i in range(1, 4)]
-        self.integrations = [Integration.objects.create(name='Канал %d' % i, utm_source='u%d' % i, source_site=site,
+        self.integrations = [Integration.objects.create(name='Канал %d' % i, code='u%d' % i, source_site=site,
                                                         target_site=site, enabled=True) for i in range(2)]
         Currency.objects.get_or_create(code=840, defaults={'name': 'USD'})
         self.catalog = Category.objects.create(name='Каталог', slug='catalog')
@@ -410,7 +410,7 @@ class ListQueryTests(AdminPageTests):
 
     def test_integration_that_is_not_a_number_is_a_wrong_query(self):
         site = Site.objects.get_current()
-        Integration.objects.create(name='Фид', utm_source='feed', source_site=site, target_site=site)  # the filter is shown
+        Integration.objects.create(name='Фид', code='feed', source_site=site, target_site=site)  # the filter is shown
         response = self.admin.changelist_view(self.request(path='/?integration=feed'))
         self.assertEqual((response.status_code, response.url), (302, '/?e=1'))
 
@@ -456,11 +456,11 @@ class AddIntegrationsActionTests(AdminPageTests):
         super().setUp()
         site = Site.objects.get_current()
         ozon = Site.objects.get(domain='ozon.ru')
-        self.feed = Integration.objects.create(name='Фид', utm_source='feed', source_site=site, target_site=site, enabled=True)
-        self.ozon = Integration.objects.create(name='Озон', utm_source='ozon', source_site=ozon, target_site=site, enabled=True)
+        self.feed = Integration.objects.create(name='Фид', code='feed', source_site=site, target_site=site, enabled=True)
+        self.ozon = Integration.objects.create(name='Озон', code='ozon', source_site=ozon, target_site=site, enabled=True)
         # not in the dialog, as not in the list's checkboxes
-        Integration.objects.create(name='Выключена', utm_source='off', source_site=site, target_site=site)
-        Integration.objects.create(name='Все товары', utm_source='all', source_site=site, target_site=site, enabled=True, output_all=True)
+        Integration.objects.create(name='Выключена', code='off', source_site=site, target_site=site)
+        Integration.objects.create(name='Все товары', code='all', source_site=site, target_site=site, enabled=True, output_all=True)
         add_product(2, num=0)
         add_product(3)
         self.product.integrations.add(self.feed, through_defaults={'price': 500})
@@ -514,7 +514,7 @@ class AddIntegrationsActionTests(AdminPageTests):
         self.assertEqual(set(self.links()), {(1, 'Фид'), (3, 'Фид')})
 
     def test_selected_products_are_removed(self):
-        wb = Integration.objects.create(name='WB', utm_source='wb', source_site=Site.objects.get(domain='wildberries.ru'),
+        wb = Integration.objects.create(name='WB', code='wb', source_site=Site.objects.get(domain='wildberries.ru'),
                                         target_site=Site.objects.get_current(), uses_api=True, enabled=True, settings={'warehouse_id': 7})
         self.product.integrations.add(self.ozon, through_defaults={'price': 0})
         self.product.integrations.add(wb, through_defaults={'price': 0, 'meta': {'chrtID': 42}})  # its stock sent there

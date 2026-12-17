@@ -136,7 +136,7 @@ def _register_order(integration, wb_order, **fields):
 
 @shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, retry_backoff=300, retry_jitter=False)
 def get_integration_new_orders(self, account, target_site_id=None):
-    integration = Integration.get_for_utm_source(account, target_site_id)
+    integration = Integration.get_for_code(account, target_site_id)
     warehouse_id = integration.settings.get('warehouse_id', '')
 
     with monitor(integration, self.name):
@@ -159,14 +159,14 @@ def get_integration_new_orders(self, account, target_site_id=None):
 def get_new_orders():
     total = 0
     for integration in Integration.objects.filter(source_site__domain='wildberries.ru', enabled=True, uses_api=True):
-        get_integration_new_orders.s(integration.utm_source, target_site_id=integration.target_site_id).apply_async()
+        get_integration_new_orders.s(integration.code, target_site_id=integration.target_site_id).apply_async()
         total += 1
     return total
 
 
 @shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, retry_backoff=300, retry_jitter=False)
 def get_integration_detached_orders(self, account, target_site_id=None):
-    integration = Integration.get_for_utm_source(account, target_site_id)
+    integration = Integration.get_for_code(account, target_site_id)
     warehouse_id = integration.settings.get('warehouse_id', '')
 
     with monitor(integration, self.name):
@@ -192,7 +192,7 @@ def get_integration_detached_orders(self, account, target_site_id=None):
 def get_detached_orders():
     total = 0
     for integration in Integration.objects.filter(source_site__domain='wildberries.ru', enabled=True, uses_api=True):
-        get_integration_detached_orders.s(integration.utm_source, target_site_id=integration.target_site_id).apply_async()
+        get_integration_detached_orders.s(integration.code, target_site_id=integration.target_site_id).apply_async()
         total += 1
     return total
 
@@ -209,7 +209,7 @@ def _status_changes(order, wb_order):
 
 @shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, retry_backoff=300, retry_jitter=False)
 def get_integration_order_statuses(self, account, target_site_id=None):
-    integration = Integration.get_for_utm_source(account, target_site_id)
+    integration = Integration.get_for_code(account, target_site_id)
     order_ids = EXCHANGE.open_ids(integration)
     if not order_ids:
         return 0
@@ -228,14 +228,14 @@ def get_integration_order_statuses(self, account, target_site_id=None):
 def get_order_statuses():
     total = 0
     for integration in Integration.objects.filter(source_site__domain='wildberries.ru', enabled=True, uses_api=True):
-        get_integration_order_statuses.s(integration.utm_source, target_site_id=integration.target_site_id).apply_async()
+        get_integration_order_statuses.s(integration.code, target_site_id=integration.target_site_id).apply_async()
         total += 1
     return total
 
 
 @shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, rate_limit='1/s', retry_backoff=300, retry_jitter=False)
 def notify_product_stocks(self, products, account, zero_out=False, target_site_id=None):
-    integration = Integration.get_for_utm_source(account, target_site_id)
+    integration = Integration.get_for_code(account, target_site_id)
     with monitor(integration, self.name):
         return _notify_product_stocks(integration, products, zero_out)
 
@@ -246,7 +246,7 @@ def zero_out_stocks(self, chrt_ids, account, target_site_id=None):
     Zeroes the stock of the sizes (chrtID) at the integration's warehouse: those of products taken out of it, whose
     links that kept their chrtID are gone. A size Wildberries doesn't know has none to zero.
     """
-    integration = Integration.get_for_utm_source(account, target_site_id)
+    integration = Integration.get_for_code(account, target_site_id)
     warehouse_id = integration.settings.get('warehouse_id')
     with monitor(integration, self.name):
         try:
@@ -279,7 +279,7 @@ def _notify_product_stocks(integration, products, zero_out):
         if product_integration.meta is None or product_integration.meta.get('chrtID', None) is None:
             if not product.gtin:
                 product_integration.delete()
-                _notify_managers(integration, f'У товара {product.code} отключена интеграция "{integration.utm_source}" (отсутствует штрих-код)')
+                _notify_managers(integration, f'У товара {product.code} отключена интеграция "{integration.code}" (отсутствует штрих-код)')
                 continue
             data = {'settings': {'filter': {'textSearch': product.gtin, 'withPhoto': -1}}}
             try:
@@ -292,7 +292,7 @@ def _notify_product_stocks(integration, products, zero_out):
                             product_integration.save()
                 if product_integration.meta is None or product_integration.meta.get('chrtID', None) is None:
                     product_integration.delete()
-                    _notify_managers(integration, f'У товара {product.code} отключена интеграция "{integration.utm_source}" (не найден штрих-код)')
+                    _notify_managers(integration, f'У товара {product.code} отключена интеграция "{integration.code}" (не найден штрих-код)')
                     continue
             except ApiUnavailable as e:
                 if e.status == 429:
@@ -359,7 +359,7 @@ def notify_marked_stocks(self):
         if products:
             countdown = 0
             for chunk in batched(products, 20):
-                notify_product_stocks.s(chunk, integration.utm_source, target_site_id=integration.target_site_id).apply_async(countdown=countdown)
+                notify_product_stocks.s(chunk, integration.code, target_site_id=integration.target_site_id).apply_async(countdown=countdown)
                 countdown += 20
         total += len(products)
     return total
@@ -381,7 +381,7 @@ def notify_integration_stocks(self):
 
         countdown = 0
         for chunk in batched(products, 20):
-            notify_product_stocks.s(chunk, integration.utm_source, target_site_id=integration.target_site_id).apply_async(countdown=countdown)
+            notify_product_stocks.s(chunk, integration.code, target_site_id=integration.target_site_id).apply_async(countdown=countdown)
             countdown += 60
 
         total += len(products)

@@ -205,7 +205,6 @@ class Order(models.Model):
     # The supplier whose stock a reserved order holds, the store's at the time of the reservation, see OrderViewSet.reserve()
     reserve_supplier = models.ForeignKey(Supplier, verbose_name='склад резерва', related_name='reserved_orders', blank=True, null=True,
                                          on_delete=models.PROTECT)
-    utm_source = models.CharField(max_length=20, blank=True)
     # user
     user = models.ForeignKey(ShopUser, verbose_name='покупатель', related_name='orders', on_delete=models.PROTECT)
     name = models.CharField('имя', max_length=100, blank=True)
@@ -305,10 +304,8 @@ class Order(models.Model):
     def register(basket, **kwargs):
         """
         Places an order of the basket's contents for the user of its session, with kwargs as order fields. An
-        integration makes it cash on delivery and supplies the 1C contractors and warehouse. Marketplaces, which use
-        the API, are given and place the order on their source site; a storefront order takes the site's enabled
-        integration with the basket's utm_source among those that don't and whose orders staff don't add, so that no
-        link can make it a marketplace's or one sent to a marketplace's warehouse.
+        integration, which only the caller gives (a marketplace's exchange), makes it cash on delivery, supplies the
+        1C contractors and warehouse, and places an API's order on its source site.
         Wholesale prices are kept in kopecks, retail ones in whole roubles, and a set becomes an item for each of its
         parts.
         """
@@ -316,15 +313,11 @@ class Order(models.Model):
         uid = session_data.get('_auth_user_id')
         user = ShopUser.objects.get(id=uid)
         integration = kwargs.get('integration', None)
-        if integration is None and basket.utm_source:
-            integration = Integration.objects.filter(target_site=kwargs.get('site', basket.site), utm_source=basket.utm_source,
-                                                     enabled=True, uses_api=False, manual_orders=False).first()
         if integration and integration.uses_api:
             kwargs['site'] = integration.source_site
         if 'site' not in kwargs:
             kwargs['site'] = Site.objects.get_current()
         order = Order(user=user, **kwargs)
-        order.utm_source = basket.utm_source
         order.name = user.name
         order.postcode = user.postcode
         order.city = user.city

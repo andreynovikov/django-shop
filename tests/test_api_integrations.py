@@ -40,7 +40,7 @@ class IntegrationTests(Base):
         self.machines = machines = Category.objects.create(name='Швейные машины', slug='machines', parent=root)
         fabrics = Category.objects.create(name='Ткани', slug='fabrics', parent=root, feed=False)
         marketplace = Site.objects.create(domain='ozon.ru', name='Ozon')  # without a profile, the feed takes the catalog of the request's site
-        self.ozon = Integration.objects.create(name='Ozon', utm_source='ozon', source_site=marketplace, target_site=self.site,
+        self.ozon = Integration.objects.create(name='Ozon', code='ozon', source_site=marketplace, target_site=self.site,
                                                output_template='ozon', settings={'client_id': '123', 'api_key': 'secret-api-key'})
         self.ozon.suppliers.add(self.suppliers[0])
         for pk, fields in (
@@ -64,26 +64,32 @@ class IntegrationTests(Base):
     def test_api_keys_stay_hidden(self):
         customer = signed_in(ShopUser.objects.create(phone='+79161234567'))
         for client in (self.client, customer):
-            for path in ('integrations/', f'integrations/{self.ozon.id}/', 'integrations/ozon/byutm/'):
+            for path in ('integrations/', f'integrations/{self.ozon.id}/', 'integrations/ozon/bycode/'):
                 with self.subTest(path):
                     self.assertNotIn(b'secret-api-key', client.get(f'/api/v0/{path}').content)
 
     def test_list_and_retrieve(self):
         [integration] = self.client.get('/api/v0/integrations/').json()
-        self.assertEqual((integration['id'], integration['utm_source']), (self.ozon.id, 'ozon'))
+        self.assertEqual((integration['id'], integration['code']), (self.ozon.id, 'ozon'))
         self.assertEqual(integration['name'], 'Ozon')
         self.assertEqual(integration['source_site'], self.ozon.source_site_id)
         self.assertEqual(integration['target_site'], self.site.pk)
         self.assertNotIn('settings', integration)
-        self.assertEqual(self.client.get('/api/v0/integrations/ozon/byutm/').json(), integration)
+        self.assertEqual(self.client.get('/api/v0/integrations/ozon/bycode/').json(), integration)
         self.assertEqual(self.client.get(f'/api/v0/integrations/{self.ozon.id}/').json(), integration)
+        self.assertEqual(self.client.get('/api/v0/integrations/nope/bycode/').status_code, 404)
+
+    def test_old_names_until_the_storefronts_read_code(self):
+        integration = self.client.get('/api/v0/integrations/ozon/bycode/').json()
+        self.assertEqual(integration['utm_source'], 'ozon')
+        self.assertEqual(self.client.get('/api/v0/integrations/ozon/byutm/').json(), integration)
         self.assertEqual(self.client.get('/api/v0/integrations/nope/byutm/').status_code, 404)
 
     def test_integrations_are_scoped_to_the_storefront(self):
         other_site = Site.objects.create(domain='other.test', name='Other storefront')
         SiteProfile.objects.create(site=other_site, frontend_key='other-storefront-key')
         other_integration = Integration.objects.create(
-            name='Other Ozon', utm_source='ozon', source_site=self.ozon.source_site, target_site=other_site, enabled=True,
+            name='Other Ozon', code='ozon', source_site=self.ozon.source_site, target_site=other_site, enabled=True,
         )
         for integration, foreign_integration, headers in (
             (self.ozon, other_integration, {}),
@@ -92,15 +98,15 @@ class IntegrationTests(Base):
             with self.subTest(site=integration.target_site_id):
                 [listed] = self.client.get('/api/v0/integrations/', headers=headers).json()
                 self.assertEqual(listed['id'], integration.pk)
-                self.assertEqual(self.client.get('/api/v0/integrations/ozon/byutm/', headers=headers).json(), listed)
+                self.assertEqual(self.client.get('/api/v0/integrations/ozon/bycode/', headers=headers).json(), listed)
                 self.assertEqual(listed.get('output_template'), integration.output_template or None)
                 for suffix in ('', 'products/'):
                     response = self.client.get(f'/api/v0/integrations/{foreign_integration.pk}/{suffix}', headers=headers)
                     self.assertEqual(response.status_code, 404)
 
-    def test_utm_source_is_unique_within_a_storefront(self):
+    def test_code_is_unique_within_a_storefront(self):
         with self.assertRaises(IntegrityError), transaction.atomic():
-            Integration.objects.create(name='Duplicate', utm_source='ozon', source_site=self.ozon.source_site, target_site=self.site)
+            Integration.objects.create(name='Duplicate', code='ozon', source_site=self.ozon.source_site, target_site=self.site)
 
     def test_site_reverse_relations(self):
         self.assertQuerySetEqual(self.site.integrations.all(), [self.ozon])
@@ -108,21 +114,21 @@ class IntegrationTests(Base):
         self.assertEqual(Site.objects.get(integration=self.ozon), self.site)
         self.assertEqual(Site.objects.get(source_integration=self.ozon), self.ozon.source_site)
 
-    def test_utm_lookup_defaults_to_the_configured_site(self):
+    def test_code_lookup_defaults_to_the_configured_site(self):
         other_site = Site.objects.create(domain='other.test', name='Other storefront')
         other_integration = Integration.objects.create(
-            name='Other Ozon', utm_source='ozon', source_site=self.ozon.source_site, target_site=other_site,
+            name='Other Ozon', code='ozon', source_site=self.ozon.source_site, target_site=other_site,
         )
         self.addCleanup(Site.objects.clear_cache)
         with self.settings(SITE_ID=other_site.pk):
-            self.assertEqual(Integration.get_for_utm_source('ozon'), other_integration)
-            self.assertEqual(Integration.get_for_utm_source('ozon', self.site.pk), self.ozon)
+            self.assertEqual(Integration.get_for_code('ozon'), other_integration)
+            self.assertEqual(Integration.get_for_code('ozon', self.site.pk), self.ozon)
 
     def test_customer_and_token_without_permission(self):
         customer = signed_in(ShopUser.objects.create(phone='+79161234567'))
         no_permission = token_client(ShopUser.objects.create(phone='+79161234568'))
         for client in (customer, no_permission):
-            for path in ('integrations/', f'integrations/{self.ozon.id}/', 'integrations/ozon/byutm/', f'integrations/{self.ozon.id}/products/'):
+            for path in ('integrations/', f'integrations/{self.ozon.id}/', 'integrations/ozon/bycode/', f'integrations/{self.ozon.id}/products/'):
                 with self.subTest(path):
                     self.assertEqual(client.get(f'/api/v0/{path}').status_code, 403)
 
