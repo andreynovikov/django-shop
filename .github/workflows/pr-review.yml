@@ -141,14 +141,16 @@ jobs:
               parsed = json.loads(error)
           except ValueError:
               parsed = None
-          if isinstance(parsed, dict) and parsed.get("message"):
+          structured = isinstance(parsed, dict) and bool(parsed.get("message"))
+          if structured:
               error = str(parsed["message"])
           else:  # the end of the CLI output, where its error is
               error = "\n".join(error.splitlines()[-20:])
           key = os.environ.get("GEMINI_API_KEY", "")
           if key:
               error = error.replace(key, "***")
-          error = error[-2000:] or "(no error output)"
+          # a message starts with its status and summary, the CLI output ends with its error
+          error = (error[:2000] if structured else error[-2000:]) or "(no error output)"
           fence = "`" * max([3] + [len(run) + 1 for run in re.findall(r"`+", error)])
           run = "{GITHUB_SERVER_URL}/{GITHUB_REPOSITORY}/actions/runs/{GITHUB_RUN_ID}".format(**os.environ)
           body = (f"**The review failed**, so this push has no review: the Gemini CLI stopped with an error. Once the "
