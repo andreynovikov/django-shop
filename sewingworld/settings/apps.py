@@ -38,6 +38,7 @@ INSTALLED_APPS = (
     'integrations.ozon',
     'integrations.wb',
     'integrations.yookassa',
+    'integrations.cdek',
     'reviews',
     'blog',
     'forum',

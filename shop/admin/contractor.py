@@ -1,7 +1,15 @@
 from django.contrib import admin
 
-from shop.models import Contractor, PosTerminal
+from shop.models import CdekAccount, Contractor, PosTerminal
 from .forms import PosTerminalAdminForm
+
+
+class CdekAccountInline(admin.StackedInline):
+    """ The seller's account in CDEK's API, see integrations/cdek """
+    model = CdekAccount
+    fields = [('enabled', 'test'), ('client_id', 'client_secret')]
+    extra = 0
+    max_num = 1
 
 
 @admin.register(Contractor)
@@ -10,6 +18,10 @@ class ContractorAdmin(admin.ModelAdmin):
     list_display_links = ['name']
     search_fields = ['name']
     ordering = ['code']
+
+    def get_inlines(self, request, obj):
+        # only a seller ships orders, and so has a CDEK account
+        return [CdekAccountInline] if obj is not None and obj.is_seller else []
 
 
 @admin.register(PosTerminal)

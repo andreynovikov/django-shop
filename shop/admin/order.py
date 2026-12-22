@@ -27,8 +27,9 @@ from django.utils.text import smart_split, unescape_string_literal
 from daterangefilter.filters import FutureDateRangeFilter, PastDateRangeFilter
 from more_admin_filters import ChoicesDropdownFilter, RelatedDropdownFilter
 
+from integrations.cdek.tracking import status_name
 from shop import order_lock
-from shop.models import ShopUserManager, ShopUser, Supplier, Order, OrderItem, Box, PosTerminal, Integration
+from shop.models import ShopUserManager, ShopUser, Supplier, Order, OrderItem, Box, PosTerminal, Integration, Shipment
 from shop.tasks.user_interaction import send_message
 
 from .forms import WarrantyCardPrintForm, OrderAdminForm, OrderCombineForm, \
@@ -276,6 +277,18 @@ class OrderAdmin(admin.ModelAdmin):
         else:
             return ''
 
+    @admin.display(description='статус в СДЭК')
+    def cdek_status(self, obj):
+        """ CDEK's latest status of the order's shipment, which tracking moves the order on by (integrations/cdek) """
+        shipment = obj.shipments.exclude(state=Shipment.STATE_CANCELLED).first() if obj and obj.pk else None
+        if shipment is None:
+            return 'не отслеживается'
+        if shipment.state == Shipment.STATE_FAILED:
+            return format_html('<span class="sw-c" style="--c: red">{}</span>', shipment.get_state_display())
+        if not shipment.status:
+            return shipment.get_state_display()
+        return format_html('{}, {}', status_name(shipment.status), date_format(timezone.localtime(shipment.status_at), 'SHORT_DATETIME_FORMAT'))
+
     @admin.display(description='касса')
     def pos_status(self, obj):
         if obj.hidden_tracking_number:
@@ -288,7 +301,7 @@ class OrderAdmin(admin.ModelAdmin):
     # what the columns read of each order, the site's profile and the integration for its title, the terminals for its receipt;
     # the items for its total and the seller's terminals are prefetched
     list_select_related = ['site__profile', 'user', 'manager', 'owner', 'integration', 'courier__pos_terminal', 'seller']
-    readonly_fields = ['id', 'reserve_supplier', 'shop_name', 'credit_notice', 'total', 'delivery_barcode', 'products_price', 'created', 'link_to_user', 'link_to_orders', 'user_bonuses', 'pos_status',
+    readonly_fields = ['id', 'reserve_supplier', 'shop_name', 'credit_notice', 'total', 'delivery_barcode', 'products_price', 'created', 'link_to_user', 'link_to_orders', 'user_bonuses', 'pos_status', 'cdek_status',
                        'delivery_size_length', 'delivery_size_width', 'delivery_size_height']  # these fields are disabled for massadmin
     list_filter = [OrderStatusListFilter, ('site', RelatedDropdownFilter), ('integration', OrderIntegrationFilter), ('created', PastDateRangeFilter),
                    ('seller', RelatedDropdownFilter), ('payment', ChoicesDropdownFilter), ('paid', BooleanDropdownFilter), OrderDeliveryListFilter,
@@ -344,6 +357,8 @@ class OrderAdmin(admin.ModelAdmin):
                                               'address', ('city', 'postcode'), 'comment', ('firm_name', 'is_firm')))
             if obj and obj.hidden_tracking_number:
                 fieldsets[0][1]['fields'][1].append('pos_status')
+            if obj and obj.delivery == Order.DELIVERY_CDEK:
+                fieldsets[0][1]['fields'][1].append('cdek_status')
             if obj is None or obj.is_firm:
                 fieldsets[2][1]['fields'].extend(('firm_address', 'firm_details'))
         if self.paid_with_receipt(obj):

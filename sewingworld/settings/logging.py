@@ -59,6 +59,12 @@ LOGGING = {
             'filename': os.path.join(LOG_DIR, 'wb.log'),
             'formatter': 'verbose',
         },
+        'cdek_file': {
+            'level': 'DEBUG',
+            'class': 'logging.handlers.WatchedFileHandler',
+            'filename': os.path.join(LOG_DIR, 'cdek.log'),
+            'formatter': 'verbose',
+        },
         'api_keyless_file': {
             'level': 'INFO',
             'class': 'logging.handlers.WatchedFileHandler',
@@ -117,6 +123,11 @@ LOGGING = {
         },
         'wb': {
             'handlers': ['wb_file'],
+            'level': 'DEBUG',
+            'propagate': False,
+        },
+        'cdek': {
+            'handlers': ['cdek_file'],
             'level': 'DEBUG',
             'propagate': False,
         },

@@ -1,7 +1,8 @@
 """
-Bundle the API operations used by the marketplace tests.
+Bundle the API operations used by the marketplace and carrier tests.
 
-Writes <marketplace>.json next to this file: only the operations listed below and the components they reference,
+Writes <marketplace>.json next to this file: only the operations listed below (a method, or a tuple of them, per
+path) and the components they reference,
 without documentation and vendor extensions, with the source URL and hash or the upstream commit recorded. Yandex
 Market is read from a checkout of its API repository, whose LICENSE is copied alongside.
 """
@@ -27,6 +28,16 @@ SOURCES = {
     'wb_orders': (
         'https://dev.wildberries.ru/api/swagger/yaml/en/03-orders-fbs.yaml',
         {'/api/v3/orders/new': 'get', '/api/v3/orders': 'get', '/api/v3/orders/status': 'post'},
+    ),
+    'cdek': (
+        'https://gateway.cdek.ru/api-cdek-docs/web/docs/merged/file/openapi_api_v2_integration.json',
+        {
+            '/v2/oauth/token': 'post',
+            '/v2/orders': 'get',
+            '/v2/orders/{uuid}': 'get',
+            '/v2/webhooks': ('get', 'post'),
+            '/v2/webhooks/{uuid}': 'delete',
+        },
     ),
 }
 YANDEX_OPERATIONS = {
@@ -76,11 +87,11 @@ def bundle(spec, operations):
         raise ValueError(f"Expected OpenAPI 3.0, got {spec['openapi']}")
 
     paths = {}
-    for path, method in operations.items():
+    for path, methods in operations.items():
         path_item = spec['paths'][path]
         paths[path] = contract_fields({
             **{key: path_item[key] for key in ('parameters', 'servers') if key in path_item},
-            method: path_item[method],
+            **{method: path_item[method] for method in ((methods,) if isinstance(methods, str) else methods)},
         })
 
     original = spec.get('components', {})
@@ -135,6 +146,41 @@ def normalize_ozon(spec):
         # The operation documents either product identifier. The example omits quant_size.
         stock['required'] = ['stock', 'warehouse_id']
         stock['anyOf'] = [{'required': ['offer_id']}, {'required': ['product_id']}]
+
+
+# CDEK's moments, such as 2026-12-22T08:41:02+0000: its offsets lack the colon that RFC 3339 requires
+CDEK_DATE_TIME = r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:?\d{2})$'
+
+
+def cdek_date_times(node):
+    if isinstance(node, list):
+        for item in node:
+            cdek_date_times(item)
+    elif isinstance(node, dict):
+        if node.get('format') == 'date-time':
+            del node['format']
+            node['pattern'] = CDEK_DATE_TIME
+        for value in node.values():
+            cdek_date_times(value)
+
+
+def normalize_cdek(spec):
+    """ What CDEK's test environment answered on 2026-12-22, where its schema differs """
+    cdek_date_times(spec)
+    token = spec['components']['schemas'].get('AuthResponseDto', {}).get('properties', {}).get('access_token', {})
+    if token.get('format') == 'uuid':
+        # The token is a JWT
+        del token['format']
+    token_responses = spec['paths'].get('/v2/oauth/token', {}).get('post', {}).get('responses', {})
+    if '400' in token_responses:
+        # Wrong keys: {"error": "invalid_client"}
+        token_responses.setdefault('401', token_responses['400'])
+    for path in ('/v2/orders', '/v2/orders/{uuid}'):
+        responses = spec['paths'].get(path, {}).get('get', {}).get('responses', {})
+        if '200' in responses:
+            # An order it doesn't know: 400 by number, 404 by uuid, with the errors in the requests of the usual reply,
+            # {"requests": [{"state": "INVALID", "errors": [...]}], "related_entities": []}
+            responses['400'] = responses['404'] = responses['200']
 
 
 def bundle_yandex_market(source, operations):
@@ -206,6 +252,8 @@ def main():
         result = bundle(source, operations)
         if args.marketplace == 'ozon':
             normalize_ozon(result)
+        elif args.marketplace == 'cdek':
+            normalize_cdek(result)
         result['x-source-url'] = args.source_url or url
         if args.source_url and args.source_url != url:
             result['x-upstream-url'] = url

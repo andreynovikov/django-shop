@@ -1,6 +1,6 @@
-# Marketplace OpenAPI fixtures
+# Marketplace and carrier OpenAPI fixtures
 
-These snapshots contain the operations used by the marketplace HTTP mocks
+These snapshots contain the operations used by the marketplace and carrier HTTP mocks
 and their referenced validation schemas. Tests load them locally. Each
 snapshot records its source URL and SHA-256 or its upstream commit.
 
@@ -18,6 +18,9 @@ snapshot records its source URL and SHA-256 or its upstream commit.
   from the [Wildberries product schema](https://dev.wildberries.ru/api/swagger/yaml/en/02-items.yaml).
 - `wb_orders.json` contains new orders, order listing, and status polling
   from the [Wildberries FBS orders schema](https://dev.wildberries.ru/api/swagger/yaml/en/03-orders-fbs.yaml).
+- `cdek.json` contains CDEK's token, order lookup and webhook operations from the
+  [CDEK API v2 schema](https://gateway.cdek.ru/api-cdek-docs/web/docs/merged/file/openapi_api_v2_integration.json)
+  behind [apidoc.cdek.ru](https://apidoc.cdek.ru).
 
 The Ozon extractor keeps RFC 3339 validation for posting dates and removes
 two literal format placeholders used as regex patterns. It limits the posting
@@ -26,8 +29,14 @@ free. For stock rows it
 uses the documented choice of `offer_id` or `product_id` and omits the stale
 requirement for the undefined `quant_size` field.
 
+The CDEK extractor follows what CDEK's test environment answered: moments with
+offsets like `+0000`, which RFC 3339 doesn't allow, so a pattern replaces the
+`date-time` format; a JWT, not a UUID, as the access token; 401 for wrong
+keys; and, for an unknown order, 400 (by number) or 404 (by UUID) with the
+errors inside the `requests` of the usual order reply.
+
 Check out the desired revisions of the Yandex.Market schemas and
-download the Ozon and Wildberries schema files. Regenerate the fixtures from
+download the Ozon, Wildberries and CDEK schema files. Regenerate the fixtures from
 the backend checkout.
 
 ```sh
@@ -36,8 +45,9 @@ uv run --no-sync python tests/data/marketplaces/refresh.py yandex_market_notific
 uv run --no-sync python tests/data/marketplaces/refresh.py ozon /path/to/swagger.json
 uv run --no-sync python tests/data/marketplaces/refresh.py wb_items /path/to/02-items.yaml
 uv run --no-sync python tests/data/marketplaces/refresh.py wb_orders /path/to/03-orders-fbs.yaml
+uv run --no-sync python tests/data/marketplaces/refresh.py cdek /path/to/openapi_api_v2_integration.json
 ```
 
 If refreshing Ozon from a mirror, pass its pinned download URL with
 `--source-url`. Review the generated diff and run `tests.test_ym`,
-`tests.test_ozon`, and `tests.test_wb` against PostgreSQL.
+`tests.test_ozon`, `tests.test_wb` and `tests.test_cdek` against PostgreSQL.

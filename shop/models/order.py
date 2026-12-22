@@ -85,6 +85,7 @@ class Order(models.Model):
     DELIVERY_OZON = 9
     DELIVERY_INTEGRAL = 10
     DELIVERY_BOXBERRY = 11
+    DELIVERY_CDEK = 12
     DELIVERY_EXPRESS = 98
     DELIVERY_UNKNOWN = 99
     DELIVERY_CHOICES = (
@@ -93,6 +94,7 @@ class Order(models.Model):
         (DELIVERY_CONSULTANT, 'консультант'),
         (DELIVERY_SELF, 'получу сам в магазине'),
         (DELIVERY_TRANSPORT, 'транспортная компания'),
+        (DELIVERY_CDEK, 'СДЭК'),
         (DELIVERY_POST, 'почта России'),
         (DELIVERY_OZON, 'OZON'),
         (DELIVERY_PICKPOINT, 'PickPoint'),
@@ -231,8 +233,9 @@ class Order(models.Model):
     lock_token = models.UUIDField(null=True, blank=True, editable=False)
     locked_until = models.DateTimeField(null=True, blank=True, editable=False)
 
-    # status for the signals, and what decides whether a collected order can be paid online (shop/signals.py)
-    tracker = FieldTracker(fields=['status', 'payment', 'seller_id', 'delivery_price'])
+    # status for the signals, what decides whether a collected order can be paid online (shop/signals.py), and its CDEK
+    # number (integrations/cdek/signals.py)
+    tracker = FieldTracker(fields=['status', 'payment', 'seller_id', 'delivery_price', 'delivery', 'delivery_tracking_number'])
 
     @property
     def lock_holder(self):
