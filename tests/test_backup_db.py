@@ -313,9 +313,11 @@ class RestoreTests(TransactionTestCase):
     def backup(self, kind):
         call_command('backup_db', kind=kind, stdout=StringIO())
 
-    def restore(self, target, *options):
+    def restore(self, target, *options, role=None):
         self.addCleanup(self.drop, target)
         with pg_environment(connection.settings_dict) as env:
+            if role:  # the tools act as this role, though they log in as the test's
+                env['PGOPTIONS'] = f'{env.get("PGOPTIONS", "")} -c role={role}'.strip()
             result = subprocess.run([RESTORE_SH, '--host', 'test', '--target', target, *options], env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stderr
@@ -364,3 +366,31 @@ class RestoreTests(TransactionTestCase):
         image = subprocess.run(['restic', 'dump', '--host', 'site', '--tag', 'media', 'latest', os.path.join(self.media, 'products/test/p1.jpg')],
                                capture_output=True, check=True)
         self.assertEqual(image.stdout, b'image')
+
+    def test_owner_restore_leaves_out_extensions_only_a_superuser_creates(self):
+        # As the weekly restore test on the backup host, whose role may only create databases
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT rolsuper FROM pg_roles WHERE rolname = current_user')
+            if not cursor.fetchone()[0]:
+                self.skipTest('creating pg_stat_statements and a role needs a superuser')
+            cursor.execute('CREATE EXTENSION pg_stat_statements')
+            self.addCleanup(self.execute, 'DROP EXTENSION IF EXISTS pg_stat_statements')
+            owner = connection.settings_dict['NAME'] + '_owner'
+            cursor.execute(f'CREATE ROLE {quote(owner)} NOLOGIN CREATEDB')
+            self.addCleanup(self.execute, f'DROP ROLE IF EXISTS {quote(owner)}')  # after its database, cleanups run backwards
+        Order.objects.create(user=ShopUser.objects.create(phone='+79161234567'), site=Site.objects.get_current())
+        self.backup('full')
+
+        target = connection.settings_dict['NAME'] + '_restore'
+        log = self.restore(target, role=owner)
+        self.assertIn('Not restored, as only a superuser may create it: extension pg_stat_statements', log)
+        self.assertEqual(self.query(target, 'SELECT extname FROM pg_extension ORDER BY extname'), 'pg_trgm\nplpgsql\n')
+        self.assertEqual(self.query(target, 'SELECT count(*) FROM shop_order'), '1\n')
+
+        log = self.restore(connection.settings_dict['NAME'] + '_superuser_restore')
+        self.assertNotIn('Not restored', log)
+        self.assertIn('pg_stat_statements', self.query(connection.settings_dict['NAME'] + '_superuser_restore', 'SELECT extname FROM pg_extension'))
+
+    def execute(self, sql):
+        with connection.cursor() as cursor:
+            cursor.execute(sql)

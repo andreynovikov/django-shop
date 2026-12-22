@@ -91,8 +91,22 @@ step() {
 }
 RESTORE=(pg_restore --no-owner --no-privileges --dbname="$TARGET" --jobs="$JOBS")
 
+# Extensions that only a superuser may create, such as pg_stat_statements, are left to the server's administrator
+# when the restoring role isn't one, rather than fail the schema: the weekly test's role isn't, nor is a DBaaS owner
+SUPERUSER_EXTENSIONS=$(psql -X -At -v ON_ERROR_STOP=1 -d "$TARGET" -c "
+    SELECT e.name FROM pg_available_extensions e
+    JOIN pg_available_extension_versions v ON v.name = e.name AND v.version = e.default_version
+    WHERE v.superuser AND NOT v.trusted AND NOT (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)")
+pg_restore --list "$WORK/full.pgdump" | awk -v names="$SUPERUSER_EXTENSIONS" '
+    BEGIN { split(names, list, "\n"); for (i in list) skip[list[i]] = 1 }
+    $4 == "EXTENSION" && $6 in skip {
+        print "Not restored, as only a superuser may create it: extension " $6 > "/dev/stderr"
+        next
+    }
+    !($4 == "COMMENT" && $6 == "EXTENSION" && $7 in skip)' > "$WORK/schema.list"
+
 # Tables and sequences, without indexes and constraints, so that the hot rows can replace the full ones
-step 'schema' "${RESTORE[@]}" --section=pre-data "$WORK/full.pgdump"
+step 'schema' "${RESTORE[@]}" --section=pre-data --use-list="$WORK/schema.list" "$WORK/full.pgdump"
 if [ -n "$HOT_ID" ]; then
     HOT_TABLES=$(pg_restore --list "$WORK/hot.pgdump" | awk '$4 == "TABLE" && $5 == "DATA" { print $6 "." $7 }')
     pg_restore --list "$WORK/full.pgdump" | awk -v hot="$HOT_TABLES" '
