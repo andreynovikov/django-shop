@@ -49,10 +49,11 @@ class TaskRouteTests(SimpleTestCase):
             with self.subTest(name):
                 self.assertEqual(queue_of(name), queue)
 
-    def test_marketplace_tasks_run_on_the_integrations_queue(self):
+    def test_marketplace_and_carrier_tasks_run_on_the_integrations_queue(self):
         """ Each of them, not to wait behind customer mail on default """
-        names = [name for name in app.tasks if name.startswith(('integrations.ozon.', 'integrations.wb.', 'integrations.ym.'))]
-        self.assertGreater(len(names), 20)
+        names = [name for name in app.tasks
+                 if name.startswith(('integrations.ozon.', 'integrations.wb.', 'integrations.ym.', 'integrations.cdek.'))]
+        self.assertGreater(len(names), 24)
         self.assertEqual({name: queue_of(name) for name in names if queue_of(name) != 'integrations'}, {})
 
     def test_queue_given_when_sent_wins(self):

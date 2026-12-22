@@ -20,8 +20,13 @@ _TASK_QUEUES = {
         'shop.tasks.send_phone_code',
         'shop.tasks.update_order',
     ],
-    # Every task of the marketplace apps (tests/test_task_routes.py), off default, whose two slots carry customer mail
+    # Every task of the marketplace apps and CDEK's (tests/test_task_routes.py), off default, whose two slots carry
+    # customer mail
     'integrations': [
+        'integrations.cdek.tasks.attach_shipment',
+        'integrations.cdek.tasks.ensure_webhooks',
+        'integrations.cdek.tasks.sync_open_shipments',
+        'integrations.cdek.tasks.sync_shipment',
         'integrations.ozon.tasks.get_integration_unfulfilled_orders',
         'integrations.ozon.tasks.get_unfulfilled_orders',
         'integrations.ozon.tasks.mail_detached_products',

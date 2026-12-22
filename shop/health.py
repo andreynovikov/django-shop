@@ -138,6 +138,9 @@ BACKUP_TIMEOUT = 60
 ONEC_OPERATIONS = {DOWNLOAD, IMPORT, IMPORT_FRESH}
 # The storefronts' orders in Yandex Metrika's CRM data, see shop/tasks/metrika.py
 METRIKA_OPERATIONS = {'shop.tasks.ym_upload_user', 'shop.tasks.ym_upload_order'}
+# CDEK's tasks, of its accounts as a whole rather than of an integration
+CDEK_OPERATIONS = {'integrations.cdek.tasks.sync_shipment', 'integrations.cdek.tasks.sync_open_shipments',
+                   'integrations.cdek.tasks.ensure_webhooks', 'integrations.cdek.tasks.attach_shipment'}
 # The sites' TLS certificates, one check for all of them: those named in the enabled nginx sites, as the Ansible role
 # reads them (deploy/ansible/roles/server/tasks/certificates.yml), each asked for by its name, which is its first domain,
 # from nginx on this server. certbot renews a certificate with a third of its lifetime left (30 of 90 days, and Let's
@@ -160,6 +163,10 @@ class Operation(NamedTuple):
 
 
 OPERATIONS = {
+    'integrations.cdek.tasks.sync_shipment': Operation('уведомления о статусах отправлений СДЭК'),
+    'integrations.cdek.tasks.sync_open_shipments': Operation('опрос статусов отправлений СДЭК', timedelta(hours=2)),
+    'integrations.cdek.tasks.ensure_webhooks': Operation('подписка на уведомления СДЭК', timedelta(hours=13)),
+    'integrations.cdek.tasks.attach_shipment': Operation('поиск отправлений СДЭК по номеру'),
     'integrations.ozon.tasks.get_integration_unfulfilled_orders': Operation('получение заказов', timedelta(minutes=30)),
     'integrations.ozon.tasks.sync_integration_posting': Operation('уведомления о заказах'),
     'integrations.ozon.tasks.notify_product_stocks': Operation('передача остатков'),
@@ -207,8 +214,8 @@ def operations(group_name):
 
 def subject(check):
     """
-    Whose operation the check's is, for the admin's list: the integration, the SMS provider, 1C, Yandex Metrika, the
-    backups, or the server for the rest, such as Celery's queues and the database
+    Whose operation the check's is, for the admin's list: the integration, the SMS provider, 1C, Yandex Metrika, CDEK,
+    the backups, or the server for the rest, such as Celery's queues and the database
     """
     if check.integration_id:
         return str(check.integration)
@@ -219,6 +226,8 @@ def subject(check):
         return '1С'
     if check.operation in METRIKA_OPERATIONS:
         return 'Яндекс Метрика'
+    if check.operation in CDEK_OPERATIONS:
+        return 'СДЭК'
     if check.operation in BACKUP_OPERATIONS:
         return 'резервные копии'
     return 'сервер'

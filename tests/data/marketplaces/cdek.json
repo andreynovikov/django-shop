@@ -1,0 +1,1331 @@
+{
+  "components": {
+    "schemas": {
+      "AccompanyingWaybillDto": {
+        "properties": {
+          "air_waybill_numbers": {
+            "items": {}
+          },
+          "client_name": {},
+          "flight_number": {},
+          "planned_departure_date_time": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:?\\d{2})$"
+          },
+          "vehicle_driver": {},
+          "vehicle_numbers": {
+            "items": {}
+          }
+        },
+        "required": [
+          "client_name"
+        ]
+      },
+      "AdditionalServiceResponseDto": {
+        "properties": {
+          "code": {
+            "maxLength": 16
+          },
+          "discount_percent": {
+            "format": "float",
+            "readOnly": true
+          },
+          "discount_sum": {
+            "format": "float",
+            "readOnly": true
+          },
+          "parameter": {},
+          "sum": {
+            "format": "float",
+            "readOnly": true
+          },
+          "total_sum": {
+            "format": "float",
+            "readOnly": true
+          },
+          "vat_rate": {
+            "format": "float",
+            "readOnly": true
+          },
+          "vat_sum": {
+            "format": "float",
+            "readOnly": true
+          }
+        }
+      },
+      "AuthResponseDto": {
+        "nullable": false,
+        "properties": {
+          "access_token": {
+            "nullable": false,
+            "type": "string"
+          },
+          "expires_in": {
+            "nullable": false,
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:?\\d{2})$",
+            "type": "integer"
+          },
+          "jti": {
+            "nullable": false,
+            "type": "string"
+          },
+          "scope": {
+            "nullable": false,
+            "type": "string"
+          },
+          "token_type": {
+            "nullable": false,
+            "type": "string"
+          }
+        },
+        "title": "AuthResponseDto",
+        "type": "object"
+      },
+      "CallsResponseDto": {
+        "properties": {
+          "failed_calls": {
+            "items": {
+              "$ref": "#/components/schemas/FailedCallResponseDto"
+            }
+          },
+          "rescheduled_calls": {
+            "items": {
+              "$ref": "#/components/schemas/RescheduledCallResponseDto"
+            }
+          }
+        }
+      },
+      "DeliveryCostThresholdDto": {
+        "properties": {
+          "sum": {
+            "format": "float"
+          },
+          "threshold": {
+            "format": "int32"
+          },
+          "vat_rate": {
+            "format": "int32"
+          },
+          "vat_sum": {
+            "format": "float"
+          }
+        }
+      },
+      "DeliveryProblemResponseDto": {
+        "properties": {
+          "code": {},
+          "create_date": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:?\\d{2})$"
+          }
+        }
+      },
+      "DeliveryRecipientCostResponseDto": {
+        "properties": {
+          "value": {
+            "format": "float"
+          },
+          "vat_rate": {
+            "format": "int32"
+          },
+          "vat_sum": {
+            "format": "float"
+          }
+        },
+        "required": [
+          "value"
+        ]
+      },
+      "ErrorDto": {
+        "nullable": false,
+        "properties": {
+          "error": {
+            "nullable": false,
+            "type": "string"
+          },
+          "error_description": {
+            "nullable": false,
+            "type": "string"
+          }
+        },
+        "title": "ErrorDto",
+        "type": "object"
+      },
+      "ErrorDto2": {
+        "properties": {
+          "additional_code": {},
+          "code": {},
+          "message": {}
+        },
+        "required": [
+          "code",
+          "message"
+        ]
+      },
+      "ErrorDto3": {
+        "properties": {
+          "code": {},
+          "message": {}
+        },
+        "title": "ErrorDto"
+      },
+      "FailedCallResponseDto": {
+        "properties": {
+          "date_time": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:?\\d{2})$"
+          },
+          "reason_code": {
+            "format": "int32"
+          }
+        },
+        "required": [
+          "date_time",
+          "reason_code"
+        ]
+      },
+      "ItemResponseDto": {
+        "properties": {
+          "amount": {
+            "format": "int32"
+          },
+          "brand": {
+            "maxLength": 255
+          },
+          "cost": {
+            "format": "float"
+          },
+          "country_code": {
+            "maxLength": 2
+          },
+          "delivery_amount": {
+            "format": "int32"
+          },
+          "excise": {},
+          "feacn_code": {
+            "maxLength": 255
+          },
+          "jewel_uin": {},
+          "marking": {
+            "maxLength": 255
+          },
+          "material": {
+            "maxLength": 255
+          },
+          "name": {
+            "maxLength": 255
+          },
+          "name_i18n": {
+            "maxLength": 255
+          },
+          "payment": {
+            "$ref": "#/components/schemas/ResponseMoneyDto"
+          },
+          "return_item_detail": {
+            "$ref": "#/components/schemas/ReturnItemDetail"
+          },
+          "seller": {
+            "$ref": "#/components/schemas/SellerItemDto"
+          },
+          "url": {},
+          "used": {},
+          "ware_key": {
+            "maxLength": 50
+          },
+          "weight": {
+            "format": "int32"
+          },
+          "weight_gross": {
+            "format": "int32"
+          },
+          "wifi_gsm": {}
+        },
+        "required": [
+          "amount",
+          "cost",
+          "name",
+          "payment",
+          "ware_key",
+          "weight"
+        ]
+      },
+      "OrderDelayReason": {
+        "properties": {
+          "create_date": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:?\\d{2})$",
+            "readOnly": true
+          },
+          "description": {
+            "readOnly": true
+          }
+        }
+      },
+      "OrderResponseDto": {
+        "properties": {
+          "accompanying_number": {},
+          "accompanying_waybill": {
+            "$ref": "#/components/schemas/AccompanyingWaybillDto"
+          },
+          "additional_order_types": {
+            "items": {
+              "format": "int32"
+            },
+            "uniqueItems": true
+          },
+          "calls": {
+            "$ref": "#/components/schemas/CallsResponseDto"
+          },
+          "cdek_number": {},
+          "comment": {},
+          "date_invoice": {
+            "format": "date"
+          },
+          "delay_reasons": {
+            "items": {
+              "$ref": "#/components/schemas/OrderDelayReason"
+            },
+            "readOnly": true
+          },
+          "delivery_detail": {
+            "$ref": "#/components/schemas/ResponseDeliveryDetailDto"
+          },
+          "delivery_mode": {
+            "readOnly": true
+          },
+          "delivery_point": {
+            "maxLength": 255
+          },
+          "delivery_problem": {
+            "items": {
+              "$ref": "#/components/schemas/DeliveryProblemResponseDto"
+            }
+          },
+          "delivery_recipient_cost": {
+            "$ref": "#/components/schemas/DeliveryRecipientCostResponseDto"
+          },
+          "delivery_recipient_cost_adv": {
+            "items": {
+              "$ref": "#/components/schemas/DeliveryCostThresholdDto"
+            }
+          },
+          "delivery_types": {
+            "items": {},
+            "readOnly": true
+          },
+          "developer_key": {},
+          "from_location": {
+            "$ref": "#/components/schemas/ResponseFromLocationDto"
+          },
+          "has_reverse_order": {},
+          "is_client_return": {},
+          "is_return": {
+            "readOnly": true
+          },
+          "is_reverse": {
+            "readOnly": true
+          },
+          "keep_free_until": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:?\\d{2})$"
+          },
+          "number": {
+            "maxLength": 30
+          },
+          "packages": {
+            "items": {
+              "$ref": "#/components/schemas/PackageResponseDto"
+            }
+          },
+          "planned_delivery_date": {
+            "format": "date"
+          },
+          "recipient": {
+            "$ref": "#/components/schemas/RecipientResponseContactDto"
+          },
+          "seller": {
+            "$ref": "#/components/schemas/SellerDto"
+          },
+          "sender": {
+            "$ref": "#/components/schemas/SenderResponseContactDto"
+          },
+          "services": {
+            "items": {
+              "$ref": "#/components/schemas/AdditionalServiceResponseDto"
+            }
+          },
+          "shipment_point": {
+            "maxLength": 255
+          },
+          "shipper_address": {
+            "maxLength": 255
+          },
+          "shipper_name": {
+            "maxLength": 255
+          },
+          "statuses": {
+            "items": {
+              "$ref": "#/components/schemas/OrderStatusDto"
+            },
+            "readOnly": true
+          },
+          "tariff_code": {
+            "format": "int32"
+          },
+          "to_location": {
+            "$ref": "#/components/schemas/ResponseToLocationDto"
+          },
+          "type": {
+            "format": "int32"
+          },
+          "uuid": {
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "from_location",
+          "is_client_return",
+          "is_return",
+          "is_reverse",
+          "packages",
+          "recipient",
+          "sender",
+          "statuses",
+          "tariff_code",
+          "to_location",
+          "type",
+          "uuid"
+        ]
+      },
+      "OrderStatusDto": {
+        "properties": {
+          "city": {},
+          "city_uuid": {
+            "format": "uuid"
+          },
+          "code": {},
+          "date_time": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:?\\d{2})$"
+          },
+          "deleted": {},
+          "name": {},
+          "reason_code": {}
+        }
+      },
+      "PackageAddServiceResponseDto": {
+        "properties": {
+          "code": {}
+        },
+        "required": [
+          "code"
+        ]
+      },
+      "PackageResponseDto": {
+        "properties": {
+          "barcode": {
+            "readOnly": true
+          },
+          "comment": {
+            "maxLength": 255
+          },
+          "height": {
+            "format": "int32"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ItemResponseDto"
+            }
+          },
+          "length": {
+            "format": "int32"
+          },
+          "number": {
+            "maxLength": 30
+          },
+          "package_id": {},
+          "services": {
+            "items": {
+              "$ref": "#/components/schemas/PackageAddServiceResponseDto"
+            }
+          },
+          "weight": {
+            "format": "int32"
+          },
+          "weight_calc": {
+            "format": "int32"
+          },
+          "weight_volume": {
+            "format": "int32"
+          },
+          "width": {
+            "format": "int32"
+          }
+        },
+        "required": [
+          "number",
+          "weight"
+        ]
+      },
+      "PhoneDto": {
+        "properties": {
+          "additional": {
+            "maxLength": 255
+          },
+          "number": {
+            "maxLength": 24
+          }
+        },
+        "required": [
+          "number"
+        ]
+      },
+      "RecipientResponseContactDto": {
+        "properties": {
+          "company": {
+            "maxLength": 255
+          },
+          "contragent_type": {
+            "maxLength": 255
+          },
+          "email": {
+            "maxLength": 255
+          },
+          "name": {
+            "maxLength": 255
+          },
+          "passport_date_of_birth": {
+            "format": "date"
+          },
+          "passport_date_of_issue": {
+            "format": "date"
+          },
+          "passport_number": {
+            "maxLength": 30
+          },
+          "passport_organization": {
+            "maxLength": 255
+          },
+          "passport_requirements_satisfied": {
+            "readOnly": true
+          },
+          "passport_series": {
+            "maxLength": 4
+          },
+          "phones": {
+            "items": {
+              "$ref": "#/components/schemas/PhoneDto"
+            }
+          },
+          "tin": {
+            "maxLength": 12
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "RelatedEntityDto": {
+        "properties": {
+          "cdek_number": {
+            "maxLength": 255
+          },
+          "create_time": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:?\\d{2})$"
+          },
+          "date": {
+            "format": "date"
+          },
+          "time_from": {
+            "pattern": "<HH:mm>"
+          },
+          "time_to": {
+            "pattern": "<HH:mm>"
+          },
+          "type": {
+            "enum": [
+              "return_order",
+              "direct_order",
+              "client_return_order",
+              "client_direct_order",
+              "waybill",
+              "barcode",
+              "reverse_order",
+              "delivery"
+            ]
+          },
+          "url": {
+            "maxLength": 255
+          },
+          "uuid": {
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "type",
+          "uuid"
+        ]
+      },
+      "RequestDto": {
+        "properties": {
+          "date_time": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:?\\d{2})$"
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/ErrorDto2"
+            }
+          },
+          "request_uuid": {
+            "format": "uuid"
+          },
+          "state": {
+            "maxLength": 255
+          },
+          "type": {},
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/WarningDto"
+            }
+          }
+        },
+        "required": [
+          "date_time",
+          "state",
+          "type"
+        ]
+      },
+      "RequestInfoDto": {
+        "properties": {
+          "date_time": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:?\\d{2})$"
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/ErrorDto3"
+            }
+          },
+          "request_uuid": {
+            "format": "uuid"
+          },
+          "state": {
+            "enum": [
+              "ACCEPTED",
+              "SUCCESSFUL",
+              "INVALID"
+            ]
+          },
+          "type": {
+            "enum": [
+              "CREATE",
+              "UPDATE",
+              "DELETE",
+              "AUTH",
+              "GET"
+            ]
+          }
+        },
+        "title": "RequestInfoDto"
+      },
+      "RescheduledCallResponseDto": {
+        "properties": {
+          "comment": {},
+          "date_next": {
+            "format": "date"
+          },
+          "date_time": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:?\\d{2})$"
+          },
+          "time_next": {
+            "pattern": "<HH:mm>"
+          }
+        },
+        "required": [
+          "date_next",
+          "date_time",
+          "time_next"
+        ]
+      },
+      "ResponseDeliveryDetailDto": {
+        "properties": {
+          "date": {
+            "format": "date"
+          },
+          "delivery_discount_percent": {
+            "format": "float"
+          },
+          "delivery_discount_sum": {
+            "format": "float"
+          },
+          "delivery_sum": {
+            "format": "float"
+          },
+          "delivery_vat_rate": {
+            "format": "float"
+          },
+          "delivery_vat_sum": {
+            "format": "float"
+          },
+          "payment_info": {
+            "items": {
+              "$ref": "#/components/schemas/ResponsePaymentTypeDto"
+            }
+          },
+          "payment_sum": {
+            "format": "float"
+          },
+          "recipient_name": {},
+          "total_sum": {
+            "format": "float"
+          }
+        },
+        "required": [
+          "delivery_sum",
+          "total_sum"
+        ]
+      },
+      "ResponseDto": {
+        "properties": {
+          "entity": {},
+          "requests": {
+            "items": {
+              "$ref": "#/components/schemas/RequestInfoDto"
+            }
+          }
+        }
+      },
+      "ResponseDtoOrderResponseDto": {
+        "properties": {
+          "entity": {
+            "$ref": "#/components/schemas/OrderResponseDto"
+          },
+          "related_entities": {
+            "items": {
+              "$ref": "#/components/schemas/RelatedEntityDto"
+            }
+          },
+          "requests": {
+            "items": {
+              "$ref": "#/components/schemas/RequestDto"
+            }
+          }
+        },
+        "required": [
+          "requests"
+        ]
+      },
+      "ResponseDtoWebhookResponseDto": {
+        "properties": {
+          "entity": {
+            "$ref": "#/components/schemas/WebhookResponseDto"
+          },
+          "requests": {
+            "items": {
+              "$ref": "#/components/schemas/RequestInfoDto"
+            }
+          }
+        },
+        "title": "ResponseDto"
+      },
+      "ResponseFromLocationDto": {
+        "properties": {
+          "address": {
+            "maxLength": 255
+          },
+          "city": {},
+          "city_uuid": {
+            "format": "uuid"
+          },
+          "code": {
+            "format": "int32"
+          },
+          "country": {},
+          "country_code": {},
+          "fias_guid": {
+            "format": "uuid"
+          },
+          "fias_region_guid": {
+            "format": "uuid"
+          },
+          "kladr_code": {
+            "deprecated": true
+          },
+          "latitude": {
+            "format": "double"
+          },
+          "longitude": {
+            "format": "double"
+          },
+          "payment_limit": {
+            "format": "double"
+          },
+          "postal_code": {},
+          "region": {},
+          "region_code": {
+            "format": "int32"
+          },
+          "sub_region": {},
+          "time_zone": {}
+        },
+        "required": [
+          "city",
+          "code",
+          "country_code"
+        ]
+      },
+      "ResponseMoneyDto": {
+        "properties": {
+          "value": {
+            "format": "float"
+          },
+          "vat_rate": {
+            "format": "int32"
+          },
+          "vat_sum": {
+            "format": "float"
+          }
+        },
+        "required": [
+          "value"
+        ]
+      },
+      "ResponsePaymentTypeDto": {
+        "properties": {
+          "sum": {
+            "format": "float"
+          },
+          "type": {
+            "enum": [
+              "CASH",
+              "CARD"
+            ],
+            "maxLength": 4
+          }
+        },
+        "required": [
+          "sum",
+          "type"
+        ]
+      },
+      "ResponseToLocationDto": {
+        "properties": {
+          "address": {
+            "maxLength": 255
+          },
+          "city": {},
+          "city_uuid": {
+            "format": "uuid"
+          },
+          "code": {
+            "format": "int32",
+            "maxLength": 16
+          },
+          "country": {},
+          "country_code": {},
+          "fias_guid": {
+            "format": "uuid"
+          },
+          "fias_region_guid": {
+            "format": "uuid"
+          },
+          "kladr_code": {
+            "deprecated": true
+          },
+          "latitude": {
+            "format": "double"
+          },
+          "longitude": {
+            "format": "double"
+          },
+          "payment_limit": {
+            "format": "double"
+          },
+          "postal_code": {},
+          "region": {},
+          "region_code": {
+            "format": "int32"
+          },
+          "sub_region": {},
+          "time_zone": {}
+        },
+        "required": [
+          "city",
+          "code",
+          "country_code"
+        ]
+      },
+      "ReturnItemDetail": {
+        "properties": {
+          "direct_order_number": {},
+          "direct_order_uuid": {
+            "format": "uuid"
+          },
+          "direct_package_number": {}
+        },
+        "required": [
+          "direct_order_number",
+          "direct_order_uuid",
+          "direct_package_number"
+        ]
+      },
+      "SellerDto": {
+        "properties": {
+          "address": {
+            "maxLength": 255
+          },
+          "inn": {
+            "maxLength": 12
+          },
+          "name": {
+            "maxLength": 255
+          },
+          "ownership_form": {},
+          "phone": {
+            "maxLength": 255
+          }
+        }
+      },
+      "SellerItemDto": {
+        "properties": {
+          "address": {
+            "maxLength": 255
+          },
+          "giis_subdivision_id": {},
+          "inn": {
+            "maxLength": 12
+          },
+          "name": {
+            "maxLength": 255
+          },
+          "ownership_form": {},
+          "phone": {}
+        }
+      },
+      "SenderResponseContactDto": {
+        "properties": {
+          "company": {
+            "maxLength": 255
+          },
+          "contragent_type": {
+            "maxLength": 255
+          },
+          "email": {
+            "maxLength": 255
+          },
+          "name": {
+            "maxLength": 255
+          },
+          "passport_date_of_birth": {
+            "format": "date"
+          },
+          "passport_date_of_issue": {
+            "format": "date"
+          },
+          "passport_number": {
+            "maxLength": 30
+          },
+          "passport_organization": {
+            "maxLength": 255
+          },
+          "passport_requirements_satisfied": {
+            "readOnly": true
+          },
+          "passport_series": {
+            "maxLength": 4
+          },
+          "phones": {
+            "items": {
+              "$ref": "#/components/schemas/PhoneDto"
+            }
+          },
+          "tin": {
+            "maxLength": 12
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "SimplifiedResponseDto1": {
+        "properties": {
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/ErrorDto2"
+            }
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/WarningDto"
+            }
+          }
+        }
+      },
+      "WarningDto": {
+        "properties": {
+          "code": {},
+          "message": {}
+        },
+        "required": [
+          "code",
+          "message"
+        ]
+      },
+      "WebhookDto": {
+        "properties": {
+          "type": {
+            "enum": [
+              "ORDER_STATUS",
+              "ORDER_MODIFIED",
+              "PRINT_FORM",
+              "RECEIPT",
+              "DOWNLOAD_PHOTO",
+              "PREALERT_CLOSED",
+              "ACCOMPANYING_WAYBILL",
+              "OFFICE_AVAILABILITY",
+              "DELIV_PROBLEM",
+              "DELIV_AGREEMENT",
+              "COURIER_INFO"
+            ]
+          },
+          "url": {},
+          "uuid": {
+            "format": "uuid",
+            "readOnly": true
+          }
+        },
+        "required": [
+          "type",
+          "url",
+          "uuid"
+        ],
+        "title": "WebhookDto"
+      },
+      "WebhookResponseDto": {
+        "properties": {
+          "uuid": {
+            "format": "uuid",
+            "readOnly": true
+          }
+        },
+        "required": [
+          "uuid"
+        ],
+        "title": "WebhookResponseDto"
+      }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "bearerFormat": "JWT",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "title": "Клиентский протокол интеграции с логистикой",
+    "version": "1.0.0"
+  },
+  "openapi": "3.0.1",
+  "paths": {
+    "/v2/oauth/token": {
+      "post": {
+        "operationId": "getOAuthToken",
+        "parameters": [
+          {
+            "explode": true,
+            "in": "query",
+            "name": "grant_type",
+            "required": true,
+            "schema": {
+              "nullable": false,
+              "type": "string"
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "client_id",
+            "required": true,
+            "schema": {
+              "nullable": false,
+              "type": "string"
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "client_secret",
+            "required": true,
+            "schema": {
+              "nullable": false,
+              "type": "string"
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/v2/orders": {
+      "get": {
+        "operationId": "get",
+        "parameters": [
+          {
+            "explode": true,
+            "in": "query",
+            "name": "cdek_number",
+            "required": false,
+            "schema": {
+              "format": "int64"
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "im_number",
+            "required": false,
+            "schema": {},
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseDtoOrderResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseDtoOrderResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseDtoOrderResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "order"
+        ]
+      }
+    },
+    "/v2/orders/{uuid}": {
+      "get": {
+        "operationId": "get_2",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "path",
+            "name": "uuid",
+            "required": true,
+            "schema": {},
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseDtoOrderResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseDtoOrderResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseDtoOrderResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "order"
+        ]
+      }
+    },
+    "/v2/webhooks": {
+      "get": {
+        "operationId": "getAll",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/WebhookDto"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "webhook"
+        ]
+      },
+      "post": {
+        "operationId": "createWebhook",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseDtoWebhookResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "webhook"
+        ]
+      }
+    },
+    "/v2/webhooks/{uuid}": {
+      "delete": {
+        "operationId": "deleteById",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "path",
+            "name": "uuid",
+            "required": true,
+            "schema": {},
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseDtoWebhookResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "webhook"
+        ]
+      }
+    }
+  },
+  "servers": [
+    {
+      "url": "https://api.cdek.ru"
+    },
+    {
+      "url": "https://api.edu.cdek.ru"
+    }
+  ],
+  "x-source-sha256": "5166d7eca01ee44b6b5c4f8d06a3b0a6ff550e87c82d743a9f24dcf6ae82ac49",
+  "x-source-url": "https://gateway.cdek.ru/api-cdek-docs/web/docs/merged/file/openapi_api_v2_integration.json"
+}

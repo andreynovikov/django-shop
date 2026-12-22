@@ -59,6 +59,7 @@ else:
         path('integrations/grafana/', grafana.alert),
         path('integrations/grafana/watchdog/', grafana.watchdog),
         path('integrations/yookassa/', include('integrations.yookassa.urls')),
+        path('integrations/cdek/', include('integrations.cdek.urls')),
 
         path('', include('django_prometheus.urls')),
     ]
