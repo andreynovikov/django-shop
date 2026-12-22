@@ -201,9 +201,17 @@ def configure_admin():
     from django.contrib.sites.admin import SiteAdmin
     from django.contrib.sites.models import Site
 
+    from shop.models import DeliveryOption
+
+    class DeliveryOptionInline(admin.TabularInline):
+        """ The ways of delivery that the site's checkout offers, see sewingworld/api/checkout.py """
+        model = DeliveryOption
+        fields = ('position', 'delivery', 'title', 'description', 'enabled')
+        extra = 0
+
     class SWSiteAdmin(SiteAdmin):
         list_display = ('domain', 'name', 'get_site_prefix', 'get_manager_phones', 'get_manager_emails')
-        inlines = (SiteProfileInline,)
+        inlines = (SiteProfileInline, DeliveryOptionInline)
         list_select_related = ['profile']
 
         @admin.display(description='префикс')

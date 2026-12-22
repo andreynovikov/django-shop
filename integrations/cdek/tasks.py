@@ -213,6 +213,11 @@ def locked_order(order_id, number, account):
     return order
 
 
+def registered_otherwise(shipment):
+    """ Whether the order's shipment is a CDEK order that wasn't attached: one registered through the API """
+    return shipment is not None and shipment.origin != Shipment.ORIGIN_ATTACHED and shipment.state != Shipment.STATE_DRAFT
+
+
 def cancel_stale(order, number='', account=None):
     """
     Cancels the attached shipment of the locked order, unless it is of the number through the account. Returns
@@ -246,6 +251,7 @@ def attach_shipment(self, order_id):
     or seller, is cancelled, and the new one's statuses move the order on. A number that isn't one of CDEK's, that CDEK
     doesn't know or that another order has raises an alert, while CDEK's other refusals, such as of the account's keys,
     are the exchange's failure. An order without such a number, or whose seller has no account, is no longer tracked.
+    The buyer's draft (Shipment.STATE_DRAFT) becomes the attached shipment, keeping where the buyer chose to receive it.
     """
     order = Order.objects.select_related('seller__cdek_account').filter(pk=order_id).first()
     if order is None:
@@ -253,7 +259,7 @@ def attach_shipment(self, order_id):
     number = tracked_number(order)
     account = seller_account(order)
     current = order.shipments.exclude(state=Shipment.STATE_CANCELLED).first()
-    if current is not None and current.origin != Shipment.ORIGIN_ATTACHED:
+    if registered_otherwise(current):
         return 'registered'
     if not number or account is None:
         with transaction.atomic():
@@ -281,7 +287,7 @@ def attach_shipment(self, order_id):
         if order is None:
             return None
         current = Shipment.objects.select_for_update().filter(order=order).exclude(state=Shipment.STATE_CANCELLED).first()
-        if current is not None and current.origin != Shipment.ORIGIN_ATTACHED:
+        if registered_otherwise(current):
             return 'registered'
         if current is not None and (current.cdek_number, current.account_id) == (number, account.pk):
             return 'attached'
@@ -290,7 +296,14 @@ def attach_shipment(self, order_id):
         if other is not None:
             alert(order, f'СДЭК: заказ {number} указан в заказе {other.order_id}')
             return 'taken'
-        shipment = Shipment.objects.create(order=order, account=account, origin=Shipment.ORIGIN_ATTACHED, uuid=uuid,
-                                           cdek_number=number)
+        attached = {'account': account, 'origin': Shipment.ORIGIN_ATTACHED, 'state': Shipment.STATE_REGISTERED,
+                    'uuid': uuid, 'cdek_number': number}
+        if current is not None and current.state == Shipment.STATE_DRAFT:
+            for field, value in attached.items():
+                setattr(current, field, value)
+            current.save()
+            shipment = current
+        else:
+            shipment = Shipment.objects.create(order=order, **attached)
     sync(shipment.pk, entity)
     return 'attached'

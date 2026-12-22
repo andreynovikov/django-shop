@@ -26,6 +26,7 @@ from sewingworld.sms import send_sms
 from sewingworld.rupluralize import rupluralize
 
 from shop import email_confirmation
+from shop.checkout import completed_within
 from shop.models import ShopUser, Basket, Order
 
 from .common import SINGLE_DATE_FORMAT, SINGLE_DATE_FORMAT_WITH_YEAR, existing_order, limited_retry
@@ -144,7 +145,10 @@ def send_email_confirmation(user_id, email, site_id, phone_verified=None):
 
 
 @shared_task(name='shop.tasks.notify_user_order_new_sms', autoretry_for=(Exception,), default_retry_delay=60, retry_backoff=True)
-def notify_user_order_new_sms(order_id, password=None):
+def notify_user_order_new_sms(order_id, password=None, checkout_delay=None):
+    """ The SMS of a new order; one that waited checkout_delay seconds is skipped when the checkout's completion sent it """
+    if checkout_delay is not None and completed_within(order_id, checkout_delay):
+        return 'sent at completion'
     order = existing_order(order_id)
     if order is None:
         return None
@@ -157,7 +161,13 @@ def notify_user_order_new_sms(order_id, password=None):
 
 
 @shared_task(name='shop.tasks.notify_user_order_new_mail', autoretry_for=(Exception,), default_retry_delay=120, retry_backoff=True)
-def notify_user_order_new_mail(order_id, since=None):
+def notify_user_order_new_mail(order_id, since=None, checkout_delay=None):
+    """
+    The mail of a new order, postponed while the buyer's address isn't confirmed; one that waited checkout_delay
+    seconds is skipped when the checkout's completion sent it (shop/checkout.py)
+    """
+    if checkout_delay is not None and completed_within(order_id, checkout_delay):
+        return 'sent at completion'
     order = existing_order(order_id)
     if order is None:
         return None

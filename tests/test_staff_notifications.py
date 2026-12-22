@@ -73,6 +73,11 @@ class OrderTests(TestCase):
                          {'notify_manager', 'notify_manager_sms', 'notify_manager_telegram'})
         self.assertEqual(self.channels(status=Order.STATUS_RESERVED), {'notify_manager', 'notify_manager_telegram'})
 
+    def test_mail_waits_for_the_checkout(self):
+        # completing the checkout sends it sooner, and the delayed one is skipped then (shop/checkout.py)
+        order = Order.objects.create(user=self.user, site=self.site)
+        self.sent['notify_manager'].assert_called_once_with((order.id,), {'checkout_delay': 300.0}, countdown=300.0)
+
     def test_managers_choose_the_channels(self):
         N.objects.create(event=N.ORDER, mail=False, sms=True, telegram=True)
         N.objects.create(event=N.EXPRESS, mail=True)

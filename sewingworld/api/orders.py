@@ -29,6 +29,7 @@ from integrations.yookassa.payments import PaymentFailed, PaymentRefused, awaiti
 from constance import config
 
 from shop import order_lock
+from shop.checkout import BUYER_NOTICE_DELAY
 from shop.models import Basket, Contractor, Order, OrderItem, PosTerminal, Product, ShopUser, Serial, Stock
 from shop.tasks import metrika
 from shop.tasks.user_interaction import notify_user_order_new_sms, notify_user_order_new_mail
@@ -39,10 +40,11 @@ from sewingworld.serializers.orders import OrderListSerializer, OrderSerializer,
     OrderFullSerializer, PreorderSerializer, ReservableSerializer, ReservationCloseSerializer, ReserveAvailabilitySerializer, \
     ReserveSerializer, SerialSerializer, StoreReservationsSerializer
 
-from sewingworld.throttles import UserUpdateIpThrottle
+from sewingworld.throttles import CheckoutUserThrottle, UserUpdateIpThrottle
 
-from .common import FORBIDDEN, NOT_FOUND, READ_ORDERS, STORE_ASSISTANT, THROTTLED, StandardResultsSetPagination, \
-    assisted_stores, holds_api_permission, id_params, reads_all
+from .checkout import CHECKOUT_ACTIONS, CheckoutMixin
+from .common import FORBIDDEN, NOT_FOUND, ORDER_IN_WORK, READ_ORDERS, STORE_ASSISTANT, THROTTLED, StandardResultsSetPagination, \
+    assisted_stores, holds_api_permission, id_params, order_id, reads_all, shown
 from .shopping import MAX_QUANTITY, PRODUCT_NOT_ORDERABLE
 from .users import queue_email_confirmation
 
@@ -65,7 +67,6 @@ NOT_ORDERABLE_MANY = 'Товары сняты с продажи, удалите 
 NOT_WHOLE_PACKS_ONE = 'Товар продаётся только целыми упаковками, исправьте количество: {}'
 NOT_WHOLE_PACKS_MANY = 'Товары продаются только целыми упаковками, исправьте количество: {}'
 # What the buyer is told who changes an order that managers have taken up
-ORDER_IN_WORK = 'Заказ уже в работе, изменить его может только менеджер'
 PAYMENT_FAILED = 'Не удалось перейти к оплате, попробуйте ещё раз через несколько минут'
 # What a store assistant is told when closing a reservation fails, see OrderViewSet.reservation()
 RESERVATION_CLOSED = 'Резерв уже снят'
@@ -165,18 +166,12 @@ def checkout_refusal(basket, site):
     return None
 
 
-def order_id(pk):
-    """ The order id in the URL, or 404: int() takes other digits too, such as '²', and fails on some """
-    if not re.fullmatch(r'[0-9]{1,18}', str(pk)):
-        raise NotFound()
-    return int(pk)
-
-
 def notify_new_order(order_id):
-    # Give the buyer five minutes to fill out the order details.
+    # The buyer's notices wait for the checkout steps, unless completing them sends the notices (shop/checkout.py)
+    delay = BUYER_NOTICE_DELAY.total_seconds()
     try:
-        notify_user_order_new_mail.apply_async((order_id,), countdown=300)
-        notify_user_order_new_sms.apply_async((order_id,), countdown=300)
+        notify_user_order_new_mail.apply_async((order_id,), {'checkout_delay': delay}, countdown=delay)
+        notify_user_order_new_sms.apply_async((order_id,), {'checkout_delay': delay}, countdown=delay)
     except Exception as error:
         mail_admins('Task error', f'Failed to send notification: {error}', fail_silently=True)
 
@@ -193,14 +188,6 @@ def adopt_order_email(request, view, order):
     user.email_verified = False
     user.save(update_fields=['email', 'email_verified'])
     queue_email_confirmation(request, view, user)
-
-
-def shown(orders):
-    """ The orders with what OrderSerializer shows: the totals and prices of items look up the site profile and the prices of the products """
-    return orders.select_related('site__profile', 'store__city__country', 'seller', 'courier__pos_terminal').prefetch_related(
-        Prefetch('items', queryset=OrderItem.objects.prefetch_related(Prefetch('product', queryset=Product.shown_in_items()))),
-        'seller__posterminal_set'
-    )
 
 
 @extend_schema_view(
@@ -228,7 +215,7 @@ def shown(orders):
         429: THROTTLED,
     }),
 )
-class OrderViewSet(viewsets.ModelViewSet):
+class OrderViewSet(CheckoutMixin, viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]
     queryset = Order.objects.none()  # model for the API schema, get_queryset() needs a request
     pagination_class = StandardResultsSetPagination
@@ -238,6 +225,8 @@ class OrderViewSet(viewsets.ModelViewSet):
         return self.action in ('list', 'retrieve') and reads_all(self.request, READ_ORDERS)
 
     def get_throttles(self):
+        if self.action in CHECKOUT_ACTIONS:
+            return [CheckoutUserThrottle()]
         if self.action in ('update', 'partial_update'):
             # An email typed for the order becomes the buyer's unless another account has it, see adopt_order_email,
             # so changes tell which addresses are taken, as changes of the profile do, and share their limit

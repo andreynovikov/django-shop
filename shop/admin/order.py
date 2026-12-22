@@ -283,6 +283,8 @@ class OrderAdmin(admin.ModelAdmin):
         shipment = obj.shipments.exclude(state=Shipment.STATE_CANCELLED).first() if obj and obj.pk else None
         if shipment is None:
             return 'не отслеживается'
+        if shipment.state == Shipment.STATE_DRAFT:  # the buyer's choice at checkout, see delivery_info
+            return format_html('{}: {}', shipment.get_state_display(), shipment.get_mode_display())
         if shipment.state == Shipment.STATE_FAILED:
             return format_html('<span class="sw-c" style="--c: red">{}</span>', shipment.get_state_display())
         if not shipment.status:
@@ -301,7 +303,7 @@ class OrderAdmin(admin.ModelAdmin):
     # what the columns read of each order, the site's profile and the integration for its title, the terminals for its receipt;
     # the items for its total and the seller's terminals are prefetched
     list_select_related = ['site__profile', 'user', 'manager', 'owner', 'integration', 'courier__pos_terminal', 'seller']
-    readonly_fields = ['id', 'reserve_supplier', 'shop_name', 'credit_notice', 'total', 'delivery_barcode', 'products_price', 'created', 'link_to_user', 'link_to_orders', 'user_bonuses', 'pos_status', 'cdek_status',
+    readonly_fields = ['id', 'reserve_supplier', 'shop_name', 'credit_notice', 'total', 'delivery_barcode', 'products_price', 'created', 'checkout_completed', 'link_to_user', 'link_to_orders', 'user_bonuses', 'pos_status', 'cdek_status',
                        'delivery_size_length', 'delivery_size_width', 'delivery_size_height']  # these fields are disabled for massadmin
     list_filter = [OrderStatusListFilter, ('site', RelatedDropdownFilter), ('integration', OrderIntegrationFilter), ('created', PastDateRangeFilter),
                    ('seller', RelatedDropdownFilter), ('payment', ChoicesDropdownFilter), ('paid', BooleanDropdownFilter), OrderDeliveryListFilter,
@@ -355,6 +357,8 @@ class OrderAdmin(admin.ModelAdmin):
             fieldsets[0][1]['fields'][5].extend(('delivery_time_from', 'delivery_time_till'))
             fieldsets[2][1]['fields'].extend((('name', 'user', 'link_to_user', 'link_to_orders', 'user_bonuses'), ('phone', 'phone_aux', 'email'),
                                               'address', ('city', 'postcode'), 'comment', ('firm_name', 'is_firm')))
+            if obj and obj.checkout_completed:  # the buyer completed the storefront's checkout steps
+                fieldsets[2][1]['fields'].append('checkout_completed')
             if obj and obj.hidden_tracking_number:
                 fieldsets[0][1]['fields'][1].append('pos_status')
             if obj and obj.delivery == Order.DELIVERY_CDEK:

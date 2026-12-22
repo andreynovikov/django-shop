@@ -6,9 +6,14 @@
 Покупатель:
       {{ order.name }}
       {{ order.phone }}
-      {{ order.address }}
+{% if order.city or order.postcode %}      {{ order.postcode }} {{ order.city }}
+{% endif %}      {{ order.address }}
       {{ order.email }}
-
+{% if order.comment %}Комментарий: {{ order.comment }}
+{% endif %}{% if order.delivery != order.DELIVERY_UNKNOWN and order.delivery != order.DELIVERY_EXPRESS %}Доставка: {{ order.get_delivery_display }}{% if order.store %}: {{ order.store.city.name }}, {{ order.store.address }}{% endif %}
+{% if order.delivery_info %}{{ order.delivery_info }}
+{% endif %}{% endif %}{% if order.in_checkout %}Покупатель ещё не завершил оформление заказа
+{% endif %}
     №    Номер по каталогу    Наименование товара    Цена    Количество    Сумма
 {% for item in order.items.all %}
    {{ forloop.counter }}    {{ item.product.article }}    {{ item.product.partnumber }} {{ item.product.title }}    {{ item.cost }}    {{ item.quantity }}    {{ item.price }}

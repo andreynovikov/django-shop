@@ -223,6 +223,9 @@ class Order(models.Model):
     firm_details = models.TextField('реквизиты', blank=True)
     # state
     created = models.DateTimeField('создан', auto_now_add=True)
+    # When the buyer completed the storefront's checkout steps after placing the order from the cart, which sends
+    # the notices of the new order, see shop/checkout.py
+    checkout_completed = models.DateTimeField('оформление завершено', null=True, blank=True, editable=False)
     status = models.PositiveIntegerField('статус', choices=STATUS_CHOICES, default=STATUS_NEW, db_index=True)
     # Id of the order's sale document on the courier's ModulPOS terminal, see create_modulpos_order()
     hidden_tracking_number = models.CharField(max_length=50, blank=True, db_index=True)
@@ -236,6 +239,14 @@ class Order(models.Model):
     # status for the signals, what decides whether a collected order can be paid online (shop/signals.py), and its CDEK
     # number (integrations/cdek/signals.py)
     tracker = FieldTracker(fields=['status', 'payment', 'seller_id', 'delivery_price', 'delivery', 'delivery_tracking_number'])
+
+    @property
+    def in_checkout(self):
+        """
+        Whether its buyer can still go through the storefront's checkout steps: a new order placed from the cart whose
+        checkout isn't completed
+        """
+        return self.status == self.STATUS_NEW and bool(self.basket_checkout_key) and self.checkout_completed is None
 
     @property
     def lock_holder(self):

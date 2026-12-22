@@ -17,6 +17,7 @@ from sewingworld.sms import send_sms
 from sewingworld.telegram import TelegramError, send_html, send_message
 
 from shop import health
+from shop.checkout import completed_within
 from shop.models import Order
 
 from .common import existing_order, get_default_site
@@ -37,11 +38,14 @@ def new_order_title(order):
 
 
 @shared_task(name='shop.tasks.notify_manager', autoretry_for=(Exception,), default_retry_delay=60, retry_backoff=True)
-def notify_manager(order_id):
+def notify_manager(order_id, checkout_delay=None):
     """
     Mails the new order or reservation to the managers of its site, or of the main site when it has none, when
-    StaffNotification says so (shop/signals.py)
+    StaffNotification says so (shop/signals.py). A mail that waited checkout_delay seconds is skipped when completing
+    the order's checkout sent it before (shop/checkout.py).
     """
+    if checkout_delay is not None and completed_within(order_id, checkout_delay):
+        return 'sent at completion'
     order = existing_order(order_id)
     if order is None:
         return

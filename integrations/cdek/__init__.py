@@ -12,5 +12,9 @@ lost. Staff who create a CDEK order in CDEK's own account and type its number in
 it: tasks.attach_shipment() finds it by the number, and it is tracked from then on. A number that CDEK doesn't know,
 or that another order has, raises an alert on the order (tasks.alert_order()).
 
+The checkout (places.py, sewingworld/api/checkout.py): the buyer of a new order chooses a CDEK pickup point, a parcel
+locker or the door from CDEK's cities and points, through the account of the order's seller. The choice is a draft
+shipment, which tracking ignores until staff attach the CDEK order they created: attaching fills the draft in place.
+
 client.py sends the requests.
 """

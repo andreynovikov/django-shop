@@ -29,6 +29,8 @@ REST_FRAMEWORK = {
         # email confirmation links, per user and per IP: accounts created at checkout need no SMS
         'email_link': '3/hour',
         'email_link_ip': '10/hour',
+        # the checkout steps of an order, per buyer: they ask CDEK for its cities and points
+        'checkout': '300/hour',
     }
 }
 

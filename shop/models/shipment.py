@@ -42,18 +42,35 @@ class Shipment(models.Model):
     An order has at most one shipment that isn't cancelled; a cancelled one can be followed by another. An attached
     shipment is a CDEK order that staff created in CDEK's own account and whose number they typed into the order's
     tracking code.
+
+    A draft is the buyer's choice at checkout (sewingworld/api/checkout.py), before there is a CDEK order: the
+    destination, a pickup point or parcel locker by its code, or the door of the order's address in the city. Until
+    drafts are registered through the API, staff create the CDEK order in CDEK's own account, and the number they type
+    attaches it to the draft.
     """
+    ORIGIN_BUYER = 'buyer'
     ORIGIN_ATTACHED = 'attached'
     ORIGIN_CHOICES = (
+        (ORIGIN_BUYER, 'выбран покупателем'),
         (ORIGIN_ATTACHED, 'введён вручную'),
     )
+    STATE_DRAFT = 'draft'
     STATE_REGISTERED = 'registered'
     STATE_FAILED = 'failed'
     STATE_CANCELLED = 'cancelled'
     STATE_CHOICES = (
+        (STATE_DRAFT, 'не зарегистрирован'),
         (STATE_REGISTERED, 'зарегистрирован'),
         (STATE_FAILED, 'ошибка'),
         (STATE_CANCELLED, 'отменён'),
+    )
+    MODE_OFFICE = 'office'
+    MODE_POSTAMAT = 'postamat'
+    MODE_DOOR = 'door'
+    MODE_CHOICES = (
+        (MODE_OFFICE, 'пункт выдачи'),
+        (MODE_POSTAMAT, 'постамат'),
+        (MODE_DOOR, 'до двери'),
     )
 
     order = models.ForeignKey('shop.Order', verbose_name='заказ', related_name='shipments', on_delete=models.CASCADE)
@@ -66,6 +83,13 @@ class Shipment(models.Model):
     # been changed by it, see integrations.cdek.tracking
     status = models.CharField('статус в СДЭК', max_length=50, blank=True)
     status_at = models.DateTimeField('время статуса', null=True, blank=True)
+    # Where it goes: a point by its code, with its address as CDEK gave it when chosen, or the door of the order's
+    # address; the city is CDEK's, by its code
+    mode = models.CharField('куда', max_length=10, choices=MODE_CHOICES, blank=True)
+    point_code = models.CharField('пункт выдачи', max_length=50, blank=True)
+    point_address = models.CharField('адрес пункта', max_length=255, blank=True)
+    city_code = models.PositiveIntegerField('код города СДЭК', null=True, blank=True)
+    city = models.CharField('город', max_length=255, blank=True)
     created = models.DateTimeField('создан', auto_now_add=True)
     updated = models.DateTimeField('изменён', auto_now=True)
 

@@ -3,7 +3,7 @@ import logging
 
 import requests
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from importlib import import_module
 
 from django.contrib.admin.models import LogEntry, CHANGE
@@ -14,6 +14,7 @@ from django.db.models.fields.json import JSONField
 from django.db.models.fields.related import RelatedField
 from django.db.models.fields.reverse_related import ForeignObjectRel
 from django.utils import timezone
+from django.utils.formats import date_format
 
 from celery import shared_task
 from celery.exceptions import Retry
@@ -72,6 +73,8 @@ def describe_change(field, value, appended=False):
         return f'{field.verbose_name}: {", ".join(map(str, value))}'
     if field.choices:
         value = dict(field.flatchoices).get(value, value)
+    if isinstance(value, datetime) and timezone.is_aware(value):
+        value = date_format(timezone.localtime(value), 'SHORT_DATETIME_FORMAT')
     return f'{field.verbose_name}: {value}'
 
 
@@ -102,12 +105,13 @@ def write_order(order, data, append, user, by):
     in the current transaction, saves the fields changed, and records the change in the order's admin history under
     user. A staff page that holds the lock on the order, even one whose lease has ended, loses it and is told that the
     order was changed by whom, `by` ('автоматически', 'продавцом …'). Returns the change message, or 'unchanged'.
+    A foreign key is set by its column, such as store_id, and recorded by the object it refers to.
     """
     changed = {}
     changes = []
     for attr, new_val in data.items():
         field = order._meta.get_field(attr)
-        if field.primary_key or isinstance(field, (ForeignObjectRel, RelatedField)):
+        if field.primary_key or isinstance(field, ForeignObjectRel) or (isinstance(field, RelatedField) and attr != field.attname):
             continue
         old_val = getattr(order, attr)
         # Keep keys omitted by a partial marketplace update; a merge that changes nothing, such as a repeated
@@ -117,7 +121,8 @@ def write_order(order, data, append, user, by):
         if old_val != new_val:
             setattr(order, attr, new_val)
             changed[attr] = new_val
-            changes.append(describe_change(field, data[attr]))
+            shown = (getattr(order, field.name) or '—') if isinstance(field, RelatedField) else data[attr]
+            changes.append(describe_change(field, shown))
     for attr, text in append.items():
         if not text:
             continue
