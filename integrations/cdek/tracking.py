@@ -13,7 +13,7 @@ waits while a staff member's page holds the order, and the next sync brings it, 
 had until the order takes the change.
 """
 import logging
-from datetime import datetime
+from datetime import UTC, datetime
 
 from django.db import transaction
 from django.utils import timezone
@@ -79,11 +79,12 @@ def status_name(code):
 
 
 def status_time(status):
-    """ When CDEK set the status, an aware datetime, or None """
+    """ When CDEK set the status, an aware datetime, or None; a moment without an offset is UTC's, as CDEK's are """
     try:
-        return datetime.fromisoformat(status['date_time'])
+        moment = datetime.fromisoformat(status['date_time'])
     except (KeyError, TypeError, ValueError):
         return None
+    return moment if timezone.is_aware(moment) else moment.replace(tzinfo=UTC)
 
 
 def statuses(entity):

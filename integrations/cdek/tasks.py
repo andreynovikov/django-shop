@@ -173,15 +173,20 @@ def seller_account(order):
     return account if account is not None and account.enabled else None
 
 
-def locked_order(order_id, number, account=None):
+def account_id(account):
+    return account.pk if account is not None else None
+
+
+def locked_order(order_id, number, account):
     """
     The order, locked in the transaction as every writer of an order and its shipments locks it first, if it still has
-    the number and, given an account, the account's seller; otherwise None, as a later attachment has the order's own
+    the number and, with a number, its seller still the account, or still none; otherwise None, as the attachment
+    queued by the order's change has its own
     """
     order = order_lock.locked_order(order_id)
     if order is None or tracked_number(order) != number:
         return None
-    if account is not None and order.seller_id != account.seller_id:
+    if number and account_id(seller_account(order)) != account_id(account):
         return None
     return order
 
@@ -216,7 +221,7 @@ def attach_shipment(self, order_id):
         return 'registered'
     if not number or account is None:
         with transaction.atomic():
-            order = locked_order(order_id, number)
+            order = locked_order(order_id, number, account)
             return 'detached' if order is not None and cancel_stale(order) else None
     if current is not None and (current.cdek_number, current.account_id) == (number, account.pk):
         return 'attached'

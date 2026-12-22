@@ -23,7 +23,7 @@ from django_celery_beat.models import PeriodicTask
 from kombu.exceptions import OperationalError
 
 from integrations.cdek import client, tasks, tracking
-from shop import health
+from shop import health, order_lock
 from shop.models import CdekAccount, Contractor, HealthCheck, Order, Shipment, ShopUser
 
 from .fixtures import mock_constance
@@ -293,6 +293,12 @@ class TrackingTests(CdekTestCase):
         order.refresh_from_db()
         self.assertEqual(order.status, Order.STATUS_DONE)
 
+    def test_a_moment_without_an_offset_is_utcs(self):
+        entity = {'statuses': [{'code': 'RECEIVED_AT_SHIPMENT_WAREHOUSE', 'date_time': moment(20)},
+                               {'code': 'CREATED', 'date_time': '2026-12-19T10:00:00'}]}
+        self.assertEqual(tracking.statuses(entity), [('CREATED', datetime(2026, 12, 19, 10, tzinfo=UTC)),
+                                                     ('RECEIVED_AT_SHIPMENT_WAREHOUSE', datetime(2026, 12, 20, 10, tzinfo=UTC))])
+
     def test_statuses_cdek_deleted_and_cancelled_shipments_are_ignored(self):
         order = self.order()
         shipment = self.shipment(order)
@@ -477,6 +483,21 @@ class AttachTests(CdekTestCase):
         with self.assertLogs('cdek', 'INFO'):
             tasks.attach_shipment.run(order.pk)
         self.update_order.delay_on_commit.assert_called_once()
+
+    def test_a_seller_given_an_account_meanwhile_keeps_the_shipment_attached_through_it(self):
+        seller = Contractor.objects.create(code='other', name='ООО Без договора', is_seller=True)
+        order = self.order(seller=seller)
+        locked = order_lock.locked_order
+
+        def meanwhile(order_id, **filters):
+            # the seller changes, and the attachment its change queued attaches the number, before this task locks
+            Order.objects.filter(pk=order_id).update(seller=self.seller)
+            self.shipment(Order.objects.get(pk=order_id))
+            return locked(order_id, **filters)
+
+        with patch.object(order_lock, 'locked_order', side_effect=meanwhile):
+            self.assertIsNone(tasks.attach_shipment.run(order.pk))
+        self.assertEqual(order.shipments.get().state, Shipment.STATE_REGISTERED)
 
     def test_a_number_staff_change_during_the_lookup_is_left_to_its_own_attachment(self):
         order = self.order()
