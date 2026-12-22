@@ -2,7 +2,8 @@ import { Locator, Page } from '@playwright/test'
 
 import type { Order, StoreInfo } from '@/lib/types'
 import {
-  DELIVERY_SELF, PAYMENT_CARD, PAYMENT_CREDIT, PAYMENT_TRANSFER, STATUS_CANCELED, STATUS_COLLECTED, STATUS_DELIVERED, STATUS_NEW,
+  DELIVERY_CDEK, DELIVERY_SELF, PAYMENT_CARD, PAYMENT_CREDIT, PAYMENT_TRANSFER, STATUS_CANCELED, STATUS_COLLECTED, STATUS_DELIVERED,
+  STATUS_NEW, STATUS_SENT,
 } from '@/components/order/status-badge'
 
 import { findSewingMachines } from './api'
@@ -125,6 +126,22 @@ test('orders list opens order details', async ({ page, request, backend, isMobil
   await expect(page.getByRole('heading', { name: first.title, exact: true })).toBeVisible()
   await expect(page.getByRole('heading', { name: second.title, exact: true })).toBeVisible()
   await expect(page.getByRole('link', { name: `${store.city.name}, ${store.address}` })).toHaveAttribute('href', `/stores/${store.id}/`)
+})
+
+test('order shipped by CDEK shows its address and tracking code', async ({ page, backend }) => {
+  const shipped = backend.addOrder({
+    status: STATUS_SENT,
+    delivery: DELIVERY_CDEK,
+    address: 'Калуга, ул. Глаголева, 2А',
+    delivery_tracking_number: '1106000001',
+    delivery_info: 'СДЭК, г. Калуга, ул. Глаголева, 2А',
+  })
+  await page.goto(`/user/orders/${shipped.id}/`)
+
+  const delivery = page.getByRole('listitem').filter({ hasText: 'Доставка транспортной компанией по адресу:' })
+  await expect(delivery).toContainText('Калуга, ул. Глаголева, 2А')
+  await expect(page.getByRole('listitem').filter({ hasText: 'Трек-код:' })).toContainText('1106000001')
+  await expect(page.getByText('СДЭК, г. Калуга, ул. Глаголева, 2А')).toBeVisible()
 })
 
 test('collected bank-transfer order links to its bill', async ({ page, backend }) => {
