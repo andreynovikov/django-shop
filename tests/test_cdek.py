@@ -478,6 +478,32 @@ class AttachTests(CdekTestCase):
             tasks.attach_shipment.run(order.pk)
         self.update_order.delay_on_commit.assert_called_once()
 
+    def test_a_number_staff_change_during_the_lookup_is_left_to_its_own_attachment(self):
+        order = self.order()
+        before = self.shipment(order, uuid=SECOND, cdek_number='1106000009')
+
+        def lookup(request, **kwargs):
+            Order.objects.filter(pk=order.pk).update(delivery_tracking_number='1106000002')  # a manager fixes a typo
+            return self.cdek(request, **kwargs)
+
+        self.expect_token()
+        self.expect_lookup(NUMBER, status=400)
+        with patch('integrations.cdek.client.urlopen', side_effect=lookup), self.assertLogs('cdek', 'INFO'):
+            self.assertIsNone(tasks.attach_shipment.run(order.pk))
+        self.update_order.delay_on_commit.assert_not_called()
+        before.refresh_from_db()
+        self.assertEqual(before.state, Shipment.STATE_REGISTERED)
+
+    def test_a_reply_without_a_valid_uuid_is_the_exchanges_failure(self):
+        order = self.order()
+        self.expect_token()
+        self.cdek.expect(SPEC, ORDERS, 'GET', b'{"entity": {"uuid": "1106000001"}, "requests": []}', query={'cdek_number': [NUMBER]})
+        with self.assertRaises(client.CdekError):
+            tasks.attach_shipment.run(order.pk)
+        self.assertFalse(order.shipments.exists())
+        check = HealthCheck.objects.get(integration=None, operation='integrations.cdek.tasks.attach_shipment')
+        self.assertEqual(check.failures, 1)
+
     def test_a_number_of_another_order_raises_an_alert(self):
         other = self.order()
         self.shipment(other)

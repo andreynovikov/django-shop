@@ -16,7 +16,7 @@ from celery import shared_task
 
 from integrations.orders import RETRYABLE_ERRORS
 from shop import order_lock
-from shop.health import IntegrationFailure, monitor
+from shop.health import monitor
 from shop.models import CdekAccount, Order, Shipment
 from shop.tasks.workflow import update_order, with_alert
 
@@ -43,9 +43,11 @@ def parse_uuid(value):
 
 
 def entity_of(reply):
-    """ The CDEK order of a reply to the orders' GET; a reply without one raises CdekError with its errors """
+    """
+    The CDEK order of a reply to the orders' GET, with its uuid; a reply without one raises CdekError with its errors
+    """
     entity = reply.get('entity') if isinstance(reply, dict) else None
-    if not isinstance(entity, dict) or not entity.get('uuid'):
+    if not isinstance(entity, dict) or parse_uuid(entity.get('uuid')) is None:
         messages, codes = reply_errors(reply)
         raise CdekError('; '.join(messages) or 'СДЭК не вернул заказ', body=str(reply)[:500], codes=codes)
     return entity
@@ -171,19 +173,28 @@ def seller_account(order):
     return account if account is not None and account.enabled else None
 
 
-def detach(order_id, number, account):
+def locked_order(order_id, number, account=None):
     """
-    Cancels the order's attached shipment unless it is of the number through the account, if the order still has the
-    number. The order is locked first, as every writer of both locks them. Returns whether one was cancelled.
+    The order, locked in the transaction as every writer of an order and its shipments locks it first, if it still has
+    the number and, given an account, the account's seller; otherwise None, as a later attachment has the order's own
     """
-    with transaction.atomic():
-        order = order_lock.locked_order(order_id)
-        if order is None or tracked_number(order) != number:
-            return False
-        stale = Shipment.objects.filter(order=order, origin=Shipment.ORIGIN_ATTACHED).exclude(state=Shipment.STATE_CANCELLED)
-        if number and account is not None:
-            stale = stale.exclude(cdek_number=number, account=account)
-        return stale.update(state=Shipment.STATE_CANCELLED) > 0
+    order = order_lock.locked_order(order_id)
+    if order is None or tracked_number(order) != number:
+        return None
+    if account is not None and order.seller_id != account.seller_id:
+        return None
+    return order
+
+
+def cancel_stale(order, number='', account=None):
+    """
+    Cancels the attached shipment of the locked order, unless it is of the number through the account. Returns
+    whether there was one.
+    """
+    stale = Shipment.objects.filter(order=order, origin=Shipment.ORIGIN_ATTACHED).exclude(state=Shipment.STATE_CANCELLED)
+    if number and account is not None:
+        stale = stale.exclude(cdek_number=number, account=account)
+    return stale.update(state=Shipment.STATE_CANCELLED) > 0
 
 
 @shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, retry_backoff=30, retry_backoff_max=600, max_retries=6)
@@ -204,7 +215,9 @@ def attach_shipment(self, order_id):
     if current is not None and current.origin != Shipment.ORIGIN_ATTACHED:
         return 'registered'
     if not number or account is None:
-        return 'detached' if detach(order_id, number, None) else None
+        with transaction.atomic():
+            order = locked_order(order_id, number)
+            return 'detached' if order is not None and cancel_stale(order) else None
     if current is not None and (current.cdek_number, current.account_id) == (number, account.pk):
         return 'attached'
 
@@ -216,25 +229,26 @@ def attach_shipment(self, order_id):
             if not error.not_found and error.status != 400:
                 raise
             logger.info('CDEK has no order %s of order %s: %s', number, order.pk, error)
-            alert(order, f'СДЭК: заказ {number} не найден')
-            detach(order_id, number, account)  # the number or the seller of the shipment attached before is gone
+            with transaction.atomic():
+                order = locked_order(order_id, number, account)
+                if order is None:
+                    return None
+                cancel_stale(order, number, account)  # its number or seller is gone
+                alert(order, f'СДЭК: заказ {number} не найден')
             return 'not found'
-    uuid = parse_uuid(entity.get('uuid'))
-    if uuid is None:
-        raise IntegrationFailure('СДЭК не вернул идентификатор заказа', body=str(entity)[:500])
+    uuid = parse_uuid(entity['uuid'])
 
     with transaction.atomic():
         # Saves of the order queue an attachment each, which wait for each other here
-        order = order_lock.locked_order(order_id)
-        if order is None or tracked_number(order) != number or order.seller_id != account.seller_id:
+        order = locked_order(order_id, number, account)
+        if order is None:
             return None
         current = Shipment.objects.select_for_update().filter(order=order).exclude(state=Shipment.STATE_CANCELLED).first()
         if current is not None and current.origin != Shipment.ORIGIN_ATTACHED:
             return 'registered'
         if current is not None and (current.cdek_number, current.account_id) == (number, account.pk):
             return 'attached'
-        if current is not None:  # of another number or seller
-            Shipment.objects.filter(pk=current.pk).update(state=Shipment.STATE_CANCELLED)
+        cancel_stale(order, number, account)  # of another number or seller
         other = Shipment.objects.filter(uuid=uuid).exclude(state=Shipment.STATE_CANCELLED).exclude(order=order).first()
         if other is not None:
             alert(order, f'СДЭК: заказ {number} указан в заказе {other.order_id}')
