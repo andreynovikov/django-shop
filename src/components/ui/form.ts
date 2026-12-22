@@ -51,6 +51,10 @@ export function checkClass({ inline = false }: { inline?: boolean } = {}) {
 
 export const checkLabelClass = 'text-sm'
 
+// Radios are drawn as Cartzilla's, a circle of the primary color with a white dot when checked: Chrome rings a native
+// radio of a light accent color such as ours with a dark line. Checkboxes keep the native control.
+const radioClass = '[&[type=radio]]:appearance-none [&[type=radio]]:rounded-full [&[type=radio]]:border [&[type=radio]]:border-[#c1cdd7] [&[type=radio]]:bg-white [&[type=radio]]:transition-colors [&[type=radio]]:checked:border-primary [&[type=radio]]:checked:bg-primary [&[type=radio]]:checked:bg-[radial-gradient(circle_closest-side,white_46%,transparent_54%)]'
+
 export function checkInputClass({ invalid = false }: { invalid?: boolean } = {}) {
-  return `float-left -ms-[1.5em] mt-[.25em] size-[1em] accent-primary ${invalid ? 'outline outline-offset-1 outline-danger' : ''}`
+  return `float-left -ms-[1.5em] mt-[.25em] size-[1em] accent-primary ${radioClass} ${invalid ? 'outline outline-offset-1 outline-danger' : ''}`
 }

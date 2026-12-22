@@ -1,7 +1,9 @@
 import { APIRequestContext, Page, Route } from '@playwright/test'
 
-import type { AnonymousUser, Basket, BasketItem, BasketItemProduct, Order, OrderInfo, OrderItem, PaginatedResult, ProductInfo, Reservation, ReserveAvailability, StoreInfo, StoreReservations, User } from '@/lib/types'
+import type { AnonymousUser, Basket, BasketItem, BasketItemProduct, CdekCity, CdekPoint, DeliveryOption, Order, OrderInfo, OrderItem, PaginatedResult, ProductInfo, Reservation,
+  ReserveAvailability, StoreInfo, StoreReservations, User } from '@/lib/types'
 import {
+  DELIVERY_CDEK,
   DELIVERY_SELF,
   DELIVERY_UNKNOWN,
   PAYMENT_CARD,
@@ -45,6 +47,45 @@ const PAST_DATE = 'Дата резерва уже прошла'
 const RESERVATION_CLOSED = 'Резерв уже снят'  // sewingworld/api/orders.py
 const RESERVATION_OUTCOME = 'Укажите, выдан резерв или отменён'
 const REQUIRED = 'Обязательное поле.'
+// sewingworld/api/checkout.py and common.py
+const ORDER_IN_WORK = 'Заказ уже в работе, изменить его может только менеджер'
+const NOT_OFFERED = 'Этот способ доставки недоступен, выберите другой'
+const STORE_NOT_OFFERED = 'Выберите магазин из списка'
+const CDEK_NEEDED = 'Выберите, куда СДЭК доставит заказ'
+const POINT_GONE = 'СДЭК не выдаёт заказы в этом пункте, выберите другой'
+const CITY_UNKNOWN = 'Выберите город из списка'
+const DELIVERY_NEEDED = 'Выберите способ доставки'
+const NAME_NEEDED = 'Укажите имя получателя'
+const CITY_NEEDED = 'Укажите город'
+const ADDRESS_NEEDED = 'Укажите адрес доставки'
+const QUERY_TOO_SHORT = 'Введите хотя бы две буквы названия'
+const POSTCODE_INVALID = 'Индекс состоит из 6 цифр'
+// the ways of delivery that bring the order to the buyer's address: courier, transport company, Russian Post
+const TO_ADDRESS = [1, 4, 8]
+const POINT_KINDS: Record<string, string> = { office: 'пункт выдачи', postamat: 'постамат' }
+
+// The checkout's options of a site without pickup stores, as the migration seeds them
+export const DEFAULT_DELIVERY_OPTIONS: DeliveryOption[] = [
+  { delivery: 1, title: 'Курьер', description: 'Стоимость и время доставки согласует менеджер', stores: [], cdek: false },
+  { delivery: DELIVERY_CDEK, title: 'СДЭК', description: 'В пункт выдачи, постамат или до двери, стоимость сообщит менеджер', stores: [], cdek: true },
+  { delivery: 8, title: 'Почта России', description: 'Стоимость доставки сообщит менеджер', stores: [], cdek: false },
+]
+
+export const CDEK_CITIES: CdekCity[] = [
+  { code: 438, name: 'Калуга, Калужская обл., Россия' },
+  { code: 44, name: 'Москва, Россия' },
+]
+
+const cdekPoint = (code: string, mode: CdekPoint['mode'], address: string, latitude: number): CdekPoint => ({
+  code, mode, name: `Калуга, ${address}`, city_code: 438, city: 'Калуга', postal_code: '248000', address,
+  work_time: 'Пн-Пт 10:00-20:00, Сб-Вс 10:00-16:00', note: '', latitude, longitude: 36.26,
+})
+
+export const CDEK_POINTS: CdekPoint[] = [
+  cdekPoint('KLG1', 'office', 'ул. Глаголева, 2А', 54.51),
+  cdekPoint('KLG2', 'office', 'ул. Кирова, 1', 54.52),
+  cdekPoint('KLG5', 'postamat', 'ул. Ленина, 10', 54.53),
+]
 
 const STATUS_TEXTS: Record<number, string> = {
   [STATUS_NEW]: 'новый заказ',
@@ -88,6 +129,9 @@ export interface LoggedRequest {
 // payable is worked out, as the backend does; unpayable stands for what else the backend checks, see refusal below
 type FakeOrder = Omit<Order, 'payable'> & { user: number, unpayable?: boolean }
 
+// The checkout's choice of the delivery that PUT orders/{id}/delivery/ takes
+type FakeChoice = { delivery?: unknown, store?: unknown, mode?: unknown, city_code?: unknown, point_code?: unknown }
+
 type Body = Record<string, unknown>
 
 export interface FakeResponse {
@@ -119,6 +163,9 @@ const refusal = (order: FakeOrder) => {
   return null
 }
 const payable = (order: FakeOrder) => refusal(order) === null
+
+// Order.in_checkout: a new order placed from the cart whose checkout isn't completed
+const inCheckout = (order: FakeOrder) => order.in_checkout && order.status === STATUS_NEW && order.checkout_completed === null
 
 const retryAfter = ({ issued }: LoginCode) => Math.max(0, Math.ceil((issued - Date.now()) / 1000) + CODE_RESEND_DELAY)
 
@@ -212,6 +259,9 @@ export class FakeBackend {
   private reserveAvailability = new Map<number, ReserveAvailability[]>()
   // the stores of every store assistant, see setAssistantStores()
   private assistantStores: StoreInfo[] = []
+  // the checkout's ways of delivery and CDEK's cities and points, see setDeliveryOptions()
+  private deliveryOptions: DeliveryOption[] = DEFAULT_DELIVERY_OPTIONS
+  private cdekPlaces = { cities: CDEK_CITIES, points: CDEK_POINTS }
 
   constructor(private request: APIRequestContext) { }
 
@@ -286,6 +336,16 @@ export class FakeBackend {
   }
 
   // The stores whose reservations GET orders/reservations/ lists, as assisted_stores() finds them; the same for any assistant
+  // The options GET orders/{id}/delivery/ lists: pickup with its stores where the site has them, CDEK where the seller
+  // has an account
+  setDeliveryOptions(options: DeliveryOption[]) {
+    this.deliveryOptions = options
+  }
+
+  setCdekPlaces(cities: CdekCity[], points: CdekPoint[]) {
+    this.cdekPlaces = { cities, points }
+  }
+
   setAssistantStores(stores: StoreInfo[]) {
     this.assistantStores = stores
   }
@@ -342,9 +402,12 @@ export class FakeBackend {
       delivery_time_from: null,
       delivery_time_till: null,
       store: null,
+      shipment: null,
       name: user.name,
       phone: user.phone,
       email: user.email,
+      postcode: user.postcode,
+      city: user.city,
       address: user.address,
       is_firm: false,
       firm_name: '',
@@ -352,6 +415,8 @@ export class FakeBackend {
       firm_details: '',
       comment: '',
       receipt_url: null,
+      in_checkout: false,
+      checkout_completed: null,
       ...fields,
       items: items.map(({ product, quantity = 1 }) => this.orderItem(toBasketProduct(product), quantity)),
       user: user.id,
@@ -821,9 +886,16 @@ export class FakeBackend {
     return noContent()
   }
 
-  private respondOrders(method: string, [id, action]: string[], query: URLSearchParams, body: Body, key?: string) {
+  private respondOrders(method: string, [id, action, ...more]: string[], query: URLSearchParams, body: Body, key?: string) {
     const user = this.user
     const orders = this.orders.filter(order => order.user === user?.id).toSorted((a, b) => b.id - a.id)
+
+    if (/^\d+$/.test(id ?? '') && (action === 'delivery' || action === 'complete')) {
+      if (!user)
+        return notAuthenticated()
+      const { order, response } = this.checkoutOrder(orders, id)
+      return response ?? this.respondCheckout(method, order!, [action, ...more].join('/'), query, body)
+    }
 
     if (method === 'POST' && id === undefined)
       return user ? this.createOrder(user.id, key) : notAuthenticated()
@@ -843,9 +915,16 @@ export class FakeBackend {
       if (order === undefined)
         return notFound()
       if (method === 'PUT') {
-        for (const field of ['name', 'email', 'address', 'comment'] as const)
+        if (order.status !== STATUS_NEW)
+          return { status: 409, body: { detail: ORDER_IN_WORK } }
+        const postcode = typeof body.postcode === 'string' ? body.postcode.trim() : ''
+        if (postcode && !/^[0-9]{6}$/.test(postcode))
+          return { status: 400, body: { postcode: [POSTCODE_INVALID] } }
+        for (const field of ['name', 'email', 'city', 'address', 'comment'] as const)
           if (typeof body[field] === 'string')
             order[field] = body[field]
+        if (typeof body.postcode === 'string')
+          order.postcode = postcode
         // adopt_order_email: a buyer without an address gets the order's one, to confirm
         const email = order.email.toLowerCase()
         if (email && !user.email && !this.users.some(other => other.email.toLowerCase() === email)) {
@@ -1021,7 +1100,7 @@ export class FakeBackend {
       return { status: 400, body: { detail: BASKET_GONE } }
     if (this.basket.items.length === 0)
       return { status: 400, body: { detail: BASKET_EMPTY } }
-    const order = this.addOrder({ items: this.basket.items })
+    const order = this.addOrder({ items: this.basket.items, in_checkout: true })
     this.checkoutOrders.set(String(this.basket.id), order.id)
     this.basket = null
     return ok(order)
@@ -1045,7 +1124,7 @@ export class FakeBackend {
       pageSize: PAGE_SIZE,
       results: results.map(order => {
         const { id, total, created, status, status_text, payment, paid, receipt_url } = order
-        return { id, total, created, status, status_text, payment, paid, payable: payable(order), receipt_url }
+        return { id, total, created, status, status_text, payment, paid, payable: payable(order), receipt_url, in_checkout: inCheckout(order) }
       }),
     }
   }
@@ -1127,6 +1206,107 @@ export class FakeBackend {
   private orderJson(order: FakeOrder): Order {
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const { user, unpayable, ...json } = order
-    return { ...json, payable: payable(order) }
+    return { ...json, payable: payable(order), in_checkout: inCheckout(order) }
+  }
+
+  // Follows CheckoutMixin: the steps work on a new order placed from the cart, otherwise 409
+  private checkoutOrder(orders: FakeOrder[], id: string) {
+    const order = orders.find(order => order.id === +id)
+    if (order === undefined)
+      return { response: notFound() }
+    if (!inCheckout(order) && order.checkout_completed === null)
+      return { response: { status: 409, body: { detail: ORDER_IN_WORK } } }
+    return { order }
+  }
+
+  private respondCheckout(method: string, order: FakeOrder, path: string, query: URLSearchParams, body: Body): FakeResponse | undefined {
+    const inWork = { status: 409, body: { detail: ORDER_IN_WORK } }
+    const offered = this.deliveryOptions.filter(option =>
+      (option.delivery !== DELIVERY_SELF || option.stores.length > 0))
+    if (path === 'complete' && method === 'POST') {
+      if (order.checkout_completed !== null)
+        return ok(this.orderJson(order))
+      if (!inCheckout(order))
+        return inWork
+      const errors: Record<string, string[]> = {}
+      if (!order.name.trim())
+        errors.name = [NAME_NEEDED]
+      if (!order.city.trim())
+        errors.city = [CITY_NEEDED]
+      if (order.delivery === DELIVERY_UNKNOWN && offered.length > 0)
+        errors.delivery = [DELIVERY_NEEDED]
+      else if (order.delivery === DELIVERY_CDEK && order.shipment === null)
+        errors.delivery = [CDEK_NEEDED]
+      if ((TO_ADDRESS.includes(order.delivery) || order.shipment?.mode === 'door') && !order.address.trim())
+        errors.address = [ADDRESS_NEEDED]
+      if (Object.keys(errors).length > 0)
+        return { status: 400, body: errors }
+      Object.assign(order, { checkout_completed: new Date().toISOString(), in_checkout: false })
+      return ok(this.orderJson(order))
+    }
+    if (!inCheckout(order))
+      return inWork
+    if (path === 'delivery' && method === 'GET')
+      return ok(offered)
+    if (path === 'delivery' && method === 'PUT')
+      return this.chooseDelivery(order, offered, body as FakeChoice)
+    if (path === 'delivery/cdek/cities' && method === 'GET') {
+      const name = (query.get('q') ?? '').trim().toLowerCase()
+      if (name.length < 2)
+        return { status: 400, body: { q: [QUERY_TOO_SHORT] } }
+      return ok(this.cdekPlaces.cities.filter(city => city.name.toLowerCase().startsWith(name)))
+    }
+    if (path === 'delivery/cdek/points' && method === 'GET') {
+      const city = Number(query.get('city'))
+      const mode = query.get('mode')
+      if (!city || (mode !== 'office' && mode !== 'postamat'))
+        return { status: 400, body: { detail: 'Неверное значение' } }
+      return ok(this.cdekPlaces.points.filter(point => point.city_code === city && point.mode === mode))
+    }
+    return undefined
+  }
+
+  // Follows CheckoutMixin.delivery's PUT: the point is CDEK's, never the buyer's text
+  private chooseDelivery(order: FakeOrder, offered: DeliveryOption[], choice: FakeChoice) {
+    const option = offered.find(option => option.delivery === choice.delivery)
+    if (option === undefined)
+      return { status: 400, body: { delivery: [NOT_OFFERED] } }
+    const fields: Partial<FakeOrder> = { delivery: option.delivery, store: null, delivery_info: '', shipment: null }
+    if (option.delivery === DELIVERY_SELF) {
+      const store = option.stores.find(store => store.id === choice.store)
+      if (store === undefined)
+        return { status: 400, body: { store: [STORE_NOT_OFFERED] } }
+      fields.store = store
+    } else if (option.cdek) {
+      const errors: Record<string, string[]> = {}
+      for (const name of ['mode', 'city_code'] as const)
+        if (!choice[name])
+          errors[name] = [CDEK_NEEDED]
+      if (choice.mode !== 'door' && choice.mode && !choice.point_code)
+        errors.point_code = [CDEK_NEEDED]
+      if (Object.keys(errors).length > 0)
+        return { status: 400, body: errors }
+      if (choice.mode === 'door') {
+        const city = this.cdekPlaces.cities.find(city => city.code === choice.city_code)
+        if (city === undefined)
+          return { status: 400, body: { city_code: [CITY_UNKNOWN] } }
+        const name = city.name.split(',')[0]
+        Object.assign(fields, {
+          city: name, delivery_info: `СДЭК до двери, ${name}`,
+          shipment: { mode: 'door', point_code: '', point_address: '', city_code: city.code, city: name, cdek_number: '' },
+        })
+      } else {
+        const point = this.cdekPlaces.points.find(point => point.code === choice.point_code)
+        if (point === undefined || point.mode !== choice.mode)
+          return { status: 400, body: { point_code: [POINT_GONE] } }
+        const address = `${point.city}, ${point.address}`
+        Object.assign(fields, {
+          delivery_info: `СДЭК, ${POINT_KINDS[point.mode]} ${point.code}: ${address}`,
+          shipment: { mode: point.mode, point_code: point.code, point_address: address, city_code: point.city_code, city: point.city, cdek_number: '' },
+        })
+      }
+    }
+    Object.assign(order, fields)
+    return ok(this.orderJson(order))
   }
 }

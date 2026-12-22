@@ -125,7 +125,7 @@ test('failed order is explained by the order button', async ({ page, backend }) 
   expect(backend.lastOrder()).toBeUndefined()
   // the next try goes through
   await button.click()
-  await expect(page).toHaveURL(/\/confirmation\/$/)
+  await expect(page).toHaveURL(/\/checkout\/details\/\?order=\d+$/)
 })
 
 test('order of a basket ordered in another tab shows the empty cart', async ({ page, backend }) => {
@@ -147,15 +147,16 @@ test('order details refused by the backend are explained by their field', async 
   backend.addBasket({ product })
   await gotoHydrated(page, '/cart/')
   await page.locator('aside').getByRole('button', { name: 'Оформить заказ' }).click()
-  await expect(page).toHaveURL(/\/confirmation\/$/)
+  await expect(page).toHaveURL(/\/checkout\/details\/\?order=\d+$/)
 
   // as Django refuses an address it finds wrong; the request has to be valid for the contract check
   const message = 'Введите правильный адрес электронной почты.'
   backend.failNext('PUT', /^orders\/\d+\/$/, { status: 400, body: { email: [message] } })
   const form = page.locator('section form')
   await form.getByLabel('E-mail для уведомлений:').fill('anna@example.com')
-  await form.getByRole('button', { name: 'Оформить заказ' }).click()
+  await form.getByRole('button', { name: 'Выбрать доставку' }).click()
   await expect(form.getByText(message)).toBeVisible()
+  await expect(page).toHaveURL(/\/checkout\/details\//)
 })
 
 test('failed payment is told in a toast', async ({ page, backend }) => {
@@ -296,10 +297,10 @@ test('pages and the checkout go on without the tab storage', async ({ page, back
   await expect(page.getByRole('link', { name: 'Продолжить покупки' })).toHaveAttribute('href', '/')
   await page.locator('aside').getByRole('button', { name: 'Оформить заказ' }).click()
 
-  // the confirmation doesn't know the order without the storage and sends the buyer to their orders
-  await expect(page).toHaveURL(/\/user\/orders\/$/)
+  // the checkout steps take the order from their address, not from the storage
+  await expect(page).toHaveURL(/\/checkout\/details\/\?order=\d+$/)
   const order = backend.lastOrder()
   expect(order).toBeDefined()
-  await expect(page.getByRole('link', { name: String(order!.id) }).first()).toBeVisible()
+  await expect(page.getByRole('heading', { name: `Заказ №${order!.id}` })).toBeVisible()
   expect(storageErrors).toEqual([])
 })

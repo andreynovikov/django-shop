@@ -23,7 +23,7 @@ const cartItem = (page: Page, product: ProductInfo) => page.locator('section > d
 const orderedItems = (order: { items: { product: { id: number }, quantity: number }[] } | undefined) =>
   order?.items.map(({ product, quantity }) => ({ product: product.id, quantity }))
 
-// checkout goes through product pages, the cart and the order confirmation
+// checkout goes through product pages, the cart and the checkout steps after it (tests/checkout-steps.spec.ts)
 test.slow()
 
 test('anonymous buyer orders with a new phone', async ({ page, request, backend }) => {
@@ -53,17 +53,31 @@ test('anonymous buyer orders with a new phone', async ({ page, request, backend 
   await page.getByRole('checkbox', { name: /условиями публичной оферты/ }).check()
   await page.locator('aside').getByRole('button', { name: 'Оформить заказ' }).click()
 
-  await expect(page).toHaveURL(/\/confirmation\/$/)
+  await expect(page).toHaveURL(/\/checkout\/details\/\?order=\d+$/)
   const form = page.locator('section form')
   await form.getByLabel('Фамилия Имя Отчество:').fill('Анна Иванова')
   await form.getByLabel('E-mail для уведомлений:').fill('anna@example.com')
-  await form.getByLabel('Адрес доставки:').fill('Москва, Тверская, 1')
-  await form.getByRole('button', { name: 'Оформить заказ' }).click()
+  await form.getByLabel('Город:').fill('Москва')
+  await form.getByLabel('Индекс:').fill('125009')
+  await form.getByLabel('Адрес доставки:').fill('Тверская, 1')
+  await form.getByRole('button', { name: 'Выбрать доставку' }).click()
+
+  await expect(page).toHaveURL(/\/checkout\/shipping\/\?order=\d+$/)
+  await page.getByRole('radio', { name: 'Курьер' }).check()
+  await page.getByRole('button', { name: 'Проверить заказ' }).click()
+  await expect(page).toHaveURL(/\/checkout\/review\/\?order=\d+$/)
+  await expect(page.getByText('Адрес: 125009, Москва, Тверская, 1')).toBeVisible()
+  await page.getByRole('button', { name: 'Завершить оформление' }).click()
   await expect(page.getByText('Спасибо за заказ!')).toBeVisible()
+  await expect(page).toHaveURL(/\/checkout\/complete\/\?order=\d+$/)
 
   const order = backend.lastOrder()
   expect(orderedItems(order)).toEqual([{ product: first.id, quantity: 3 }])
-  expect(order).toMatchObject({ phone: '+79161234567', name: 'Анна Иванова', email: 'anna@example.com', address: 'Москва, Тверская, 1' })
+  expect(order).toMatchObject({
+    phone: '+79161234567', name: 'Анна Иванова', email: 'anna@example.com', city: 'Москва', postcode: '125009', address: 'Тверская, 1',
+    delivery: 1, in_checkout: false,
+  })
+  expect(order?.checkout_completed).not.toBeNull()
   // a new buyer is registered silently, without a code by SMS
   expect(backend.requestsTo('POST', 'users/login/').map(({ body }) => body)).toEqual([{ phone: '+79161234567', ctx: 'order' }])
   expect(backend.smsLog).toEqual([])
@@ -77,23 +91,36 @@ test('anonymous buyer orders with a new phone', async ({ page, request, backend 
 test('signed in buyer orders right away', async ({ page, request, backend }) => {
   const [product] = await findSewingMachines(request, { instock: '1' })
   backend.addProducts(product)
-  const user = backend.signIn({ name: 'Анна Иванова', email: 'anna@example.com', address: 'Москва, Тверская, 1' })
+  const user = backend.signIn({ name: 'Анна Иванова', email: 'anna@example.com', city: 'Калуга', address: 'Тверская, 1' })
 
   await buy(page, product)
   await page.goto('/cart/')
   await expect(page.getByText(`Добро пожаловать, ${user.name}!`)).toBeVisible()
   await page.locator('aside').getByRole('button', { name: 'Оформить заказ' }).click()
 
-  await expect(page).toHaveURL(/\/confirmation\/$/)
+  await expect(page).toHaveURL(/\/checkout\/details\/\?order=\d+$/)
   const form = page.locator('section form')
   // the order is filled in from the profile
   await expect(form.getByLabel('Фамилия Имя Отчество:')).toHaveValue(user.name)
   await expect(form.getByLabel('E-mail для уведомлений:')).toHaveValue(user.email)
+  await expect(form.getByLabel('Город:')).toHaveValue(user.city)
   await expect(form.getByLabel('Адрес доставки:')).toHaveValue(user.address)
-  await form.getByRole('button', { name: 'Оформить заказ' }).click()
+  await form.getByRole('button', { name: 'Выбрать доставку' }).click()
+
+  // CDEK to a pickup point of the city CDEK finds by the order's
+  await page.getByRole('radio', { name: 'СДЭК' }).check()
+  await page.getByRole('button', { name: 'Калуга, Калужская обл., Россия' }).click()
+  await expect(page.getByRole('radio', { name: 'Пункт выдачи' })).toBeChecked()
+  await page.getByRole('radio', { name: /ул\. Кирова, 1/ }).check()
+  await page.getByRole('button', { name: 'Проверить заказ' }).click()
+  await expect(page.getByText('Пункт выдачи: Калуга, ул. Кирова, 1')).toBeVisible()
+  await page.getByRole('button', { name: 'Завершить оформление' }).click()
   await expect(page.getByText('Спасибо за заказ!')).toBeVisible()
 
-  expect(orderedItems(backend.lastOrder())).toEqual([{ product: product.id, quantity: 1 }])
+  const order = backend.lastOrder()
+  expect(orderedItems(order)).toEqual([{ product: product.id, quantity: 1 }])
+  expect(order).toMatchObject({ delivery: 12, delivery_info: 'СДЭК, пункт выдачи KLG2: Калуга, ул. Кирова, 1' })
+  expect(order?.shipment).toMatchObject({ mode: 'office', point_code: 'KLG2', city_code: 438 })
   expect(backend.requestsTo('POST', /\/check\/$/)).toEqual([])
   expect(backend.smsLog).toEqual([])
 })
@@ -114,12 +141,12 @@ test('checkout reuses the basket key when the order response is lost', async ({ 
   await expect(page.getByText(`Добро пожаловать, ${user.name}!`)).toBeVisible()
   await page.locator('aside').getByRole('button', { name: 'Оформить заказ' }).click()
 
-  await expect(page).toHaveURL(/\/confirmation\/$/)
+  await expect(page).toHaveURL(/\/checkout\/details\/\?order=\d+$/)
   // the retry sends the same key, and the backend answers it with the order the lost answer had
   expect(keys).toEqual([String(basketId), String(basketId)])
   const order = backend.lastOrder()
   expect(orderedItems(order)).toEqual([{ product: product.id, quantity: 1 }])
-  await expect(page.getByRole('heading', { name: `№${order?.id}` })).toBeVisible()
+  await expect(page.getByRole('heading', { name: `Заказ №${order?.id}` })).toBeVisible()
 })
 
 // The basket answers the pack size with its items: the site's being wholesale decides it
