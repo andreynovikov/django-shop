@@ -35,6 +35,7 @@ import {
   DELIVERY_SELF,
   DELIVERY_YANDEX,
   DELIVERY_TRANSPORT,
+  DELIVERY_CDEK,
   DELIVERY_PICKPOINT,
   DELIVERY_UNKNOWN,
   PAYMENT_CARD,
@@ -189,7 +190,7 @@ export default function OrderDetails({ id }: { id: number }) {
                   {" "}{order.address}
                 </li>
               )}
-              {(order.delivery === DELIVERY_TRANSPORT || order.delivery === DELIVERY_PICKPOINT) && (
+              {(order.delivery === DELIVERY_TRANSPORT || order.delivery === DELIVERY_CDEK || order.delivery === DELIVERY_PICKPOINT) && (
                 <>
                   <li>
                     <span className="text-muted">Доставка транспортной компанией по адресу:</span>
