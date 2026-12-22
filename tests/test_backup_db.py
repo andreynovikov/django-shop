@@ -282,7 +282,7 @@ class CommandTests(TestCase):
         self.assertEqual(len(mail.outbox), 1)
 
 
-@skipUnless(all(shutil.which(tool) for tool in ('restic', 'jq', 'pg_dump', 'pg_restore', 'createdb')),
+@skipUnless(all(shutil.which(tool) for tool in ('restic', 'jq', 'pg_dump', 'pg_restore', 'createdb', 'vacuumdb')),
             'needs restic, jq and the PostgreSQL client tools')
 class RestoreTests(TransactionTestCase):
     """A full and a hot snapshot into a real repository, restored by restore.sh into a database next to the test one."""
@@ -367,8 +367,9 @@ class RestoreTests(TransactionTestCase):
                                capture_output=True, check=True)
         self.assertEqual(image.stdout, b'image')
 
-    def test_owner_restore_leaves_out_extensions_only_a_superuser_creates(self):
-        # As the weekly restore test on the backup host, whose role may only create databases
+    def test_owner_restore_leaves_superuser_work_out(self):
+        # As the weekly restore test on the backup host, whose role may only create databases: no extension or system
+        # catalog that only a superuser may create or analyze
         with connection.cursor() as cursor:
             cursor.execute('SELECT rolsuper FROM pg_roles WHERE rolname = current_user')
             if not cursor.fetchone()[0]:
@@ -386,6 +387,8 @@ class RestoreTests(TransactionTestCase):
         self.assertIn('Not restored, as only a superuser may create it: extension pg_stat_statements', log)
         self.assertEqual(self.query(target, 'SELECT extname FROM pg_extension ORDER BY extname'), 'pg_trgm\nplpgsql\n')
         self.assertEqual(self.query(target, 'SELECT count(*) FROM shop_order'), '1\n')
+        self.assertNotIn('WARNING', log)
+        self.assertNotEqual(self.query(target, "SELECT count(*) FROM pg_stats WHERE tablename = 'shop_order'"), '0\n')
 
         log = self.restore(connection.settings_dict['NAME'] + '_superuser_restore')
         self.assertNotIn('Not restored', log)

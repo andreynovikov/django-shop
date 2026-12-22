@@ -121,7 +121,9 @@ fi
 # A foreign key fails here when a hot row points at a row the full dump does not have, such as a product made
 # after it. That constraint is then missing, the rest of the restore is fine.
 step 'indexes and constraints' "${RESTORE[@]}" --section=post-data "$WORK/full.pgdump"
-step 'analyze' psql -X -q -d "$TARGET" -c 'ANALYZE'
+# The restored tables only: the system catalogs that only a superuser may analyze would each print a warning
+step 'analyze' vacuumdb --analyze-only --quiet --jobs="$JOBS" --exclude-schema=pg_catalog \
+    --exclude-schema=information_schema --dbname="$TARGET"
 
 if [ -n "$VERIFY" ]; then
     query() { psql -X -At -v ON_ERROR_STOP=1 -d "$TARGET" -c "$1"; }
