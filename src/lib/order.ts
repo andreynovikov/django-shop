@@ -8,7 +8,7 @@ import { getSessionItem, setSessionItem } from '@/lib/session-storage'
 import { eCommerce } from '@/lib/ymec'
 
 // The order waits for the basket changes made before it, such as a quantity sent when its field lost focus
-// to the click on the order button. isPending covers the wait and the navigation to confirmation.
+// to the click on the order button. isPending covers the wait and the navigation to the checkout's first step.
 // A failure is reported in a toast, or with inlineError by the component, from the mutation's error (lib/errors.ts).
 export function useCreateOrder({ inlineError = false }: { inlineError?: boolean } = {}) {
   const router = useRouter()
@@ -22,8 +22,7 @@ export function useCreateOrder({ inlineError = false }: { inlineError?: boolean 
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: orderKeys.lists() })
       queryClient.setQueryData(orderKeys.detail(data.id), data)
-      // Metrika counts each order once. Without the tab's storage, the confirmation page doesn't know the order and
-      // sends the buyer to their orders.
+      // Metrika counts each order once. The tab's storage keeps the order for the old confirmation page's address.
       if (getSessionItem('lastOrder') !== String(data.id)) {
         setSessionItem('lastOrder', String(data.id))
         eCommerce({
@@ -40,7 +39,7 @@ export function useCreateOrder({ inlineError = false }: { inlineError?: boolean 
           }
         })
       }
-      startTransition(() => router.push('/confirmation'))
+      startTransition(() => router.push(`/checkout/details?order=${data.id}`))
     },
     // The basket may have been ordered or emptied meanwhile, the page shows what it has
     onError: () => queryClient.invalidateQueries({ queryKey: basketKeys.all }),
