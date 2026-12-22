@@ -8,7 +8,7 @@ from urllib.parse import urlencode
 from uuid import UUID
 
 from django.contrib.sites.models import Site
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 
@@ -17,11 +17,11 @@ from celery import shared_task
 from integrations.orders import RETRYABLE_ERRORS
 from shop import order_lock
 from shop.health import monitor
-from shop.models import CdekAccount, Order, Shipment
-from shop.tasks.workflow import update_order, with_alert
+from shop.models import CdekAccount, Order, Shipment, ShopUser
+from shop.tasks.workflow import change_locked_order, with_alert, write_order
 
 from .client import CdekError, reply_errors, request
-from .tracking import FINAL, sync
+from .tracking import BY, FINAL, sync
 
 logger = logging.getLogger('cdek')
 
@@ -42,14 +42,15 @@ def parse_uuid(value):
         return None
 
 
-def entity_of(reply):
+def entity_of(reply, missing='СДЭК не вернул заказ'):
     """
-    The CDEK order of a reply to the orders' GET, with its uuid; a reply without one raises CdekError with its errors
+    The entity of CDEK's reply, such as the order of a reply to the orders' GET, with its uuid; a reply without one
+    raises CdekError with its errors, or the message of the missing entity
     """
     entity = reply.get('entity') if isinstance(reply, dict) else None
     if not isinstance(entity, dict) or parse_uuid(entity.get('uuid')) is None:
         messages, codes = reply_errors(reply)
-        raise CdekError('; '.join(messages) or 'СДЭК не вернул заказ', body=str(reply)[:500], codes=codes)
+        raise CdekError('; '.join(messages) or missing, body=str(reply)[:500], codes=codes)
     return entity
 
 
@@ -122,7 +123,8 @@ def renew_webhook(account):
     """
     Subscribes the account's webhook to the statuses of its orders anew. CDEK stops posting to an address that keeps
     failing, and its list doesn't tell a subscription it stopped, so ours goes and comes again. Subscriptions to other
-    addresses, such as another service's, stay.
+    addresses, such as another service's, stay; one that a run at the same time deleted first is gone already. A
+    subscription is made only when CDEK's reply has its uuid.
     """
     url = webhook_url(account)
     path = url.split('?', 1)[0]
@@ -131,8 +133,13 @@ def renew_webhook(account):
         if not isinstance(subscription, dict) or subscription.get('type') != WEBHOOK_TYPE:
             continue
         if str(subscription.get('url', '')).split('?', 1)[0] == path and parse_uuid(subscription.get('uuid')):
-            request(account, 'DELETE', f'/v2/webhooks/{parse_uuid(subscription["uuid"])}')
-    request(account, 'POST', '/v2/webhooks', data={'type': WEBHOOK_TYPE, 'url': url})
+            try:
+                request(account, 'DELETE', f'/v2/webhooks/{parse_uuid(subscription["uuid"])}')
+            except CdekError as error:
+                if not error.not_found:
+                    raise
+    reply = request(account, 'POST', '/v2/webhooks', data={'type': WEBHOOK_TYPE, 'url': url})
+    entity_of(reply, 'СДЭК не подписал уведомления о статусах')
 
 
 @shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, retry_backoff=300, retry_jitter=False, max_retries=3)
@@ -155,11 +162,23 @@ def ensure_webhooks(self):
 
 
 def alert(order, text):
-    """
-    Raises the alert on the order once the transaction commits and a staff member's page lets it, see update_order()
-    """
+    """ Raises the alert on the order once the transaction commits, see alert_order() """
     if text not in order.alert.splitlines():
-        update_order.delay_on_commit(order.pk, {'alert': with_alert(order.alert, text)})
+        alert_order.delay_on_commit(order.pk, tracked_number(order), text)
+
+
+@shared_task(bind=True, autoretry_for=(DatabaseError,), max_retries=12, retry_backoff=300, retry_jitter=False)
+def alert_order(self, order_id, number, text):
+    """
+    Puts the line first in the order's alert, once, if the order still has the CDEK number the line is about. As
+    update_order() does, it waits while a staff member's page holds the order, and the alert it writes is the one the
+    order has then, not one read before.
+    """
+    def change(order):
+        if tracked_number(order) != number:
+            return 'unchanged'
+        return write_order(order, {'alert': with_alert(order.alert, text)}, {}, ShopUser.objects.system_user(), BY)
+    return change_locked_order(self, order_id, change)
 
 
 def tracked_number(order):

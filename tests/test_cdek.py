@@ -299,6 +299,12 @@ class TrackingTests(CdekTestCase):
         self.assertEqual(tracking.statuses(entity), [('CREATED', datetime(2026, 12, 19, 10, tzinfo=UTC)),
                                                      ('RECEIVED_AT_SHIPMENT_WAREHOUSE', datetime(2026, 12, 20, 10, tzinfo=UTC))])
 
+    def test_a_number_that_is_not_one_is_not_taken(self):
+        shipment = self.shipment(self.order())
+        self.sync(shipment, status('CREATED', 19), number=True)
+        shipment.refresh_from_db()
+        self.assertEqual(shipment.cdek_number, NUMBER)
+
     def test_statuses_cdek_deleted_and_cancelled_shipments_are_ignored(self):
         order = self.order()
         shipment = self.shipment(order)
@@ -391,7 +397,7 @@ class SyncTaskTests(CdekTestCase):
 class AttachTests(CdekTestCase):
     def setUp(self):
         super().setUp()
-        self.update_order = self.enterContext(patch('integrations.cdek.tasks.update_order'))
+        self.alert_order = self.enterContext(patch('integrations.cdek.tasks.alert_order'))
 
     def expect_lookup(self, number, entity=None, *, status=200):
         response = reply(entity) if status == 200 else refusal('v2_order_not_found', f'Order not found by cdek_number {number}')
@@ -465,7 +471,7 @@ class AttachTests(CdekTestCase):
         seller = Contractor.objects.create(code='other', name='ООО Без договора', is_seller=True)
         self.assertIsNone(tasks.attach_shipment.run(self.order(seller=seller).pk))
         self.assertIsNone(tasks.attach_shipment.run(0))
-        self.update_order.delay_on_commit.assert_not_called()
+        self.alert_order.delay_on_commit.assert_not_called()
 
     def test_a_number_cdek_does_not_know_raises_an_alert(self):
         order = self.order(alert='Позвонить')
@@ -473,7 +479,7 @@ class AttachTests(CdekTestCase):
         self.expect_lookup(NUMBER, status=400)
         with self.assertLogs('cdek', 'INFO'):
             self.assertEqual(tasks.attach_shipment.run(order.pk), 'not found')
-        self.update_order.delay_on_commit.assert_called_once_with(order.pk, {'alert': f'СДЭК: заказ {NUMBER} не найден\nПозвонить'})
+        self.alert_order.delay_on_commit.assert_called_once_with(order.pk, NUMBER, f'СДЭК: заказ {NUMBER} не найден')
         self.assertFalse(order.shipments.exists())
         check = HealthCheck.objects.get(integration=None, operation='integrations.cdek.tasks.attach_shipment')
         self.assertEqual(check.failures, 0)  # the order's problem, not the exchange's
@@ -482,7 +488,7 @@ class AttachTests(CdekTestCase):
         self.expect_lookup(NUMBER, status=400)
         with self.assertLogs('cdek', 'INFO'):
             tasks.attach_shipment.run(order.pk)
-        self.update_order.delay_on_commit.assert_called_once()
+        self.alert_order.delay_on_commit.assert_called_once()
 
     def test_a_seller_given_an_account_meanwhile_keeps_the_shipment_attached_through_it(self):
         seller = Contractor.objects.create(code='other', name='ООО Без договора', is_seller=True)
@@ -511,7 +517,7 @@ class AttachTests(CdekTestCase):
         self.expect_lookup(NUMBER, status=400)
         with patch('integrations.cdek.client.urlopen', side_effect=lookup), self.assertLogs('cdek', 'INFO'):
             self.assertIsNone(tasks.attach_shipment.run(order.pk))
-        self.update_order.delay_on_commit.assert_not_called()
+        self.alert_order.delay_on_commit.assert_not_called()
         before.refresh_from_db()
         self.assertEqual(before.state, Shipment.STATE_REGISTERED)
 
@@ -536,7 +542,35 @@ class AttachTests(CdekTestCase):
         self.assertFalse(order.shipments.exclude(state=Shipment.STATE_CANCELLED).exists())
         before.refresh_from_db()
         self.assertEqual(before.state, Shipment.STATE_CANCELLED)
-        self.update_order.delay_on_commit.assert_called_once_with(order.pk, {'alert': f'СДЭК: заказ {NUMBER} указан в заказе {other.pk}'})
+        self.alert_order.delay_on_commit.assert_called_once_with(order.pk, NUMBER, f'СДЭК: заказ {NUMBER} указан в заказе {other.pk}')
+
+
+class AlertTests(CdekTestCase):
+    def test_puts_the_line_first_in_the_alert_the_order_has_then_once(self):
+        order = self.order(alert='Позвонить')
+        text = f'СДЭК: заказ {NUMBER} не найден'
+        self.assertNotEqual(tasks.alert_order.run(order.pk, NUMBER, text), 'unchanged')
+        order.refresh_from_db()
+        self.assertEqual(order.alert, f'{text}\nПозвонить')
+        entry = LogEntry.objects.get(content_type__model='order', object_id=str(order.pk))
+        self.assertEqual(entry.user, ShopUser.objects.system_user())
+        self.assertEqual(tasks.alert_order.run(order.pk, NUMBER, text), 'unchanged')
+
+    def test_a_number_staff_changed_since_gets_no_alert(self):
+        order = self.order(delivery_tracking_number='1106000002')
+        self.assertEqual(tasks.alert_order.run(order.pk, NUMBER, f'СДЭК: заказ {NUMBER} не найден'), 'unchanged')
+        order.refresh_from_db()
+        self.assertEqual(order.alert, '')
+
+    def test_waits_while_a_staff_page_holds_the_order(self):
+        staff = ShopUser.objects.create(phone='+79990000000', is_staff=True)
+        order = self.order(owner=staff, lock_token=uuid4(), locked_until=timezone.now() + timedelta(minutes=5))
+        with patch.object(tasks.alert_order, 'retry', side_effect=lambda **kwargs: RuntimeError(kwargs)) as retry, \
+                self.assertRaises(RuntimeError):
+            tasks.alert_order.run(order.pk, NUMBER, f'СДЭК: заказ {NUMBER} не найден')
+        retry.assert_called_once_with(countdown=600)
+        order.refresh_from_db()
+        self.assertEqual((order.alert, order.owner), ('', staff))
 
 
 class SignalTests(CdekTestCase):
@@ -663,6 +697,34 @@ class SubscriptionTests(CdekTestCase):
                          body={'type': 'ORDER_STATUS', 'url': url})
         self.assertEqual(tasks.ensure_webhooks.run(), 1)
         self.assertTrue(HealthCheck.objects.filter(integration=None, operation='integrations.cdek.tasks.ensure_webhooks').exists())
+
+    def test_a_subscription_cdek_did_not_make_is_the_runs_failure(self):
+        url = tasks.webhook_url(self.account)
+        self.expect_token()
+        self.cdek.expect(SPEC, WEBHOOKS, 'GET', [])
+        errors = [{'code': 'v2_field_is_invalid', 'message': 'Неверный адрес'}]
+        self.cdek.expect(SPEC, WEBHOOKS, 'POST', {'requests': [{'type': 'CREATE', 'state': 'INVALID', 'date_time': moment(22), 'errors': errors}]},
+                         body={'type': 'ORDER_STATUS', 'url': url})
+        with self.assertRaises(client.CdekError) as raised:
+            tasks.ensure_webhooks.run()
+        self.assertEqual((str(raised.exception), raised.exception.codes), ('Неверный адрес', ('v2_field_is_invalid',)))
+        check = HealthCheck.objects.get(integration=None, operation='integrations.cdek.tasks.ensure_webhooks')
+        self.assertEqual(check.failures, 1)
+
+    def test_a_subscription_another_run_deleted_first_is_gone_already(self):
+        url = tasks.webhook_url(self.account)
+        ours = uuid4()
+        self.expect_token()
+        self.cdek.expect(SPEC, WEBHOOKS, 'GET', [{'uuid': str(ours), 'type': 'ORDER_STATUS', 'url': url}])
+        gone = [{'code': 'v2_entity_not_found', 'message': 'Entity is not found'}]
+        self.cdek.expect(SPEC, WEBHOOK, 'DELETE', {'requests': [{'type': 'DELETE', 'state': 'INVALID', 'date_time': moment(22), 'errors': gone}]},
+                         path_params={'uuid': ours}, status=400)
+        self.cdek.expect(SPEC, WEBHOOKS, 'POST', {'entity': {'uuid': str(uuid4())}, 'requests': []},
+                         body={'type': 'ORDER_STATUS', 'url': url})
+        with self.assertLogs('cdek', 'WARNING'):
+            self.assertEqual(tasks.ensure_webhooks.run(), 1)
+        check = HealthCheck.objects.get(integration=None, operation='integrations.cdek.tasks.ensure_webhooks')
+        self.assertEqual(check.failures, 0)
 
     def test_a_refused_account_holds_up_no_other(self):
         CdekAccount.objects.filter(pk=self.account.pk).update(client_id='other-id', client_secret='other-secret')

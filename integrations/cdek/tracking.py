@@ -166,7 +166,7 @@ def sync(shipment_id, entity):
             changed = write_order(order, fields, append, ShopUser.objects.system_user(), BY) != 'unchanged'
         shipment.status, shipment.status_at = code or '', when
         shipment.state = shipment_state(code, shipment.state)
-        if isinstance(number, (str, int)) and str(number):
+        if type(number) in (str, int) and str(number):  # bool, an int too, is no number
             shipment.cdek_number = str(number)
         shipment.save()
     return changed

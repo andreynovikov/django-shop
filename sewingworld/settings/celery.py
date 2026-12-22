@@ -23,6 +23,7 @@ _TASK_QUEUES = {
     # Every task of the marketplace apps and CDEK's (tests/test_task_routes.py), off default, whose two slots carry
     # customer mail
     'integrations': [
+        'integrations.cdek.tasks.alert_order',
         'integrations.cdek.tasks.attach_shipment',
         'integrations.cdek.tasks.ensure_webhooks',
         'integrations.cdek.tasks.sync_open_shipments',
