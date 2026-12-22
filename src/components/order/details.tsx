@@ -1,6 +1,7 @@
 'use client'
 
 import { useMemo } from 'react'
+import Link from 'next/link'
 import { useQuery } from '@tanstack/react-query'
 
 import { useSite } from '@/lib/site'
@@ -20,6 +21,7 @@ import { OrderReceiptItem } from '@/components/order/receipt-link'
 import OrderStatusBadge from '@/components/order/status-badge'
 import Tooltip from '@/components/ui/tooltip'
 import { Alert } from '@/components/ui/alert'
+import { buttonClass } from '@/components/ui/button'
 import { IconAlertCircle, IconBell, IconPaperclip } from '@tabler/icons-react'
 import {
   STATUS_NEW,
@@ -143,6 +145,16 @@ export default function OrderDetails({ id }: { id: number }) {
         </div>
       </div>
 
+      {/* placed from the cart, and the buyer left the checkout steps before the end */}
+      {order.in_checkout && (
+        <Alert variant="warning" className="mb-6">
+          <div className="mb-2">Оформление заказа не завершено: выберите способ доставки и проверьте заказ.</div>
+          <Link className={buttonClass({ variant: 'outline-alert', size: 'sm' })} href={`/checkout/details/?order=${order.id}`}>
+            Завершить оформление
+          </Link>
+        </Alert>
+      )}
+
       <div className="mb-6 rounded-lg bg-gray-100 px-6 pt-6 pb-2">
         <div className="grid gap-x-7.5 sm:grid-cols-2">
           <div>
@@ -192,10 +204,18 @@ export default function OrderDetails({ id }: { id: number }) {
               )}
               {(order.delivery === DELIVERY_TRANSPORT || order.delivery === DELIVERY_CDEK || order.delivery === DELIVERY_PICKPOINT) && (
                 <>
-                  <li>
-                    <span className="text-muted">Доставка транспортной компанией по адресу:</span>
-                    {" "}{order.address}
-                  </li>
+                  {/* the CDEK point or parcel locker the buyer chose at checkout */}
+                  {order.delivery === DELIVERY_CDEK && order.shipment?.point_address ? (
+                    <li>
+                      <span className="text-muted">{order.shipment.mode === 'postamat' ? 'Постамат СДЭК:' : 'Пункт выдачи СДЭК:'}</span>
+                      {" "}{order.shipment.point_address}
+                    </li>
+                  ) : (
+                    <li>
+                      <span className="text-muted">Доставка транспортной компанией по адресу:</span>
+                      {" "}{[order.postcode, order.city, order.address].filter(Boolean).join(', ')}
+                    </li>
+                  )}
                   {order.delivery_tracking_number && (
                     <li>
                       <span className="text-muted">Трек-код:</span>
@@ -204,7 +224,8 @@ export default function OrderDetails({ id }: { id: number }) {
                   )}
                 </>
               )}
-              {order.delivery_info && (
+              {/* unless it only names the CDEK point shown above, as the checkout writes it */}
+              {order.delivery_info && !(order.shipment?.point_address && order.delivery_info.includes(order.shipment.point_address)) && (
                 <li className="whitespace-pre-line">{order.delivery_info}</li>
               )}
               {order.delivery_dispatch_date && (

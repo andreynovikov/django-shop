@@ -126,7 +126,14 @@ export default function OrderList() {
                         <span>{moment(order.created).calendar().toLowerCase()}</span>
                       </Tooltip>
                     </td>
-                    <td className="px-3 py-4"><OrderStatusBadge status={order.status} text={order.status_text} /></td>
+                    <td className="px-3 py-4">
+                      <OrderStatusBadge status={order.status} text={order.status_text} />
+                      {order.in_checkout && (
+                        <Link className="mt-1 block text-sm" href={`/checkout/details/?order=${order.id}`} onClick={(e) => e.stopPropagation()}>
+                          Завершить оформление
+                        </Link>
+                      )}
+                    </td>
                     <td className="hidden px-3 py-4 sm:table-cell">
                       {order.total.toLocaleString('ru')}<small>&nbsp;руб</small>
                       {order.payable && (
