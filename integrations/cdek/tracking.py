@@ -87,7 +87,10 @@ def status_time(status):
 
 
 def statuses(entity):
-    """ The order's statuses that CDEK hasn't deleted, [(code, when)], oldest first """
+    """
+    The order's statuses that CDEK hasn't deleted, [(code, when)], oldest first. CDEK lists them newest first, to the
+    second: of statuses set in the same second, the one it lists first stays the latest.
+    """
     found = []
     for status in entity.get('statuses') or []:
         if not isinstance(status, dict) or status.get('deleted') or not isinstance(status.get('code'), str):
@@ -95,7 +98,7 @@ def statuses(entity):
         when = status_time(status)
         if when is not None:
             found.append((status['code'], when))
-    return sorted(found, key=lambda status: status[1])
+    return sorted(reversed(found), key=lambda status: status[1])
 
 
 def local_date(moment):

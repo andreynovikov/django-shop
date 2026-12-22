@@ -1248,9 +1248,9 @@ There are four kinds of snapshots, with settings in `sewingworld/settings/backup
 - **full**: once a day at 03:00, or on the first run after it, and after migrations. It holds the whole database with
   its schema, but not the rows of the `errors` and `django_celery_results` tables. Kept 14 days, 8 weeks and
   12 months.
-- **hot**: every hour the full one isn't made. It holds only the rows of orders, order items, boxes, users,
-  serials and favorites. Kept 48 hours. A restore thus loses at most an hour of these, but the catalog and all other
-  tables come from the last full snapshot, up to a day old: see [Restore](#restore).
+- **hot**: every hour the full one isn't made. It holds only the rows of orders, order items, boxes, CDEK
+  shipments, users, serials and favorites. Kept 48 hours. A restore thus loses at most an hour of these, but the
+  catalog and all other tables come from the last full snapshot, up to a day old: see [Restore](#restore).
 - **config**: `.env` and `.env.admin`, saved with each full snapshot.
   Kept 14 days and 12 months.
 - **media**: `media/`, the uploaded files (product images, the file manager's files), saved with each full snapshot

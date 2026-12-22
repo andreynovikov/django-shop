@@ -39,6 +39,7 @@ FIRST = UUID('72753031-0e4a-4c4d-a1b4-000000000001')
 SECOND = UUID('72753031-0e4a-4c4d-a1b4-000000000002')
 NUMBER = '1106000001'
 KEYS = {'grant_type': 'client_credentials', 'client_id': 'client-id', 'client_secret': 'client-secret'}
+OTHER_KEYS = {**KEYS, 'client_id': 'other-id', 'client_secret': 'other-secret'}
 # CDEK's reply to a token it doesn't take
 EXPIRED = (b'{"requests":[{"type":"AUTH","date_time":"2026-12-22T08:41:18+0000","state":"INVALID",'
            b'"errors":[{"code":"v2_authorization_incorrect","message":"Authorization header is incorrect"}]}]}')
@@ -103,9 +104,16 @@ class CdekTestCase(TestCase):
             'cdek_number': NUMBER, **fields,
         })
 
-    def expect_token(self, token='token-1'):
+    def other_account(self, enabled=True):
+        """ Another seller's account, with keys of its own """
+        seller = Contractor.objects.create(code='other', name='ООО Другой', is_seller=True)
+        return CdekAccount.objects.create(seller=seller, enabled=enabled, client_id='other-id', client_secret='other-secret')
+
+    def expect_token(self, token='token-1', keys=KEYS, status=200):
         response = {'access_token': token, 'expires_in': 3599, 'token_type': 'bearer', 'scope': 'order:all', 'jti': str(uuid4())}
-        self.cdek.expect(SPEC, TOKEN, 'POST', response, form=KEYS, headers={'Authorization': None})
+        if status != 200:
+            response = {'error': 'invalid_client'}
+        self.cdek.expect(SPEC, TOKEN, 'POST', response, form=keys, status=status, headers={'Authorization': None})
 
     def expect_order(self, entity, uuid=FIRST):
         self.cdek.expect(SPEC, ORDER, 'GET', reply(entity), path_params={'uuid': uuid})
@@ -278,6 +286,13 @@ class TrackingTests(CdekTestCase):
                 order.refresh_from_db()
                 self.assertEqual((shipment.state, shipment.status, order.status), (state, code, Order.STATUS_COLLECTED))
 
+    def test_of_statuses_set_in_the_same_second_the_one_cdek_lists_first_is_the_latest(self):
+        order = self.order(status=Order.STATUS_SENT)
+        self.assertTrue(self.sync(self.shipment(order), status('DELIVERED', 23), status('ACCEPTED_AT_PICK_UP_POINT', 23),
+                                  status('RECEIVED_AT_SHIPMENT_WAREHOUSE', 20)))
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.STATUS_DONE)
+
     def test_statuses_cdek_deleted_and_cancelled_shipments_are_ignored(self):
         order = self.order()
         shipment = self.shipment(order)
@@ -345,6 +360,27 @@ class SyncTaskTests(CdekTestCase):
         self.assertEqual(on_the_way.order.status, Order.STATUS_DELIVERED)
         self.assertTrue(HealthCheck.objects.filter(integration=None, operation='integrations.cdek.tasks.sync_open_shipments').exists())
 
+    def test_a_refusal_holds_up_no_other_shipment_or_account(self):
+        other = self.other_account()
+        refused = self.shipment(self.order(), status='CREATED')
+        on_the_way = self.shipment(self.order(), uuid=SECOND, status='CREATED')
+        for _ in range(2):  # shipments of an account whose keys CDEK refuses: the second isn't asked for
+            self.shipment(self.order(seller=other.seller), uuid=uuid4(), account=other)
+
+        self.expect_token()
+        self.cdek.expect(SPEC, ORDER, 'GET', refusal('v2_internal_error', 'Ошибка'), path_params={'uuid': FIRST}, status=400)
+        self.expect_order(cdek_order(SECOND, NUMBER, status('RECEIVED_AT_SHIPMENT_WAREHOUSE', 20)), uuid=SECOND)
+        self.expect_token(keys=OTHER_KEYS, status=401)
+        with self.assertLogs('cdek', 'WARNING'), self.assertRaises(client.CdekError) as raised:
+            tasks.sync_open_shipments.run()
+        self.assertEqual(raised.exception.codes, ('v2_internal_error',))
+        on_the_way.order.refresh_from_db()
+        self.assertEqual(on_the_way.order.status, Order.STATUS_SENT)
+        refused.refresh_from_db()
+        self.assertEqual((refused.state, refused.status), (Shipment.STATE_REGISTERED, 'CREATED'))
+        check = HealthCheck.objects.get(integration=None, operation='integrations.cdek.tasks.sync_open_shipments')
+        self.assertEqual((check.failures, check.error.splitlines()[0]), (1, 'HTTP 400: Ошибка'))
+
 
 class AttachTests(CdekTestCase):
     def setUp(self):
@@ -379,6 +415,34 @@ class AttachTests(CdekTestCase):
         before.refresh_from_db()
         self.assertEqual(before.state, Shipment.STATE_CANCELLED)
         self.assertEqual(order.shipments.exclude(state=Shipment.STATE_CANCELLED).get().uuid, SECOND)
+
+    def test_a_changed_seller_attaches_the_number_through_its_own_account(self):
+        other = self.other_account()
+        order = self.order(seller=other.seller)
+        before = self.shipment(order)
+        self.expect_token('token-2', keys=OTHER_KEYS)
+        self.cdek.expect(SPEC, ORDERS, 'GET', reply(cdek_order(SECOND, NUMBER, status('CREATED', 21))), query={'cdek_number': [NUMBER]},
+                         headers={'Authorization': 'Bearer token-2'})
+        self.assertEqual(tasks.attach_shipment.run(order.pk), 'attached')
+        before.refresh_from_db()
+        self.assertEqual(before.state, Shipment.STATE_CANCELLED)
+        self.assertEqual(order.shipments.exclude(state=Shipment.STATE_CANCELLED).get().account, other)
+
+    def test_a_shipment_whose_number_or_seller_is_gone_stops_moving_the_order(self):
+        order = self.order(delivery_tracking_number='1106000002')
+        before = self.shipment(order)
+        self.expect_token()
+        self.expect_lookup('1106000002', status=400)
+        with self.assertLogs('cdek', 'INFO'):
+            self.assertEqual(tasks.attach_shipment.run(order.pk), 'not found')
+        before.refresh_from_db()
+        self.assertEqual(before.state, Shipment.STATE_CANCELLED)
+
+        order = self.order(seller=self.other_account(enabled=False).seller)
+        before = self.shipment(order, uuid=SECOND)
+        self.assertEqual(tasks.attach_shipment.run(order.pk), 'detached')
+        before.refresh_from_db()
+        self.assertEqual(before.state, Shipment.STATE_CANCELLED)
 
     def test_an_order_without_a_number_account_or_delivery_by_cdek_is_no_longer_tracked(self):
         for fields in ({'delivery_tracking_number': ''}, {'delivery': Order.DELIVERY_COURIER}):
@@ -418,10 +482,13 @@ class AttachTests(CdekTestCase):
         other = self.order()
         self.shipment(other)
         order = self.order()
+        before = self.shipment(order, uuid=SECOND, cdek_number='1106000002')
         self.expect_token()
         self.expect_lookup(NUMBER, cdek_order(FIRST, NUMBER, status('CREATED', 19)))
         self.assertEqual(tasks.attach_shipment.run(order.pk), 'taken')
-        self.assertFalse(order.shipments.exists())
+        self.assertFalse(order.shipments.exclude(state=Shipment.STATE_CANCELLED).exists())
+        before.refresh_from_db()
+        self.assertEqual(before.state, Shipment.STATE_CANCELLED)
         self.update_order.delay_on_commit.assert_called_once_with(order.pk, {'alert': f'СДЭК: заказ {NUMBER} указан в заказе {other.pk}'})
 
 
@@ -549,6 +616,21 @@ class SubscriptionTests(CdekTestCase):
                          body={'type': 'ORDER_STATUS', 'url': url})
         self.assertEqual(tasks.ensure_webhooks.run(), 1)
         self.assertTrue(HealthCheck.objects.filter(integration=None, operation='integrations.cdek.tasks.ensure_webhooks').exists())
+
+    def test_a_refused_account_holds_up_no_other(self):
+        CdekAccount.objects.filter(pk=self.account.pk).update(client_id='other-id', client_secret='other-secret')
+        working = self.other_account()
+        CdekAccount.objects.filter(pk=working.pk).update(client_id='client-id', client_secret='client-secret')
+        working.refresh_from_db()
+        self.expect_token(keys=OTHER_KEYS, status=401)
+        self.expect_token()
+        self.cdek.expect(SPEC, WEBHOOKS, 'GET', [])
+        self.cdek.expect(SPEC, WEBHOOKS, 'POST', {'entity': {'uuid': str(uuid4())}, 'requests': []},
+                         body={'type': 'ORDER_STATUS', 'url': tasks.webhook_url(working)})
+        with self.assertLogs('cdek', 'WARNING'), self.assertRaises(client.CdekError):
+            tasks.ensure_webhooks.run()
+        check = HealthCheck.objects.get(integration=None, operation='integrations.cdek.tasks.ensure_webhooks')
+        self.assertEqual((check.failures, check.error.splitlines()[0]), (1, 'HTTP 401: invalid_client'))
 
 
 class AdminTests(CdekTestCase):
