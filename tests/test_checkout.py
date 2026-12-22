@@ -18,6 +18,10 @@ from django.db import connection, transaction
 from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 
+from drf_spectacular.drainage import GENERATOR_STATS
+from drf_spectacular.generators import SchemaGenerator
+from openapi_schema_validator import OAS30ReadValidator
+
 from sewingworld.api.checkout import ADDRESS_NEEDED, CDEK_FAILED, CDEK_NEEDED, CITY_NEEDED, CITY_UNKNOWN, \
     DELIVERY_NEEDED, NAME_NEEDED, NOT_OFFERED, ORDER_IN_WORK, POINT_GONE, QUERY_TOO_SHORT, SHIPPED, STORE_NOT_OFFERED
 from shop.checkout import completed_within
@@ -28,7 +32,7 @@ from shop.tasks.user_interaction import notify_user_order_new_mail, notify_user_
 
 from .clients import StorefrontClient, add_storefront_key, signed_in
 from .fixtures import add_city, mock_constance
-from .marketplace_api import OpenAPIMock, load_spec
+from .marketplace_api import OpenAPIMock, load_spec, validate_json
 
 SPEC = load_spec('marketplaces/cdek.json')
 KEYS = {'grant_type': 'client_credentials', 'client_id': 'client-id', 'client_secret': 'client-secret'}
@@ -418,6 +422,21 @@ class CdekSearchTests(Base):
             with self.subTest(path):
                 response = self.client.get(f'/api/v0/orders/{order.pk}/{path}')
                 self.assertEqual((response.status_code, response.json()), (400, {'detail': NOT_OFFERED}))
+
+    def test_refusals_as_the_schema_has_them(self):
+        # the storefronts' contract tests check each answer against the schema
+        with GENERATOR_STATS.silence():  # warnings about the reviews app
+            schema = SchemaGenerator().get_schema(request=None, public=True)
+        order = self.order()
+        cities, points = '/api/v0/orders/{id}/delivery/cdek/cities/', '/api/v0/orders/{id}/delivery/cdek/points/'
+        for offered in (True, False):
+            DeliveryOption.objects.filter(delivery=Order.DELIVERY_CDEK).update(enabled=offered)
+            for path, params in ((cities, {'q': 'К' if offered else 'Калу'}), (points, {'city': 'Калуга', 'mode': 'door'} if offered else {'city': KALUGA, 'mode': 'office'})):
+                with self.subTest(path, offered=offered):
+                    response = self.client.get(path.replace('{id}', str(order.pk)), params)
+                    self.assertEqual(response.status_code, 400)
+                    self.assertEqual('detail' in response.json(), not offered)
+                    validate_json(schema, OAS30ReadValidator, schema['paths'][path]['get']['responses']['400'], response.json())
 
     def test_cdek_failure(self):
         order = self.order()

@@ -65,6 +65,16 @@ IN_WORK = OpenApiResponse(ErrorDetailSerializer, description='The order is no lo
 COMPLETION_ERRORS = inline_serializer('CompletionValidationError', fields={
     name: serializers.ListField(child=serializers.CharField(), required=False) for name in ('name', 'city', 'address', 'delivery')
 })
+
+
+def query_errors(name, *params):
+    """ The body of a search's 400: messages for the invalid parameters, or the detail while the site doesn't offer CDEK """
+    return inline_serializer(name, fields={
+        'detail': serializers.CharField(required=False),
+        **{param: serializers.ListField(child=serializers.CharField(), required=False) for param in params},
+    })
+
+
 CDEK_UNAVAILABLE = OpenApiResponse(ErrorDetailSerializer, description='CDEK didn\'t answer; try again, or choose '
                                                                       'another way of delivery')
 
@@ -282,7 +292,7 @@ class CheckoutMixin:
     @extend_schema(
         description='CDEK\'s cities whose names start with the query, for the CDEK choice of the order\'s delivery.',
         parameters=[OpenApiParameter('q', str, required=True, description='The beginning of the city\'s name')],
-        responses={200: CdekCitySerializer(many=True), 400: ErrorDetailSerializer, 403: FORBIDDEN, 404: NOT_FOUND,
+        responses={200: CdekCitySerializer(many=True), 400: query_errors('CdekCitiesQueryError', 'q'), 403: FORBIDDEN, 404: NOT_FOUND,
                    409: IN_WORK, 429: THROTTLED, 503: CDEK_UNAVAILABLE},
     )
     @action(detail=True, methods=['get'], url_path='delivery/cdek/cities', pagination_class=None)
@@ -299,7 +309,8 @@ class CheckoutMixin:
             OpenApiParameter('city', int, required=True, description='CDEK\'s code of the city, see delivery/cdek/cities/'),
             OpenApiParameter('mode', str, required=True, enum=[Shipment.MODE_OFFICE, Shipment.MODE_POSTAMAT]),
         ],
-        responses={200: CdekPointSerializer(many=True), 400: ErrorDetailSerializer, 403: FORBIDDEN, 404: NOT_FOUND,
+        responses={200: CdekPointSerializer(many=True), 400: query_errors('CdekPointsQueryError', 'city', 'mode'),
+                   403: FORBIDDEN, 404: NOT_FOUND,
                    409: IN_WORK, 429: THROTTLED, 503: CDEK_UNAVAILABLE},
     )
     @action(detail=True, methods=['get'], url_path='delivery/cdek/points', pagination_class=None)
