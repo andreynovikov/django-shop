@@ -392,6 +392,7 @@ export interface OrderInfo {
   paid: boolean
   payable: boolean // whether the buyer can pay the order online now: the backend decides, see orders/{id}/pay/
   receipt_url: string | null // the receipt at the fiscal data operator, once the paid order has it
+  in_checkout: boolean // a new order placed from the cart whose checkout steps the buyer hasn't completed
 }
 
 export interface OrderItem {
@@ -424,9 +425,12 @@ export interface Order {
   delivery_time_from: string | null
   delivery_time_till: string | null
   store: StoreInfo | null
+  shipment: OrderShipment | null // where CDEK delivers the order, of delivery 12
   name: string
   phone: string
   email: string
+  postcode: string
+  city: string
   address: string
   is_firm: boolean
   firm_name: string
@@ -435,6 +439,58 @@ export interface Order {
   comment: string
   items: OrderItem[]
   receipt_url: string | null
+  in_checkout: boolean // as OrderInfo's
+  checkout_completed: string | null
+}
+
+// Where CDEK brings the order: a pickup point or parcel locker by its code, or the door of the order's address
+export type CdekMode = 'office' | 'postamat' | 'door'
+
+// The buyer's CDEK choice at checkout, or the CDEK order that staff attached
+export interface OrderShipment {
+  mode: CdekMode | ''
+  point_code: string
+  point_address: string
+  city_code: number | null
+  city: string
+  cdek_number: string
+}
+
+// A way of delivery that the order's site offers at checkout, without a price: the managers agree on it
+export interface DeliveryOption {
+  delivery: number
+  title: string
+  description?: string
+  stores: StoreInfo[] // where the order can be picked up, of pickup (delivery 3)
+  cdek: boolean // the buyer chooses a CDEK point, parcel locker or the door
+}
+
+// The buyer's choice of the delivery: one of the options, with the store of pickup or where CDEK brings the order
+export interface DeliveryChoice {
+  delivery: number
+  store?: number
+  mode?: CdekMode
+  city_code?: number
+  point_code?: string
+}
+
+export interface CdekCity {
+  code: number
+  name: string // with its region
+}
+
+export interface CdekPoint {
+  code: string
+  mode: Exclude<CdekMode, 'door'>
+  name: string
+  city_code: number
+  city: string
+  postal_code: string
+  address: string
+  work_time: string
+  note: string // how to find it
+  latitude: number | null
+  longitude: number | null
 }
 
 // What one of a store assistant's stores has of a product to reserve: its supplier's stock less open reservations

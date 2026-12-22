@@ -1,5 +1,6 @@
 import { orderSearchParamsSerializer } from '@/lib/search-params'
-import { Order, OrderInfo, PaginatedResult, ReservationOutcome, ReserveAvailability, ReserveRequest, StoreReservations } from '@/lib/types'
+import { CdekCity, CdekMode, CdekPoint, DeliveryChoice, DeliveryOption, Order, OrderInfo, PaginatedResult, ReservationOutcome, ReserveAvailability, ReserveRequest,
+  StoreReservations } from '@/lib/types'
 import { apiFetch, FormDataJson } from './fetch'
 
 export const orderKeys = {
@@ -11,6 +12,10 @@ export const orderKeys = {
   details: () => [...orderKeys.all, 'detail'],
   detail: (id: number) => [...orderKeys.details(), id],
   receipt: (id: number) => [...orderKeys.detail(id), 'receipt'],
+  // the checkout's choice of the delivery, see components/checkout/
+  delivery: (id: number) => [...orderKeys.detail(id), 'delivery'],
+  cdekCities: (id: number, query: string) => [...orderKeys.delivery(id), 'cities', query],
+  cdekPoints: (id: number, city: number, mode: CdekMode) => [...orderKeys.delivery(id), 'points', { city, mode }],
   // under orderKeys.all, so it is reset with the user (userReferences)
   reserve: (product: number) => [...orderKeys.reserveAll(), product],
   reserveAll: () => [...orderKeys.all, 'reserve'],
@@ -87,4 +92,31 @@ export async function updateOrder(id: number, body: FormDataJson) {
     body,
     method: 'PUT',
   })
+}
+
+// The checkout steps of a new order placed from the cart. Each answers 409 once the order isn't in checkout any more.
+
+// The ways of delivery the order's site offers, in their order, without prices
+export async function loadDeliveryOptions(id: number) {
+  return await apiFetch<DeliveryOption[]>(`orders/${id}/delivery/`)
+}
+
+// Chooses the delivery; a CDEK point is read again from CDEK, and its address comes back in the order's shipment
+export async function chooseDelivery(id: number, body: DeliveryChoice) {
+  return await apiFetch<Order, DeliveryChoice>(`orders/${id}/delivery/`, { body, method: 'PUT' })
+}
+
+// CDEK's cities whose names start with the query, at least two letters
+export async function loadCdekCities(id: number, query: string) {
+  return await apiFetch<CdekCity[]>(`orders/${id}/delivery/cdek/cities/?` + new URLSearchParams({ q: query }))
+}
+
+// The city's CDEK pickup points or parcel lockers where the buyer can take the order
+export async function loadCdekPoints(id: number, city: number, mode: CdekMode) {
+  return await apiFetch<CdekPoint[]>(`orders/${id}/delivery/cdek/points/?` + new URLSearchParams({ city: String(city), mode }))
+}
+
+// Completes the checkout: the notices of the new order that still wait go now. A completed order answers as it is.
+export async function completeCheckout(id: number) {
+  return await apiFetch<Order>(`orders/${id}/complete/`, { method: 'POST' })
 }
