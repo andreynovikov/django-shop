@@ -64,14 +64,15 @@ jobs:
         env:
           GEMINI_CLI_TRUST_WORKSPACE: 'true'
         # Neon thinks at medium, not its default high: thinking is most of a review's billed output. Its levels are
-        # low, medium, high and xhigh; it can't think less than low.
+        # low, medium, high and xhigh; it can't think less than low. A review may take 40 turns: 25 stopped most
+        # reviews of a large change (PR #102, a new integration with its tests) before they were done.
         with:
           gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
           gemini_model: gemini-4-neon
           settings: |
             {
               "model": {
-                "maxSessionTurns": 25
+                "maxSessionTurns": 40
               },
               "modelConfigs": {
                 "customOverrides": [
