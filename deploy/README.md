@@ -1511,8 +1511,10 @@ rows of the hot tables with the latest hot snapshot after it, and prints the tim
 hot snapshot's time; the catalog (products, prices, stock, categories) and every other table are of the full
 snapshot's, up to a day earlier, so changes made to them since are lost. A foreign key fails when a hot row points
 at a row missing from the full snapshot, such as a product made after it. The script prints such errors, and that
-constraint is not created until the rows are fixed. Then point `DATABASE_URL` of every deployment at the new
-database and restart uWSGI and Celery.
+constraint is not created until the rows are fixed. An extension that only a superuser may create, such as
+`pg_stat_statements`, is left out with a notice unless the restoring role is a superuser: enable it as the new
+server's administrator, in the hosting's panel or as in [PostgreSql setup](#postgresql-setup). Then point
+`DATABASE_URL` of every deployment at the new database and restart uWSGI and Celery.
 
 `--verify`, used by the weekly restore test, drops its target before and after the restore, so the script refuses it
 for a target not named `restore_test_...`.
