@@ -41,6 +41,7 @@ export const DELIVERY_POST = 8
 export const DELIVERY_OZON = 9
 export const DELIVERY_INTEGRAL = 10
 export const DELIVERY_BOXBERRY = 11
+export const DELIVERY_CDEK = 12
 export const DELIVERY_EXPRESS = 98
 export const DELIVERY_UNKNOWN = 99
 
