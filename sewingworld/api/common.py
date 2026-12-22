@@ -1,7 +1,10 @@
+import re
+
 from django.contrib.auth.models import Permission
-from django.db.models import Q
+from django.db.models import Prefetch, Q
 
 from rest_framework import serializers
+from rest_framework.exceptions import NotFound
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import SAFE_METHODS, BasePermission, DjangoModelPermissions
 from rest_framework.response import Response
@@ -10,6 +13,7 @@ from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import OpenApiResponse
 
 from sewingworld.serializers.common import ErrorDetailSerializer
+from shop.models import OrderItem, Product, Shipment
 
 # Error responses for the API schema. NotAuthenticated is rendered as 403 too: DRF takes WWW-Authenticate
 # from the first authentication class, and SessionAuthentication has none.
@@ -18,6 +22,24 @@ NOT_FOUND = OpenApiResponse(ErrorDetailSerializer, description='Not found')
 THROTTLED = OpenApiResponse(ErrorDetailSerializer, description='Too many requests')
 
 BAD_PARAMETER = 'Неверное значение'
+# A buyer's change of an order once managers have taken it up, see OrderViewSet.update() and sewingworld/api/checkout.py
+ORDER_IN_WORK = 'Заказ уже в работе, изменить его может только менеджер'
+
+
+def order_id(pk):
+    """ The order id in the URL, or 404: int() takes other digits too, such as '²', and fails on some """
+    if not re.fullmatch(r'[0-9]{1,18}', str(pk)):
+        raise NotFound()
+    return int(pk)
+
+
+def shown(orders):
+    """ The orders with what OrderSerializer shows: the totals and prices of items look up the site profile and the prices of the products """
+    return orders.select_related('site__profile', 'store__city__country', 'seller', 'courier__pos_terminal').prefetch_related(
+        Prefetch('items', queryset=OrderItem.objects.prefetch_related(Prefetch('product', queryset=Product.shown_in_items()))),
+        'seller__posterminal_set',
+        Prefetch('shipments', queryset=Shipment.objects.exclude(state=Shipment.STATE_CANCELLED), to_attr='active_shipments'),
+    )
 
 
 def id_params(request, name):

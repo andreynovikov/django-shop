@@ -59,6 +59,15 @@ class StaffNotification(models.Model):
         return {channel for channel, default in defaults.items() if (getattr(row, channel) if row else default)}
 
     @classmethod
+    def order_event(cls, order):
+        """ The event of a new order: a reservation (OrderViewSet.reserve()), an order with express delivery, or an order """
+        if order.status == order.STATUS_RESERVED:
+            return cls.RESERVATION
+        if order.delivery == order.DELIVERY_EXPRESS:
+            return cls.EXPRESS
+        return cls.ORDER
+
+    @classmethod
     def enabled(cls, event, channel):
         return channel in cls.channels(event)
 

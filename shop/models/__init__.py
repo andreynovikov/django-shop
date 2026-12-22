@@ -36,6 +36,8 @@ from .order import *  # NOQA
 from .order import __all__ as order_all
 from .shipment import *  # NOQA
 from .shipment import __all__ as shipment_all
+from .delivery import *  # NOQA
+from .delivery import __all__ as delivery_all
 from .act import *  # NOQA
 from .act import __all__ as act_all
 from .serial import *  # NOQA
@@ -62,6 +64,7 @@ __all__ = [
     *basket_all,
     *order_all,
     *shipment_all,
+    *delivery_all,
     *act_all,
     *serial_all,
     *staff_notification_all,

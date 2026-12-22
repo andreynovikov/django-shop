@@ -37,6 +37,9 @@ SOURCES = {
             '/v2/orders/{uuid}': 'get',
             '/v2/webhooks': ('get', 'post'),
             '/v2/webhooks/{uuid}': 'delete',
+            '/v2/location/suggest/cities': 'get',
+            '/v2/location/cities': 'get',
+            '/v2/deliverypoints': 'get',
         },
     ),
 }
@@ -181,6 +184,12 @@ def normalize_cdek(spec):
             # An order it doesn't know: 400 by number, 404 by uuid, with the errors in the requests of the usual reply,
             # {"requests": [{"state": "INVALID", "errors": [...]}], "related_entities": []}
             responses['400'] = responses['404'] = responses['200']
+    for path in ('/v2/location/suggest/cities', '/v2/location/cities', '/v2/deliverypoints'):
+        response = spec['paths'].get(path, {}).get('get', {}).get('responses', {}).get('200', {})
+        content = response.get('content', {}).get('application/json', {})
+        if content.get('schema', {}).get('type') != 'array':
+            # A list of the cities or points, an empty one when nothing matches
+            content['schema'] = {'type': 'array', 'items': content['schema']}
 
 
 def bundle_yandex_market(source, operations):

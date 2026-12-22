@@ -418,6 +418,19 @@ class AttachTests(CdekTestCase):
         self.assertEqual(tasks.attach_shipment.run(order.pk), 'attached')  # once
         self.assertEqual(order.shipments.count(), 1)
 
+    def test_the_buyers_draft_becomes_the_attached_shipment(self):
+        order = self.order(status=Order.STATUS_ACCEPTED)
+        draft = self.shipment(order, origin=Shipment.ORIGIN_BUYER, state=Shipment.STATE_DRAFT, uuid=None, cdek_number='',
+                              mode=Shipment.MODE_OFFICE, point_code='KLG1', point_address='Калуга, ул. Глаголева, 2А',
+                              city_code=438, city='Калуга')
+        self.expect_token()
+        self.expect_lookup(NUMBER, cdek_order(FIRST, NUMBER, status('CREATED', 21)))
+        self.assertEqual(tasks.attach_shipment.run(order.pk), 'attached')
+        shipment = order.shipments.get()
+        self.assertEqual(shipment.pk, draft.pk)
+        self.assertEqual((shipment.origin, shipment.state, shipment.uuid, shipment.cdek_number, shipment.point_code, shipment.city_code),
+                         (Shipment.ORIGIN_ATTACHED, Shipment.STATE_REGISTERED, FIRST, NUMBER, 'KLG1', 438))
+
     def test_a_changed_number_replaces_the_shipment(self):
         order = self.order(delivery_tracking_number=' 1106000002 ')
         before = self.shipment(order)

@@ -3,10 +3,13 @@
 {% if order.delivery == order.DELIVERY_EXPRESS %}<tr><td>Доставка:</td><td style="font-size: 14pt; font-weight: bold; color: #c00;">ЭКСПРЕСС</td></tr>
 {% endif %}<tr><td>Покупатель:</td><td style="font-size: 14pt;">{{ order.name }}</td></tr>
 <tr><td>Телефон:</td><td    style="font-size: 14pt;">{{ order.phone }}</td></tr>
-<tr><td>Адрес:</td><td      style="font-size: 14pt;">{{ order.address }}</td></tr>
+{% if order.city or order.postcode %}<tr><td>Город:</td><td style="font-size: 14pt;">{{ order.postcode }} {{ order.city }}</td></tr>
+{% endif %}<tr><td>Адрес:</td><td      style="font-size: 14pt;">{{ order.address }}</td></tr>
 <tr><td>E-mail:</td><td                             >{{ order.email }}</td></tr>
-<tr><td>Комментарии:</td><td                        >{{ order.comment }}</td></tr>
+{% if order.delivery != order.DELIVERY_UNKNOWN and order.delivery != order.DELIVERY_EXPRESS %}<tr><td>Доставка:</td><td style="font-size: 14pt;">{{ order.get_delivery_display }}{% if order.store %}: {{ order.store.city.name }}, {{ order.store.address }}{% endif %}{% if order.delivery_info %}<br>{{ order.delivery_info }}{% endif %}</td></tr>
+{% endif %}<tr><td>Комментарии:</td><td                        >{{ order.comment }}</td></tr>
 {% if order.status == order.STATUS_RESERVED %}<tr><td>Резерв:</td><td style="font-size: 14pt;">{{ order.manager_comment }}{% if order.delivery_handing_date %}, до {{ order.delivery_handing_date|date:"j.m.Y" }}{% endif %}</td></tr>
+{% endif %}{% if order.in_checkout %}<tr><td colspan="2">Покупатель ещё не завершил оформление заказа</td></tr>
 {% endif %}</table>
 <table style="border:1px solid gray; border-collapse:collapse; width:100%;">
 <tr>

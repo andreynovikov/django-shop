@@ -328,7 +328,8 @@ class CreateTests(Base):
         self.assertEqual([(item.product_id, item.quantity) for item in order.items.all()], [(1, 2), (2, 1)])
         self.assertFalse(Basket.objects.exists())
         for notice in self.notices.values():
-            notice.apply_async.assert_called_once_with((order.id,), countdown=300)
+            # they wait for the checkout steps, see shop/checkout.py
+            notice.apply_async.assert_called_once_with((order.id,), {'checkout_delay': 1800.0}, countdown=1800.0)
 
     def test_no_integration_for_a_storefront_order(self):
         """
@@ -406,7 +407,7 @@ class CreateTests(Base):
         self.assertEqual(Order.objects.count(), 1)
         self.assertTrue(Basket.objects.filter(pk=new_basket).exists())
         for notice in self.notices.values():
-            notice.apply_async.assert_called_once_with((first.json()['id'],), countdown=300)
+            notice.apply_async.assert_called_once_with((first.json()['id'],), {'checkout_delay': 1800.0}, countdown=1800.0)
 
         response = self.client.post('/api/v0/orders/', headers={'Idempotency-Key': str(new_basket)})
         self.assertEqual(response.status_code, 200)
@@ -757,6 +758,17 @@ class UpdateTests(Base):
         self.assertEqual((response.status_code, list(response.json())), (400, ['email']))
         order.refresh_from_db()
         self.assertEqual(order.email, '')
+
+    def test_city_and_postcode(self):
+        order = self.order()
+        response = self.update(order, 'patch', city='Калуга', postcode=' 248000 ')
+        self.assertEqual(response.status_code, 200, response.content)
+        order.refresh_from_db()
+        self.assertEqual((order.city, order.postcode), ('Калуга', '248000'))
+        for postcode in ('24800', '2480001', 'KA1 1AA', '２４８０００'):
+            with self.subTest(postcode):
+                response = self.update(order, 'patch', postcode=postcode)
+                self.assertEqual((response.status_code, response.json()), (400, {'postcode': ['Индекс состоит из 6 цифр']}))
 
     def test_order_of_another_user(self):
         order = self.order(user=ShopUser.objects.create(phone='+79160000000'))

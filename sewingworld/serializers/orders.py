@@ -1,3 +1,5 @@
+import re
+
 from django.utils import timezone
 
 from rest_framework import serializers
@@ -5,8 +7,9 @@ from rest_framework import serializers
 from drf_spectacular.utils import extend_schema_field
 
 from integrations.yookassa.payments import payable
-from shop.models import Order, OrderItem, PosTerminal, Product, ProductSet, Serial, ShopUserManager
+from shop.models import Order, OrderItem, PosTerminal, Product, ProductSet, Serial, Shipment, ShopUserManager
 
+from .checkout import OrderShipmentSerializer
 from .common import NonNullModelSerializer, NumberReadOnlyField
 from .content import StoreListSerializer
 from .shopping import BasketItemProductSerializer, ComparisonSerializer
@@ -42,38 +45,60 @@ class OrderPaymentMixin(serializers.Serializer):
         return payable(obj)
 
 
-class OrderListSerializer(OrderReceiptMixin, OrderPaymentMixin, serializers.ModelSerializer):
+class OrderCheckoutMixin(serializers.Serializer):
+    """ Whether the buyer can still go through the checkout steps of the order, see sewingworld/api/checkout.py """
+    in_checkout = serializers.BooleanField(read_only=True, help_text='Whether the buyer can still go through the checkout '
+                                                                     'steps: a new order placed from the cart whose '
+                                                                     'checkout isn\'t completed (orders/{id}/complete/)')
+
+
+def active_shipment(order):
+    """ The order's shipment that isn't cancelled, from the shipments that shown() prefetches, or None """
+    shipments = getattr(order, 'active_shipments', None)
+    if shipments is None:
+        shipments = order.shipments.exclude(state=Shipment.STATE_CANCELLED)[:1]
+    return next(iter(shipments), None)
+
+
+class OrderListSerializer(OrderReceiptMixin, OrderPaymentMixin, OrderCheckoutMixin, serializers.ModelSerializer):
     total = NumberReadOnlyField()
     status_text = serializers.SerializerMethodField()
 
     class Meta:
         model = Order
-        fields = ('id', 'total', 'created', 'status', 'status_text', 'payment', 'paid', 'payable', 'receipt_url')
+        fields = ('id', 'total', 'created', 'status', 'status_text', 'payment', 'paid', 'payable', 'receipt_url',
+                  'in_checkout')
 
     def get_status_text(self, obj) -> str:
         return obj.get_status_display()
 
 
-class OrderSerializer(OrderReceiptMixin, OrderPaymentMixin, serializers.ModelSerializer):
+class OrderSerializer(OrderReceiptMixin, OrderPaymentMixin, OrderCheckoutMixin, serializers.ModelSerializer):
     items = serializers.SerializerMethodField()
     total = NumberReadOnlyField()
     status_text = serializers.SerializerMethodField()
     payment_text = serializers.SerializerMethodField()
     store = StoreListSerializer(read_only=True, allow_null=True)
+    shipment = serializers.SerializerMethodField(help_text='Where CDEK delivers the order, of delivery 12')
 
     class Meta:
         model = Order
         fields = ('id', 'created', 'status', 'status_text', 'payment', 'payment_text', 'paid', 'payable', 'total',
                   'delivery', 'delivery_price', 'delivery_tracking_number', 'delivery_info',
                   'delivery_dispatch_date', 'delivery_handing_date', 'delivery_time_from', 'delivery_time_till',
-                  'store', 'name', 'phone', 'email', 'address', 'is_firm', 'firm_name', 'firm_address', 'firm_details',
-                  'items', 'comment', 'receipt_url')
+                  'store', 'shipment', 'name', 'phone', 'email', 'postcode', 'city', 'address', 'is_firm', 'firm_name',
+                  'firm_address', 'firm_details', 'items', 'comment', 'receipt_url', 'in_checkout', 'checkout_completed')
 
     @extend_schema_field(OrderItemSerializer(many=True))
     def get_items(self, obj):
         # Their products priced for the order's site: read through another storefront, a customer's order would tell
         # that site's prices of any product, a dealer's price among them
         return OrderItemSerializer(obj.items.all(), many=True, context={**self.context, 'site': obj.site}).data
+
+    @extend_schema_field(OrderShipmentSerializer(allow_null=True))
+    def get_shipment(self, obj):
+        shipment = active_shipment(obj) if obj.delivery == Order.DELIVERY_CDEK else None
+        return OrderShipmentSerializer(shipment).data if shipment is not None else None
 
     def get_status_text(self, obj) -> str:
         return obj.get_status_display()
@@ -125,7 +150,14 @@ class OrderFullSerializer(serializers.ModelSerializer):
 class OrderActionSerializer(serializers.ModelSerializer):
     class Meta:
         model = Order
-        fields = ('name', 'email', 'address', 'comment')
+        fields = ('name', 'email', 'postcode', 'city', 'address', 'comment')
+
+    def validate_postcode(self, value):
+        # Russian postcodes: the shops don't deliver abroad
+        value = value.strip()
+        if value and not re.fullmatch(r'[0-9]{6}', value):
+            raise serializers.ValidationError('Индекс состоит из 6 цифр')
+        return value
 
 
 class SerialSerializer(serializers.ModelSerializer):

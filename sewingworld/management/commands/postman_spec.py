@@ -67,10 +67,14 @@ SIDE_EFFECTS = {
                                     '(or `reset` is true). Throttled: 5 an hour and 10 a day per phone.',
     ('post', '/users/{id}/email-link/'): 'sends the email confirmation link again.',
     ('post', '/users/confirm-email/'): "marks the account's email as confirmed.",
-    ('post', '/orders/'): 'registers a real order from the session basket: managers are notified, '
-                          'and the customer gets SMS and mail in 5 minutes.',
+    ('post', '/orders/'): 'registers a real order from the session basket: managers are notified, and the customer '
+                          'gets SMS and mail when the checkout is completed, or in 30 minutes.',
     ('put', '/orders/{id}/'): "changes a real order, the tester's own while it is new (others answer 409 or 404).",
     ('patch', '/orders/{id}/'): "changes a real order, the tester's own while it is new (others answer 409 or 404).",
+    ('put', '/orders/{id}/delivery/'): "chooses the delivery of a real order, the tester's own while it is in "
+                                       'checkout (others answer 409 or 404).',
+    ('post', '/orders/{id}/complete/'): "completes the checkout of a real order, the tester's own: managers get its mail "
+                                        'and the customer SMS and mail, unless they were sent already.',
     ('post', '/orders/preorder/'): 'registers a real order (a stock arrival request) for the product.',
     ('post', '/orders/reserve/'): "reserves the product of the store assistant's store in a real order of the customer's "
                                   'account, created for a new phone; managers are notified, and the customer gets an SMS.',
@@ -120,6 +124,7 @@ BODY_EXAMPLES = {
     ('post', '/orders/{id}/reservation/'): {'status': 'canceled'},
     ('post', '/orders/{id}/pay/'): {'return_url': '{{origin}}/user/orders/'},
     ('patch', '/orders/{id}/'): {'comment': ''},
+    ('put', '/orders/{id}/delivery/'): {'delivery': 1},
     ('post', '/serials/'): {'number': '{{serialNumber}}'},
 }
 

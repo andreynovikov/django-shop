@@ -17,6 +17,7 @@ from reviews.signals import review_was_posted
 
 from shop.models import Advert, Category, Currency, Manufacturer, News, Order, OrderItem, Product, ProductPrice, \
     ProductRelation, ProductSet, SalesAction, ServiceCenter, StaffNotification, Store
+from shop.checkout import MANAGER_MAIL_DELAY
 from shop.models.integration import manager_phones
 from shop.revalidation import CATEGORY_TREE_FIELDS, category_listing_tags, category_sites, revalidate, \
     revalidate_product_pages, revalidate_products, revalidate_stock
@@ -61,21 +62,16 @@ def order_saved(sender, **kwargs):
 
         # a new order, or a reservation, which a store assistant makes in that status (OrderViewSet.reserve())
         if order.status == Order.STATUS_NEW or (kwargs.get('created') and order.status == Order.STATUS_RESERVED):
-            if order.status == Order.STATUS_RESERVED:
-                event = StaffNotification.RESERVATION
-            elif order.delivery == Order.DELIVERY_EXPRESS:
-                event = StaffNotification.EXPRESS
-            else:
-                event = StaffNotification.ORDER
-            channels = StaffNotification.channels(event)
+            channels = StaffNotification.channels(StaffNotification.order_event(order))
 
             if StaffNotification.SMS in channels:
                 for phone in manager_phones(order.site, order.integration):
                     notify_manager_sms.apply_async_on_commit((order.id, phone))
 
             if StaffNotification.MAIL in channels:
-                """ wait 5 minutes to let user supply comments and other stuff """
-                notify_manager.apply_async_on_commit((order.id,), countdown=300)
+                # The mail waits for the buyer's details, unless completing the checkout sends it (shop/checkout.py)
+                delay = MANAGER_MAIL_DELAY.total_seconds()
+                notify_manager.apply_async_on_commit((order.id,), {'checkout_delay': delay}, countdown=delay)
             if StaffNotification.TELEGRAM in channels:
                 # The post has none of the customer's details, only the total, which is set by now
                 notify_manager_telegram.apply_async_on_commit((order.id,))

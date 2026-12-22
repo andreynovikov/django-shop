@@ -106,3 +106,14 @@ class EmailLinkUserThrottle(SimpleRateThrottle):
 class EmailLinkIpThrottle(IpRateThrottle):
     """ Accounts created at checkout need no SMS, so links are limited per client as well """
     scope = 'email_link_ip'
+
+
+class CheckoutUserThrottle(SimpleRateThrottle):
+    """
+    The checkout steps of an order, per buyer (sewingworld/api/checkout.py): CDEK's cities, points and the chosen
+    point are asked of CDEK, so a buyer can't make the shop ask CDEK without end
+    """
+    scope = 'checkout'
+
+    def get_cache_key(self, request, view):
+        return self.cache_format % {'scope': self.scope, 'ident': request.user.pk}

@@ -149,6 +149,25 @@
         "title": "ErrorDto",
         "type": "object"
       },
+      "ErrorDto1": {
+        "nullable": false,
+        "properties": {
+          "code": {
+            "nullable": false,
+            "type": "string"
+          },
+          "message": {
+            "nullable": false,
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ErrorDto",
+        "type": "object"
+      },
       "ErrorDto2": {
         "properties": {
           "additional_code": {},
@@ -244,6 +263,252 @@
           "payment",
           "ware_key",
           "weight"
+        ]
+      },
+      "OfficeCellDimensionsDto": {
+        "properties": {
+          "depth": {
+            "format": "int32"
+          },
+          "height": {
+            "format": "int32"
+          },
+          "width": {
+            "format": "int32"
+          }
+        },
+        "required": [
+          "depth",
+          "height",
+          "width"
+        ]
+      },
+      "OfficeDto": {
+        "properties": {
+          "address_comment": {
+            "maxLength": 255
+          },
+          "allowed_cod": {},
+          "code": {
+            "maxLength": 255
+          },
+          "dimensions": {
+            "items": {
+              "$ref": "#/components/schemas/OfficeCellDimensionsDto"
+            }
+          },
+          "distance": {
+            "format": "int32"
+          },
+          "email": {
+            "maxLength": 255
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/ErrorDto2"
+            }
+          },
+          "fulfillment": {},
+          "have_cash": {},
+          "have_cashless": {},
+          "have_fast_payment_system": {},
+          "height_max": {
+            "format": "int32"
+          },
+          "is_dressing_room": {},
+          "is_handout": {},
+          "is_ltl": {},
+          "is_marketplace": {},
+          "is_reception": {},
+          "length_max": {
+            "format": "int32"
+          },
+          "location": {
+            "$ref": "#/components/schemas/OfficeLocationDto"
+          },
+          "ltl_acceptance_partners": {},
+          "ltl_issuance_partners": {},
+          "name": {
+            "maxLength": 255
+          },
+          "nearest_metro_station": {
+            "maxLength": 255
+          },
+          "nearest_station": {
+            "maxLength": 255
+          },
+          "note": {
+            "maxLength": 255
+          },
+          "office_image_list": {
+            "items": {
+              "$ref": "#/components/schemas/OfficeImageDto"
+            }
+          },
+          "owner_code": {
+            "maxLength": 255
+          },
+          "phones": {
+            "items": {
+              "$ref": "#/components/schemas/PhoneDto"
+            }
+          },
+          "site": {
+            "maxLength": 255
+          },
+          "status": {
+            "enum": [
+              "ACTIVE",
+              "CLOSED"
+            ]
+          },
+          "take_only": {},
+          "type": {},
+          "uuid": {
+            "maxLength": 255
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/WarningDto"
+            }
+          },
+          "weight_max": {
+            "format": "float"
+          },
+          "weight_min": {
+            "format": "float"
+          },
+          "width_max": {
+            "format": "int32"
+          },
+          "work_time": {
+            "maxLength": 255
+          },
+          "work_time_exception_list": {
+            "items": {
+              "$ref": "#/components/schemas/OfficeWorkTimeExceptionDto"
+            }
+          },
+          "work_time_list": {
+            "items": {
+              "$ref": "#/components/schemas/OfficeWorkTimeDto"
+            }
+          }
+        },
+        "required": [
+          "allowed_cod",
+          "code",
+          "have_cash",
+          "have_cashless",
+          "have_fast_payment_system",
+          "is_dressing_room",
+          "is_handout",
+          "is_reception",
+          "location",
+          "owner_code",
+          "phones",
+          "status",
+          "take_only",
+          "type",
+          "uuid",
+          "work_time",
+          "work_time_list"
+        ]
+      },
+      "OfficeImageDto": {
+        "properties": {
+          "number": {
+            "format": "int32"
+          },
+          "url": {
+            "maxLength": 255
+          }
+        },
+        "required": [
+          "url"
+        ]
+      },
+      "OfficeLocationDto": {
+        "properties": {
+          "address": {
+            "maxLength": 255
+          },
+          "address_full": {
+            "maxLength": 255
+          },
+          "city": {
+            "maxLength": 255
+          },
+          "city_code": {
+            "format": "int32"
+          },
+          "city_uuid": {
+            "format": "uuid"
+          },
+          "country_code": {
+            "maxLength": 2
+          },
+          "fias_guid": {
+            "format": "uuid"
+          },
+          "latitude": {
+            "format": "double"
+          },
+          "longitude": {
+            "format": "double"
+          },
+          "postal_code": {
+            "maxLength": 255
+          },
+          "region": {
+            "maxLength": 255
+          },
+          "region_code": {
+            "format": "int32"
+          }
+        },
+        "required": [
+          "address",
+          "address_full",
+          "city",
+          "city_code",
+          "country_code",
+          "latitude",
+          "longitude",
+          "region",
+          "region_code"
+        ]
+      },
+      "OfficeWorkTimeDto": {
+        "properties": {
+          "day": {
+            "format": "int32"
+          },
+          "time": {
+            "maxLength": 255
+          }
+        },
+        "required": [
+          "day",
+          "time"
+        ]
+      },
+      "OfficeWorkTimeExceptionDto": {
+        "properties": {
+          "date_end": {
+            "format": "date"
+          },
+          "date_start": {
+            "format": "date"
+          },
+          "is_working": {},
+          "time_end": {},
+          "time_start": {}
+        },
+        "required": [
+          "date_end",
+          "date_start",
+          "is_working"
         ]
       },
       "OrderDelayReason": {
@@ -940,6 +1205,19 @@
           "name"
         ]
       },
+      "SimplifiedResponseDto": {
+        "nullable": false,
+        "properties": {
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/ErrorDto1"
+            },
+            "nullable": false,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
       "SimplifiedResponseDto1": {
         "properties": {
           "errors": {
@@ -953,6 +1231,125 @@
             }
           }
         }
+      },
+      "SuggestCityResponseDto": {
+        "nullable": false,
+        "properties": {
+          "city_uuid": {
+            "format": "uuid",
+            "maxLength": 255,
+            "nullable": false,
+            "type": "string"
+          },
+          "code": {
+            "format": "int32",
+            "nullable": false,
+            "type": "integer"
+          },
+          "country_code": {
+            "maxLength": 255,
+            "nullable": false,
+            "type": "string"
+          },
+          "full_name": {
+            "maxLength": 255,
+            "nullable": false,
+            "type": "string"
+          }
+        },
+        "required": [
+          "city_uuid",
+          "code",
+          "country_code",
+          "full_name"
+        ],
+        "type": "object"
+      },
+      "V2LocationCityDto": {
+        "nullable": false,
+        "properties": {
+          "city": {
+            "maxLength": 255,
+            "nullable": false,
+            "type": "string"
+          },
+          "city_uuid": {
+            "format": "uuid",
+            "nullable": false,
+            "type": "string"
+          },
+          "code": {
+            "format": "int32",
+            "nullable": false,
+            "type": "integer"
+          },
+          "country": {
+            "maxLength": 255,
+            "nullable": false,
+            "type": "string"
+          },
+          "country_code": {
+            "maxLength": 2,
+            "nullable": false,
+            "type": "string"
+          },
+          "fias_guid": {
+            "format": "uuid",
+            "nullable": false,
+            "type": "string"
+          },
+          "fias_region_guid": {
+            "deprecated": true,
+            "format": "uuid",
+            "nullable": false,
+            "type": "string"
+          },
+          "latitude": {
+            "format": "double",
+            "nullable": false,
+            "type": "number"
+          },
+          "longitude": {
+            "format": "double",
+            "nullable": false,
+            "type": "number"
+          },
+          "payment_limit": {
+            "format": "double",
+            "nullable": false,
+            "type": "number"
+          },
+          "region": {
+            "maxLength": 255,
+            "nullable": false,
+            "type": "string"
+          },
+          "region_code": {
+            "format": "int32",
+            "nullable": false,
+            "type": "integer"
+          },
+          "sub_region": {
+            "maxLength": 255,
+            "nullable": false,
+            "type": "string"
+          },
+          "time_zone": {
+            "maxLength": 255,
+            "nullable": false,
+            "type": "string"
+          }
+        },
+        "required": [
+          "city",
+          "city_uuid",
+          "code",
+          "country",
+          "country_code",
+          "payment_limit",
+          "region"
+        ],
+        "type": "object"
       },
       "WarningDto": {
         "properties": {
@@ -1021,6 +1418,617 @@
   },
   "openapi": "3.0.1",
   "paths": {
+    "/v2/deliverypoints": {
+      "get": {
+        "operationId": "search",
+        "parameters": [
+          {
+            "explode": true,
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "maxLength": 255
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "type",
+            "required": false,
+            "schema": {
+              "enum": [
+                "POSTAMAT",
+                "PVZ",
+                "ALL"
+              ]
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "postal_code",
+            "required": false,
+            "schema": {
+              "maxLength": 255
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "city_code",
+            "required": false,
+            "schema": {
+              "format": "int32"
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "country_code",
+            "required": false,
+            "schema": {
+              "maxLength": 2,
+              "minLength": 2
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "region_code",
+            "required": false,
+            "schema": {
+              "format": "int32"
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "have_cashless",
+            "required": false,
+            "schema": {
+              "enum": [
+                true,
+                false
+              ]
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "have_cash",
+            "required": false,
+            "schema": {
+              "enum": [
+                true,
+                false
+              ]
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "allowed_cod",
+            "required": false,
+            "schema": {
+              "enum": [
+                true,
+                false
+              ]
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "is_dressing_room",
+            "required": false,
+            "schema": {
+              "enum": [
+                true,
+                false
+              ]
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "weight_max",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "weight_min",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "length",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "width",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "height",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "lang",
+            "required": false,
+            "schema": {
+              "default": "rus"
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "take_only",
+            "required": false,
+            "schema": {
+              "enum": [
+                true,
+                false
+              ]
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "is_handout",
+            "required": false,
+            "schema": {
+              "enum": [
+                true,
+                false
+              ]
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "is_reception",
+            "required": false,
+            "schema": {
+              "enum": [
+                true,
+                false
+              ]
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "is_marketplace",
+            "required": false,
+            "schema": {
+              "enum": [
+                true,
+                false
+              ]
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "is_ltl",
+            "required": false,
+            "schema": {
+              "enum": [
+                true,
+                false
+              ]
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "ltl_acceptance_partners",
+            "required": false,
+            "schema": {
+              "enum": [
+                true,
+                false
+              ]
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "ltl_issuance_partners",
+            "required": false,
+            "schema": {
+              "enum": [
+                true,
+                false
+              ]
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "fulfillment",
+            "required": false,
+            "schema": {
+              "enum": [
+                true,
+                false
+              ]
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "fias_guid",
+            "required": false,
+            "schema": {
+              "format": "uuid"
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "size",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/OfficeDto"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "headers": {
+              "X-Current-Page": {
+                "explode": false,
+                "schema": {},
+                "style": "simple"
+              },
+              "X-Total-Elements": {
+                "explode": false,
+                "schema": {},
+                "style": "simple"
+              },
+              "X-Total-Pages": {
+                "explode": false,
+                "schema": {},
+                "style": "simple"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimplifiedResponseDto1"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "delivery_point"
+        ]
+      }
+    },
+    "/v2/location/cities": {
+      "get": {
+        "operationId": "cities",
+        "parameters": [
+          {
+            "explode": true,
+            "in": "query",
+            "name": "country_codes",
+            "required": false,
+            "schema": {
+              "nullable": false,
+              "type": "string"
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "region_code",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "nullable": false,
+              "type": "integer"
+            },
+            "style": "form"
+          },
+          {
+            "deprecated": true,
+            "explode": true,
+            "in": "query",
+            "name": "fias_region_guid",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "nullable": false,
+              "type": "string"
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "kladr_code",
+            "required": false,
+            "schema": {
+              "nullable": false,
+              "type": "string"
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "fias_guid",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "nullable": false,
+              "type": "string"
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "postal_code",
+            "required": false,
+            "schema": {
+              "nullable": false,
+              "type": "string"
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "nullable": false,
+              "type": "integer"
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "city",
+            "required": false,
+            "schema": {
+              "nullable": false,
+              "type": "string"
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "payment_limit",
+            "required": false,
+            "schema": {
+              "format": "double",
+              "nullable": false,
+              "type": "number"
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "size",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "nullable": false,
+              "type": "integer"
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "nullable": false,
+              "type": "integer"
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "lang",
+            "required": false,
+            "schema": {
+              "nullable": false,
+              "type": "string"
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/V2LocationCityDto"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimplifiedResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "location"
+        ]
+      }
+    },
+    "/v2/location/suggest/cities": {
+      "get": {
+        "operationId": "suggestCities",
+        "parameters": [
+          {
+            "explode": true,
+            "in": "query",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "nullable": false,
+              "type": "string"
+            },
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "country_code",
+            "required": false,
+            "schema": {
+              "nullable": false,
+              "type": "string"
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SuggestCityResponseDto"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimplifiedResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "location"
+        ]
+      }
+    },
     "/v2/oauth/token": {
       "post": {
         "operationId": "getOAuthToken",
