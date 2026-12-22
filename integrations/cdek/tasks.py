@@ -3,6 +3,7 @@ The CDEK tasks, see the package's description. They run on the integrations queu
 exchange in the health of shop/health.py, and retry what the network or CDEK may mend.
 """
 import logging
+import re
 from datetime import timedelta
 from urllib.parse import urlencode
 from uuid import UUID
@@ -33,6 +34,8 @@ KEYS_REFUSED = (401, 403)
 # How long a registered shipment is polled at most, so that one CDEK never finishes doesn't stay polled; CDEK keeps
 # its orders for a year
 POLLED_FOR = timedelta(days=120)
+# CDEK's order numbers are digits, an int64 in its API; ours have 10 or 11
+CDEK_NUMBER = re.compile(r'[0-9]{1,18}')
 
 
 def parse_uuid(value):
@@ -221,14 +224,28 @@ def cancel_stale(order, number='', account=None):
     return stale.update(state=Shipment.STATE_CANCELLED) > 0
 
 
+def not_found(order_id, number, account, text):
+    """
+    The end of an attachment whose number has no CDEK order: the shipment attached before stops moving the order, and
+    the order gets the alert
+    """
+    with transaction.atomic():
+        order = locked_order(order_id, number, account)
+        if order is None:
+            return None
+        cancel_stale(order, number, account)  # its number or seller is gone
+        alert(order, text)
+    return 'not found'
+
+
 @shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, retry_backoff=30, retry_backoff_max=600, max_retries=6)
 def attach_shipment(self, order_id):
     """
     Attaches the CDEK order whose number staff typed into the tracking code of an order of delivery "СДЭК", through
     the account of the order's seller, unless it is attached already: the shipment attached before, of another number
-    or seller, is cancelled, and the new one's statuses move the order on. A number that CDEK doesn't know, or that
-    another order has, raises an alert. An order without such a number, or whose seller has no account, is no longer
-    tracked.
+    or seller, is cancelled, and the new one's statuses move the order on. A number that isn't one of CDEK's, that CDEK
+    doesn't know or that another order has raises an alert, while CDEK's other refusals, such as of the account's keys,
+    are the exchange's failure. An order without such a number, or whose seller has no account, is no longer tracked.
     """
     order = Order.objects.select_related('seller__cdek_account').filter(pk=order_id).first()
     if order is None:
@@ -244,22 +261,18 @@ def attach_shipment(self, order_id):
             return 'detached' if order is not None and cancel_stale(order) else None
     if current is not None and (current.cdek_number, current.account_id) == (number, account.pk):
         return 'attached'
+    if not CDEK_NUMBER.fullmatch(number):
+        return not_found(order_id, number, account, f'СДЭК: {number} не номер заказа СДЭК')
 
     with monitor(None, self.name):
         try:
             entity = entity_of(request(account, 'GET', '/v2/orders', query={'cdek_number': number}))
         except CdekError as error:
-            # a number CDEK doesn't know, or no number at all, is the order's problem, not the exchange's
-            if not error.not_found and error.status != 400:
+            if not error.not_found:
                 raise
+            # a number CDEK doesn't know is the order's problem, not the exchange's
             logger.info('CDEK has no order %s of order %s: %s', number, order.pk, error)
-            with transaction.atomic():
-                order = locked_order(order_id, number, account)
-                if order is None:
-                    return None
-                cancel_stale(order, number, account)  # its number or seller is gone
-                alert(order, f'СДЭК: заказ {number} не найден')
-            return 'not found'
+            return not_found(order_id, number, account, f'СДЭК: заказ {number} не найден')
     uuid = parse_uuid(entity['uuid'])
 
     with transaction.atomic():

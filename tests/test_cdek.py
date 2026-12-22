@@ -490,6 +490,36 @@ class AttachTests(CdekTestCase):
             tasks.attach_shipment.run(order.pk)
         self.alert_order.delay_on_commit.assert_called_once()
 
+    def test_a_number_that_is_not_cdeks_raises_an_alert_without_asking_cdek(self):
+        for number in ('RU123456789CN', '1' * 19):
+            with self.subTest(number=number):
+                order = self.order(delivery_tracking_number=number)
+                before = self.shipment(order, uuid=uuid4())
+                self.assertEqual(tasks.attach_shipment.run(order.pk), 'not found')
+                self.alert_order.delay_on_commit.assert_called_once_with(order.pk, number, f'СДЭК: {number} не номер заказа СДЭК')
+                self.alert_order.reset_mock()
+                before.refresh_from_db()
+                self.assertEqual(before.state, Shipment.STATE_CANCELLED)
+
+    def test_cdeks_other_refusals_are_the_exchanges_failure(self):
+        order = self.order()
+        before = self.shipment(order, cdek_number='1106000009')
+        self.expect_token(status=400)  # refused keys, as CDEK's description has it
+        with self.assertRaises(client.CdekError) as raised, self.assertLogs('cdek', 'WARNING'):
+            tasks.attach_shipment.run(order.pk)
+        self.assertEqual(raised.exception.status, 400)
+
+        self.expect_token()
+        self.cdek.expect(SPEC, ORDERS, 'GET', refusal('v2_internal_error', 'Ошибка'), query={'cdek_number': [NUMBER]}, status=400)
+        with self.assertRaises(client.CdekError), self.assertLogs('cdek', 'WARNING'):
+            tasks.attach_shipment.run(order.pk)
+
+        check = HealthCheck.objects.get(integration=None, operation='integrations.cdek.tasks.attach_shipment')
+        self.assertEqual(check.failures, 2)
+        self.alert_order.delay_on_commit.assert_not_called()
+        before.refresh_from_db()
+        self.assertEqual(before.state, Shipment.STATE_REGISTERED)
+
     def test_a_seller_given_an_account_meanwhile_keeps_the_shipment_attached_through_it(self):
         seller = Contractor.objects.create(code='other', name='ООО Без договора', is_seller=True)
         order = self.order(seller=seller)
@@ -770,6 +800,15 @@ class AdminTests(CdekTestCase):
 
         Shipment.objects.filter(pk=shipment.pk).update(state=Shipment.STATE_FAILED)
         self.assertEqual(self.admin.cdek_status(order), '<span class="sw-c" style="--c: red">ошибка</span>')
+
+    def test_only_a_sellers_page_has_its_cdek_account(self):
+        contractors = admin_site._registry[Contractor]
+        request = RequestFactory().get('/')
+        request.user = self.staff
+        buyer = Contractor.objects.create(code='buyer', name='ООО Покупатель', is_seller=False)
+        self.assertEqual([inline.model for inline in contractors.get_inline_instances(request, self.seller)], [CdekAccount])
+        self.assertEqual(contractors.get_inline_instances(request, buyer), [])
+        self.assertEqual(contractors.get_inline_instances(request, None), [])
 
 
 class ScheduleMigrationTests(TestCase):

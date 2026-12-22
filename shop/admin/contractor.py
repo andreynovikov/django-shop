@@ -15,10 +15,13 @@ class CdekAccountInline(admin.StackedInline):
 @admin.register(Contractor)
 class ContractorAdmin(admin.ModelAdmin):
     list_display = ['code', 'name', 'inn', 'is_seller', 'tax_system', 'yookassa_id', 'modulkassa_login']
-    inlines = [CdekAccountInline]
     list_display_links = ['name']
     search_fields = ['name']
     ordering = ['code']
+
+    def get_inlines(self, request, obj):
+        # only a seller ships orders, and so has a CDEK account
+        return [CdekAccountInline] if obj is not None and obj.is_seller else []
 
 
 @admin.register(PosTerminal)
