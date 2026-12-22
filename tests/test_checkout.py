@@ -36,7 +36,8 @@ PHONE = '+79161234567'
 KALUGA = 438
 
 
-def office(code='KLG1', kind='PVZ', status='ACTIVE', city_code=KALUGA, city='Калуга', address='ул. Глаголева, 2А', is_handout=True):
+def office(code='KLG1', kind='PVZ', status='ACTIVE', city_code=KALUGA, city='Калуга', address='ул. Глаголева, 2А', is_handout=True,
+           country='RU'):
     """ CDEK's point, as GET /v2/deliverypoints lists it """
     return {
         'code': code, 'uuid': str(uuid4()), 'name': f'Пункт {code}', 'type': kind, 'status': status, 'owner_code': 'cdek',
@@ -45,9 +46,9 @@ def office(code='KLG1', kind='PVZ', status='ACTIVE', city_code=KALUGA, city='К�
         'work_time': 'Пн-Пт 10:00-20:00', 'work_time_list': [{'day': 1, 'time': '10:00/20:00'}],
         'address_comment': 'Вход со двора',
         'location': {
-            'country_code': 'RU', 'region_code': 40, 'region': 'Калужская обл.', 'city_code': city_code, 'city': city,
+            'country_code': country, 'region_code': 40, 'region': 'Калужская обл.', 'city_code': city_code, 'city': city,
             'postal_code': '248000', 'latitude': 54.51, 'longitude': 36.26, 'address': address,
-            'address_full': f'248000, Россия, {city}, {address}',
+            'address_full': f'248000, Россия, {city}, {address}'[:255],
         },
     }
 
@@ -104,13 +105,13 @@ class Checkout:
 
     def expect_point(self, code, *points, status=200):
         self.cdek.expect(SPEC, '/v2/deliverypoints', 'GET', list(points) if status == 200 else b'Bad gateway',
-                         query={'code': [code]}, status=status)
+                         query={'code': [code], 'country_code': ['RU']}, status=status)
 
-    def expect_city(self, code, *cities):
+    def expect_city(self, code, *cities, country='RU'):
         self.cdek.expect(SPEC, '/v2/location/cities', 'GET', [
-            {'code': code, 'city': city, 'city_uuid': str(uuid4()), 'country': 'Россия', 'country_code': 'RU',
+            {'code': code, 'city': city, 'city_uuid': str(uuid4()), 'country': 'Россия', 'country_code': country,
              'region': 'Калужская обл.', 'payment_limit': -1} for city in cities
-        ], query={'code': [str(code)]})
+        ], query={'code': [str(code)], 'country_codes': ['RU']})
 
     def choose(self, order, **choice):
         return self.client.put(f'/api/v0/orders/{order.pk}/delivery/', choice, format='json')
@@ -264,6 +265,18 @@ class ChoiceTests(Base):
                          (self.account, Shipment.ORIGIN_BUYER, Shipment.STATE_DRAFT, Shipment.MODE_OFFICE, 'KLG1', KALUGA))
         self.cdek.assert_consumed()
 
+    def test_cdek_point_with_a_long_address(self):
+        order = self.order()
+        self.expect_token()
+        address = ('ул. ' + 'Очень длинная ' * 18)[:250]  # CDEK allows 255; with the city it is longer than a shipment keeps
+        self.expect_point('KLG1', office(address=address))
+        response = self.choose(order, delivery=Order.DELIVERY_CDEK, mode='office', city_code=KALUGA, point_code='KLG1')
+        self.assertEqual(response.status_code, 200, response.content)
+        shipment = order.shipments.get()
+        self.assertEqual(shipment.point_address, f'Калуга, {address}'[:255])
+        order.refresh_from_db()
+        self.assertEqual(order.delivery_info, f'СДЭК, пункт выдачи KLG1: Калуга, {address}')
+
     def test_cdek_parcel_locker(self):
         order = self.order()
         self.expect_token()
@@ -277,7 +290,7 @@ class ChoiceTests(Base):
         order = self.order()
         self.expect_token()
         for code, points in (('KLG1', [office(status='CLOSED')]), ('KLG1', [office(is_handout=False)]), ('KLG5', [office('KLG5', kind='POSTAMAT')]),
-                             ('KLG9', [])):
+                             ('KLG9', []), ('ALA1', [office('ALA1', country='KZ')])):
             with self.subTest(code, points=points):
                 self.expect_point(code, *points)
                 response = self.choose(order, delivery=Order.DELIVERY_CDEK, mode='office', city_code=KALUGA, point_code=code)
@@ -297,9 +310,11 @@ class ChoiceTests(Base):
         shipment = order.shipments.get()
         self.assertEqual((shipment.mode, shipment.point_code, shipment.point_address, shipment.city), (Shipment.MODE_DOOR, '', '', 'Калуга'))
 
-        self.expect_city(4242)
-        response = self.choose(order, delivery=Order.DELIVERY_CDEK, mode='door', city_code=4242)
-        self.assertEqual((response.status_code, response.json()), (400, {'city_code': [CITY_UNKNOWN]}))
+        for cities, country in (((), 'RU'), (('Алматы',), 'KZ')):
+            with self.subTest(cities, country=country):
+                self.expect_city(4242, *cities, country=country)
+                response = self.choose(order, delivery=Order.DELIVERY_CDEK, mode='door', city_code=4242)
+                self.assertEqual((response.status_code, response.json()), (400, {'city_code': [CITY_UNKNOWN]}))
 
     def test_cdek_choice_is_whole(self):
         order = self.order()
@@ -382,7 +397,8 @@ class CdekSearchTests(Base):
         self.expect_token()
         self.cdek.expect(SPEC, '/v2/deliverypoints', 'GET', [
             office(), office('KLG2', status='CLOSED'), office('KLG3', is_handout=False), office('KLG4', kind='POSTAMAT'),
-            office('MSK1', city_code=44, city='Москва'),
+            office('MSK1', city_code=44, city='Москва'), office('ALA1', country='KZ'),
+            office('K' * 51),  # a code longer than a shipment keeps
         ], query={'city_code': [str(KALUGA)], 'type': ['PVZ'], 'is_handout': ['true'], 'country_code': ['RU']})
         for _ in range(2):  # the second from the cache
             response = self.client.get(f'/api/v0/orders/{order.pk}/delivery/cdek/points/', {'city': KALUGA, 'mode': 'office'})
@@ -444,6 +460,13 @@ class CompletionTests(Base):
 
     def test_site_without_options(self):
         DeliveryOption.objects.all().delete()
+        self.assertEqual(self.complete(self.order()).status_code, 200)
+
+    def test_options_the_order_is_not_offered(self):
+        # pickup without a store with a warehouse, CDEK without the seller's account: the buyer has nothing to choose
+        DeliveryOption.objects.exclude(delivery__in=(Order.DELIVERY_SELF, Order.DELIVERY_CDEK)).delete()
+        Store.objects.update(supplier=None)
+        CdekAccount.objects.update(enabled=False)
         self.assertEqual(self.complete(self.order()).status_code, 200)
 
     def test_completed_once(self):

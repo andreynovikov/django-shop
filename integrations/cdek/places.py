@@ -19,6 +19,8 @@ COUNTRY = 'RU'  # the shops don't deliver abroad
 # CDEK's types of the points of each mode
 POINT_TYPES = {Shipment.MODE_OFFICE: 'PVZ', Shipment.MODE_POSTAMAT: 'POSTAMAT'}
 POINT_MODES = {kind: mode for mode, kind in POINT_TYPES.items()}
+# CDEK's point codes are short; one longer than a shipment keeps can't be chosen, a cut code would be another point's
+CODE_LENGTH = Shipment._meta.get_field('point_code').max_length
 
 
 def cache_key(account, *parts):
@@ -29,11 +31,6 @@ def cache_key(account, *parts):
 def listed(reply):
     """ The objects of a reply that lists them; CDEK answers a search that finds nothing with an empty list """
     return [item for item in reply if isinstance(item, dict)] if isinstance(reply, list) else []
-
-
-def short_city(name):
-    """ The name of a city without its district and region, which CDEK's full name adds after commas """
-    return name.split(',', 1)[0].strip()
 
 
 def cities(account, query):
@@ -52,22 +49,23 @@ def cities(account, query):
 
 
 def city(account, code):
-    """ The city of the code, {'code', 'name'} with its own name, or None when CDEK has none """
-    for found in listed(request(account, 'GET', '/v2/location/cities', query={'code': code})):
-        if found.get('code') == code and isinstance(found.get('city'), str):
+    """ The city of the code, {'code', 'name'} with its own name, or None when CDEK has none in Russia """
+    for found in listed(request(account, 'GET', '/v2/location/cities', query={'code': code, 'country_codes': COUNTRY})):
+        if found.get('code') == code and found.get('country_code') == COUNTRY and isinstance(found.get('city'), str):
             return {'code': code, 'name': found['city']}
     return None
 
 
 def described(point):
     """
-    The point as the checkout shows it, or None for one where buyers can't take parcels now: closed, of another type
-    or for handing parcels over only
+    The point as the checkout shows it, or None for one where buyers can't take parcels now (closed, of another type
+    or for handing parcels over only) or that is abroad
     """
     location = point.get('location')
     mode = POINT_MODES.get(point.get('type'))
     if (mode is None or point.get('status') != 'ACTIVE' or not point.get('is_handout') or not isinstance(location, dict)
-            or not isinstance(point.get('code'), str)):
+            or location.get('country_code') != COUNTRY or not isinstance(point.get('code'), str)
+            or not 0 < len(point['code']) <= CODE_LENGTH):
         return None
     return {
         'code': point['code'],
@@ -100,7 +98,7 @@ def points(account, city_code, mode):
 
 def point(account, code):
     """ The point of the code, read from CDEK, as described() gives it, or None """
-    for found in listed(request(account, 'GET', '/v2/deliverypoints', query={'code': code})):
+    for found in listed(request(account, 'GET', '/v2/deliverypoints', query={'code': code, 'country_code': COUNTRY})):
         if found.get('code') == code:
             return described(found)
     return None

@@ -107,6 +107,11 @@ def ask_cdek(call, *args):
         raise CdekUnavailable() from error
 
 
+def clipped(value, field):
+    """ The value as long as the shipment's field takes: CDEK allows longer names and addresses """
+    return value[:Shipment._meta.get_field(field).max_length]
+
+
 def cdek_destination(account, choice):
     """ The draft's destination and the order's delivery_info for the buyer's CDEK choice, as CDEK gives them """
     errors = {name: [CDEK_NEEDED] for name in ('mode', 'city_code') if not choice.get(name)}
@@ -121,14 +126,14 @@ def cdek_destination(account, choice):
         if city is None:
             raise ValidationError({'city_code': [CITY_UNKNOWN]})
         destination = {'mode': Shipment.MODE_DOOR, 'point_code': '', 'point_address': '', 'city_code': city['code'],
-                       'city': city['name']}
+                       'city': clipped(city['name'], 'city')}
         return destination, f'СДЭК до двери, {city["name"]}'
     point = ask_cdek(places.point, account, choice['point_code'])
     if point is None or point['mode'] != choice['mode']:
         raise ValidationError({'point_code': [POINT_GONE]})
     address = ', '.join(filter(None, (point['city'], point['address'])))
-    destination = {'mode': point['mode'], 'point_code': point['code'], 'point_address': address,
-                   'city_code': point['city_code'], 'city': point['city']}
+    destination = {'mode': point['mode'], 'point_code': point['code'], 'point_address': clipped(address, 'point_address'),
+                   'city_code': point['city_code'], 'city': clipped(point['city'], 'city')}
     return destination, f'СДЭК, {POINT_KINDS[point["mode"]]} {point["code"]}: {address}'
 
 
@@ -145,7 +150,7 @@ def missing_details(order):
     if not order.city.strip():
         errors['city'] = [CITY_NEEDED]
     shipment = active_shipment(order) if order.delivery == Order.DELIVERY_CDEK else None
-    if order.delivery == Order.DELIVERY_UNKNOWN and DeliveryOption.objects.filter(site=order.site, enabled=True).exists():
+    if order.delivery == Order.DELIVERY_UNKNOWN and offered(order)[0]:
         errors['delivery'] = [DELIVERY_NEEDED]
     elif order.delivery == Order.DELIVERY_CDEK and shipment is None:
         errors['delivery'] = [CDEK_NEEDED]
