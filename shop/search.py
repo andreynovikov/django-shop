@@ -212,7 +212,8 @@ class Search:
                 return
             known = self.known(segments)
         self.partial = True
-        if not any(self.find(known, at_least) for at_least in range(len(known), 0, -1)):
+        most = len(known) - (len(known) == len(segments))  # no product has all the segments
+        if not any(self.find(known, at_least) for at_least in range(most, 0, -1)):
             self.partial = False
             self.correction = None
 
@@ -228,8 +229,11 @@ class Search:
         self.thing = sorted({stem for segment in segments if segment.names_thing for stems in segment.alternatives for stem in stems})
         return True
 
+    def is_known(self, segment):
+        return self.products.filter(fts_vector=ParsedQuery(segment.tsquery)).exists()
+
     def known(self, segments):
-        return [segment for segment in segments if self.products.filter(fts_vector=ParsedQuery(segment.tsquery)).exists()]
+        return list(filter(self.is_known, segments))
 
     def other_layout(self, text):
         """ The query typed without switching the keyboard: when all its words make sense in the other layout, else None """
@@ -240,7 +244,7 @@ class Search:
                 continue
             words = split_words(typed)[:MAX_WORDS]
             segments = segments_of(words)
-            if segments and len(self.known(segments)) == len(segments):
+            if segments and all(map(self.is_known, segments)):
                 self.correction = ' '.join(words)
                 return words, segments
         return None

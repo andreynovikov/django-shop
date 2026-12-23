@@ -1,6 +1,5 @@
 from django.contrib.postgres.fields import ArrayField
 from django.contrib.postgres.indexes import GinIndex
-from django.core.cache import cache
 from django.db import models
 
 from .product import Product
@@ -38,7 +37,7 @@ class SearchSynonym(models.Model):
     Other words to look for when a customer searches for these: Postgres keeps its synonym dictionaries in files of the
     server, out of reach on a hosted database. One way only: 'машинка' finds what 'машина' does, not the other way round.
     """
-    CACHE_KEY = 'search:synonyms'
+    CACHE_KEY = 'search:synonyms'  # dropped by a receiver in shop/signals.py
 
     words = models.CharField('что ищут', max_length=255, unique=True, help_text='Слова или фразы через запятую, '
                              'первым правильное написание: джаноме, жаноме')
@@ -51,15 +50,6 @@ class SearchSynonym(models.Model):
 
     def __str__(self):
         return f'{self.words} → {self.meanings}'
-
-    def save(self, *args, **kwargs):
-        super().save(*args, **kwargs)
-        cache.delete(self.CACHE_KEY)
-
-    def delete(self, *args, **kwargs):
-        result = super().delete(*args, **kwargs)
-        cache.delete(self.CACHE_KEY)
-        return result
 
 
 class SearchWord(models.Model):

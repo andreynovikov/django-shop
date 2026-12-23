@@ -152,12 +152,14 @@ class SearchTests(Base):
 
     def test_synonym_of_staff_works_at_once(self):
         self.assertEqual(self.ids('бобина'), [])
-        synonym = SearchSynonym.objects.create(words='бобина, катушка для нижней нитки', meanings='шпулька')
+        with self.captureOnCommitCallbacks(execute=True):
+            SearchSynonym.objects.create(words='бобина, катушка для нижней нитки', meanings='шпулька')
         self.assertEqual(self.ids('бобина'), [7])
         self.assertEqual(self.ids('катушка для нижней нитки janome'), [7])
         self.assertNotIn(7, self.ids('катушка'))  # a word of the phrase alone is not the phrase
         self.assertEqual(self.ids('шпулька'), [7])
-        synonym.delete()
+        with self.captureOnCommitCallbacks(execute=True):
+            SearchSynonym.objects.filter(words__startswith='бобина').delete()  # as the action of the admin's list does
         self.assertEqual(self.ids('бобина'), [])
 
     def test_corrects_typing_errors(self):
