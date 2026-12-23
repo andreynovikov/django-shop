@@ -217,6 +217,15 @@ class SearchTests(Base):
                 self.assertEqual(sorted(product['id'] for product in data['results']), ids)
                 self.assertIs(data['partial'], True)
 
+    def test_closest_have_the_whole_name_if_any_do(self):
+        """ Not the threads for a machine beside the machines, when none of them is for leather """
+        add_product(10, title='Нитки швейные', enabled=True, sites=[self.site], descr='Для любой машины')
+        search.update_index([10])
+        data = self.get('швейная машина для кожи brother')
+        self.assertIn(1, [product['id'] for product in data['results']])
+        self.assertNotIn(10, [product['id'] for product in data['results']])
+        self.assertIs(data['partial'], True)
+
     def test_short_number_alone_is_not_close(self):
         self.assertEqual(self.ids('юки 1024'), [])
         self.assertEqual(self.ids('singer 1024'), [1])

@@ -281,26 +281,33 @@ class Search:
 
     def find(self, segments):
         """ Whether any products are just what the query says """
-        thing = [segment for segment in segments if segment.names_thing]
+        return self.find_named([segments], [segment for segment in segments if segment.names_thing])
+
+    def find_named(self, ways, thing):
+        """ Whether any products are the thing that each of the ways has: by all of its words, or else by one of them """
         # 'нитки полиэстер': the material is only described
-        return self.search([segments], ALL_NAMED) or len(thing) > 1 and self.search([segments], ONE_NAMED)
+        return self.search(ways, ALL_NAMED) or len(thing) > 1 and self.search(ways, ONE_NAMED)
 
     def find_closest(self, segments, known):
         """ Whether there are products that the query may mean, although none is just what it says """
         thing = [segment for segment in segments if segment.names_thing]
         others = [segment for segment in known if not segment.names_thing]
+        tried = len(known) == len(segments)  # all of them together, by find()
 
-        def some_of(segments):  # the most of them first
-            return (list(combinations(segments, number)) for number in range(len(segments), -1, -1))
+        def some_of(segments, but=0):
+            """ The ways to take some of the segments, all but so many at most, the most of them first """
+            return (list(combinations(segments, number)) for number in range(len(segments) - but, -1, -1))
 
         # the thing itself, for something else
-        return (bool(thing) and all(segment in known for segment in thing)
-                and any(self.search([[*thing, *some] for some in ways], ONE_NAMED) for ways in some_of(others))
-                # something of that name: a cord for 'атласный шнур'
-                or len(thing) > 1 and any(self.search([some for some in ways if any(segment.names_thing for segment in some)], ONE_NAMED)
-                                          for ways in some_of(known))
-                # what mentions the words, more than a color or a size of that number
-                or any(self.search([some for some in ways if not all(segment.is_short_number for segment in some)]) for ways in some_of(known)))
+        if thing and all(segment in known for segment in thing) and any(
+                self.find_named([[*thing, *some] for some in ways], thing) for ways in some_of(others, but=tried)):
+            return True
+        # something of that name: a cord for 'атласный шнур'
+        if len(thing) > 1 and any(self.search([some for some in ways if any(segment.names_thing for segment in some)], ONE_NAMED)
+                                  for ways in some_of(known, but=tried)):
+            return True
+        # what mentions the words, more than a color or a size of that number
+        return any(self.search([some for some in ways if not all(segment.is_short_number for segment in some)]) for ways in some_of(known))
 
     def search(self, ways, named=None):
         """
