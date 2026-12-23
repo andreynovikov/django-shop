@@ -45,6 +45,10 @@ OUT_OF_STOCK = 0.2
 # How close a word of the catalog must be to a mistyped one, and how long that one must be to be corrected
 CLOSE = 0.72
 MIN_CORRECTED = 4
+CORRECTIONS = 3  # the closest words tried
+# A word that the catalog has is right, though this storefront sells nothing by it, unless another is that many times
+# more common: titles have typing errors too
+MORE_COMMON = 10
 
 SYNONYMS_TIMEOUT = 600  # the admin that changes them drops them from the cache, this is for a cache that isn't shared
 INDEX_CHUNK = 1000  # products updated by one statement, which locks their rows until it is done
@@ -172,15 +176,15 @@ def segments_of(words):
     return segments
 
 
-def closest_word(word):
-    """ The word of the catalog that a mistyped one must be, or None """
+def closest_words(word):
+    """ The words of the catalog that a mistyped one may be, the closest first """
     if len(word) < MIN_CORRECTED or any(char.isdigit() for char in word):
-        return None
-    candidates = SearchWord.objects.filter(word__trigram_similar=word).annotate(
+        return []
+    products = SearchWord.objects.filter(word=word).values_list('products', flat=True).first() or 0
+    candidates = SearchWord.objects.filter(word__trigram_similar=word, products__gte=products * MORE_COMMON).exclude(word=word).annotate(
         similarity=TrigramSimilarity('word', word)).order_by('-similarity', '-products').values_list('word', 'products')[:20]
     close = [(difflib.SequenceMatcher(None, word, candidate).ratio(), products, candidate) for candidate, products in candidates]
-    ratio, _, candidate = max(close, default=(0, 0, None))
-    return candidate if ratio >= CLOSE else None
+    return [candidate for ratio, _, candidate in sorted(close, reverse=True) if ratio >= CLOSE][:CORRECTIONS]
 
 
 class Search:
@@ -250,11 +254,18 @@ class Search:
         return None
 
     def correct(self, words, segments, known):
-        """ The words with the unknown ones corrected, or None when there is nothing to correct """
+        """
+        The words with the unknown ones corrected, each to a word that finds products here, or None when there is nothing
+        to correct. Words with synonyms are right: somebody wrote them down.
+        """
         corrections = {}
         for segment in segments:
-            if segment not in known:
-                corrections.update({word: closest for word in segment.words if (closest := closest_word(word))})
+            if segment in known or len(segment.alternatives) > 1:
+                continue
+            for word in segment.words:
+                right = next((closest for closest in closest_words(word) if any(map(self.is_known, segments_of([closest])))), None)
+                if right is not None:
+                    corrections[word] = right
         if not corrections:
             return None
         words = [corrections.get(word, word) for word in words]

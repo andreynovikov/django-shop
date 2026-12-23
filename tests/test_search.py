@@ -224,6 +224,41 @@ class SearchTests(Base):
         self.assertEqual(self.ids('аверлок'), [30])
         self.assertEqual(self.ids('аверлок', show_on_sw='true'), [4])
 
+    def test_correction_is_a_word_of_the_storefront(self):
+        """ The words come from the whole catalog: neither the word itself nor one that finds nothing here will do """
+        for pk in range(40, 52):
+            add_product(pk, title=f'Аверлог {pk}', enabled=True)  # on no site
+        self.index()
+        for text in ('шпульки аверлог', 'шпульки аверлогг'):
+            with self.subTest(text):
+                data = self.get(text)
+                self.assertEqual([product['id'] for product in data['results']], [7])
+                self.assertNotIn('correction', data)
+                self.assertIs(data['partial'], True)
+
+    def test_right_words_are_not_corrected(self):
+        """ Words of products that this storefront doesn't sell, and those with synonyms """
+        add_product(60, title='Finger Protector', enabled=True, sites=[self.site])
+        for pk in range(61, 64):
+            add_product(pk, title=f'Linger {pk}', enabled=True)
+        self.index()
+        self.assertNotIn('correction', self.get('linger'))
+        SearchSynonym.objects.create(words='гингер', meanings='ginger')
+        cache.clear()
+        add_product(65, title='Гинген', enabled=True, sites=[self.site])
+        self.index()
+        self.assertNotIn('correction', self.get('гингер'))
+        self.assertEqual(self.get('гингенн')['correction'], 'гинген')
+
+    def test_rare_misspelling_of_a_common_word(self):
+        """ A title with a typing error doesn't make it a word """
+        add_product(30, title='Аверлок', enabled=True, show_on_sw=False, sites=[self.site])
+        for pk in range(31, 42):
+            add_product(pk, title=f'Нож для оверлока {pk}', enabled=True, whatisit='Оверлок', sites=[self.site])
+        self.index()
+        data = self.get('аверлок', show_on_sw='true')
+        self.assertEqual((data['correction'], data['count']), ('оверлок', 12))
+
     def test_facets_and_typeahead_of_a_corrected_query(self):
         data = self.get('жданоме')
         self.assertEqual(data['filters']['manufacturer']['choices'], [[self.janome.pk, 'Janome']])

@@ -32,7 +32,7 @@ from import_export import resources
 from import_export.admin import ImportExportMixin
 
 
-from shop.models import Category, Product, ProductImage, ProductPrice, ProductRelation, ProductSet, ProductKind, \
+from shop.models import Category, Product, ProductImage, ProductPrice, ProductRelation, ProductSearchData, ProductSet, ProductKind, \
     ProductReview, Stock, Integration, ProductIntegration, Order, ImportRun
 from shop.revalidation import product_tag, revalidate_products
 from shop.tasks.workflow import post_update_product
@@ -292,6 +292,11 @@ class ProductAdmin(ImportExportMixin, SortableAdminBase, admin.ModelAdmin, Dynam
     @admin.display(description='внешние интеграции')
     def integrations(self, obj):
         pass
+
+    # The form's field of this name, for those who only view products
+    @admin.display(description=ProductSearchData._meta.get_field('keywords').verbose_name)
+    def search_keywords(self, obj):
+        return ProductSearchData.objects.filter(product=obj.pk).values_list('keywords', flat=True).first()
 
     form = ProductAdminForm
     # change_list_template = 'admin/shop/product/change_list.html'

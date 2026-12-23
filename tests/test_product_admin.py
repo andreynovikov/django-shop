@@ -25,7 +25,7 @@ from django.utils import timezone
 
 from shop.admin.forms import ProductAdminForm
 from shop.models import Category, Currency, ImportRun, Integration, Order, OrderItem, Product, ProductImage, ProductIntegration, \
-    ProductRelation, ProductReview, ProductSet, ShopUser, Stock, Supplier
+    ProductRelation, ProductReview, ProductSearchData, ProductSet, ShopUser, Stock, Supplier
 from shop.tasks.workflow import post_update_product
 
 from .clients import add_storefront_key, count_queries
@@ -249,6 +249,29 @@ class ImportedPriceTests(AdminPageTests):
                                  '_mass_change': 'cur_price'}, instance=other)
         self.assertNotIn('cur_price', form.errors)
         self.assertEqual(form.cleaned_data['cur_price'], 1200)
+
+
+@override_settings(ROOT_URLCONF=__name__)
+class SearchKeywordsTests(AdminPageTests):
+    """ The words for the search, on the product's page but in a table of their own, see ProductSearchData """
+    def page(self, data=None, user=None):
+        return self.admin.change_view(self.request(data, user=user), str(self.product.pk))
+
+    def test_saved_with_the_product(self):
+        data = self.form_data(self.page(), 'product_form')
+        self.assertEqual(self.page({**data, '_continue': 'yes'}).status_code, 302)
+        self.assertFalse(ProductSearchData.objects.filter(keywords_locked=True).exists())  # not changed
+        self.assertEqual(self.page({**data, '_continue': 'yes', 'search_keywords': ['для кожи']}).status_code, 302)
+        self.assertEqual(ProductSearchData.objects.values_list('product', 'keywords', 'keywords_locked').get(), (1, 'для кожи', True))
+        self.assertEqual(self.form_data(self.page(), 'product_form')['search_keywords'], ['для кожи'])
+
+    def test_shown_to_those_who_only_view_products(self):
+        ProductSearchData.objects.create(product=self.product, keywords='для кожи')
+        manager = ShopUser.objects.create(phone='+79990000001', is_staff=True)
+        manager.user_permissions.add(Permission.objects.get(content_type__app_label='shop', codename='view_product'))
+        self.assertIn('для кожи', self.page(user=manager).render().content.decode())
+        ProductSearchData.objects.all().delete()
+        self.assertEqual(self.page(user=manager).render().status_code, 200)
 
 
 @override_settings(ROOT_URLCONF=__name__)
