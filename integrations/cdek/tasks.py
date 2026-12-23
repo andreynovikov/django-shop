@@ -25,7 +25,7 @@ from .client import CdekError, ShippingError, reply_errors, request, seller_acco
 from .registration import (
     ALERT, UNPAID, active_shipment, alert_shipping, awaits_registration, payload, problems, queue_registration, shipping_alert, unanswered,
 )
-from .tracking import BY, FINAL, refusal, statuses, sync
+from .tracking import BY, FINAL, refusal, registration_changes, settle, statuses, sync
 
 logger = logging.getLogger('cdek')
 
@@ -69,7 +69,7 @@ def entity_of(reply, missing='СДЭК не вернул заказ'):
 def read_shipment(shipment):
     """
     CDEK's reply with the shipment's CDEK order, or None when CDEK has no such order, which fails the shipment, or ends
-    one that is cancelling
+    one that is cancelling, as CDEK's word that it is deleted does
     """
     try:
         reply = request(shipment.account, 'GET', f'/v2/orders/{shipment.uuid}')
@@ -81,15 +81,18 @@ def read_shipment(shipment):
     if shipment.state == Shipment.STATE_PENDING and timezone.now() - shipment.updated < NEW_ORDER:
         return None
     logger.warning('CDEK has no order %s of shipment %s', shipment.uuid, shipment.pk)
-    cancelling = shipment.state == Shipment.STATE_CANCELLING
     with transaction.atomic():
         order, current = locked_shipment(shipment.pk)
-        if current is not None and (current.state, current.uuid) == (shipment.state, shipment.uuid):
-            current.state = Shipment.STATE_CANCELLED if cancelling else Shipment.STATE_FAILED
-            current.errors = '' if cancelling else 'СДЭК не знает этого заказа'
-            current.save()
-            if shipment.state == Shipment.STATE_PENDING:
-                alert_shipping(order.pk)
+        if current is None or (current.state, current.uuid) != (shipment.state, shipment.uuid):
+            return None
+        if current.state == Shipment.STATE_CANCELLING:
+            settle(order, current, Shipment.STATE_CANCELLED,
+                   registration_changes(order, current, Shipment.STATE_CANCELLED, order.alert))
+            return None
+        current.state, current.errors = Shipment.STATE_FAILED, 'СДЭК не знает этого заказа'
+        current.save()
+        if shipment.state == Shipment.STATE_PENDING:
+            alert_shipping(order.pk)
     return None
 
 
@@ -355,8 +358,9 @@ def attach_shipment(self, order_id):
             alert(order, f'СДЭК: заказ {number} указан в заказе {other.order_id}')
             return 'taken'
         attached = {'account': account, 'origin': Shipment.ORIGIN_ATTACHED, 'state': Shipment.STATE_REGISTERED,
-                    'uuid': uuid, 'cdek_number': number, 'errors': ''}
+                    'uuid': uuid, 'cdek_number': number}
         if current is not None and current.origin != Shipment.ORIGIN_ATTACHED:  # a draft or a failed one
+            current.forget_order()
             for field, value in attached.items():
                 setattr(current, field, value)
             current.save()

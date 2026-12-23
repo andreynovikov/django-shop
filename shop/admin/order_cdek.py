@@ -20,7 +20,7 @@ from integrations.cdek import places
 from integrations.cdek.client import CdekError, ShippingError, request as ask_cdek, seller_account
 from integrations.cdek.packages import GRAMS, pack, packed
 from integrations.cdek.pricing import paid_on_delivery, suggested_price
-from integrations.cdek.printing import FORMS, print_form
+from integrations.cdek.printing import FORMS, MAX_ORDERS, print_form
 from integrations.cdek.quotes import Quote, quotes
 from integrations.cdek.registration import active_shipment, problems, queue_registration, shipping_alert
 from integrations.cdek.tasks import follow, register_collected
@@ -48,6 +48,7 @@ class CdekForm(forms.Form):
     point = forms.CharField(label='Пункт выдачи', required=False, max_length=places.CODE_LENGTH)
     point_name = forms.CharField(required=False)
     tariff = forms.IntegerField(label='Тариф', required=False, min_value=0)
+    priced_for = forms.CharField(required=False, widget=forms.HiddenInput)  # where to the tariff and its price are, see destination_key()
     delivery_price = forms.DecimalField(label='Доставка для покупателя', required=False, min_value=0, max_digits=8, decimal_places=2, localize=True,
                                         widget=forms.TextInput(attrs={'style': 'width: 6em', 'inputmode': 'decimal'}))
 
@@ -61,6 +62,11 @@ class CdekForm(forms.Form):
         return data
 
 
+def destination_key(choice):
+    """ Where the form's choice goes, to tell whether its tariff is priced for that """
+    return ' '.join(map(str, (choice['mode'], choice.get('city' if choice['mode'] == Shipment.MODE_DOOR else 'point'))))
+
+
 def kept_choice(order, shipment):
     """ The form's initial data: the destination and the tariff of the shipment, that of the buyer or a manager """
     if shipment is None or not shipment.mode:
@@ -70,7 +76,7 @@ def kept_choice(order, shipment):
         chosen.update({'mode': Shipment.MODE_OFFICE, 'point': shipment.point_code,
                        'point_name': f'{shipment.point_code}: {shipment.point_address}'})
     if shipment.tariff_code is not None:
-        chosen.update({'tariff': shipment.tariff_code, 'delivery_price': order.delivery_price})
+        chosen.update({'tariff': shipment.tariff_code, 'delivery_price': order.delivery_price, 'priced_for': destination_key(chosen)})
     return chosen
 
 
@@ -313,11 +319,15 @@ class CdekOrderMixin:
         if not form.is_valid():
             return self.cdek_page(request, {**context, 'error': 'Исправьте ошибки ниже'})
         choice = form.cleaned_data
+        saving = '_save' in request.POST or '_register' in request.POST
+        moved = choice['tariff'] is not None and choice['priced_for'] != destination_key(choice)
         quote = price = None
         try:
-            if '_save' not in request.POST and '_register' not in request.POST:
+            if moved or not saving:
                 packed(order)  # rather than after asking CDEK of the destination
                 self.cdek_quote(order, account, choice, context)
+                if saving:  # the tariff and the price are those of the destination before
+                    context['warnings'].append('Место доставки изменилось, проверьте тариф и стоимость и сохраните ещё раз')
                 return self.cdek_page(request, context)
             destination, info, region_code, cod = destination_of(account, choice)
             if paid_on_delivery(order) and not cod:
@@ -348,7 +358,8 @@ class CdekOrderMixin:
         context['quotes'] = found = quotes(account, order, destination, region_code)
         chosen = next((quote for quote in found if quote.tariff_code == choice.get('tariff')), found[0])
         price = suggested_price(order, chosen)
-        context['form'] = CdekForm(initial={**choice, 'tariff': chosen.tariff_code, 'delivery_price': price})
+        context['form'] = CdekForm(initial={
+            **choice, 'tariff': chosen.tariff_code, 'delivery_price': price, 'priced_for': destination_key(choice)})
         if paid_on_delivery(order):
             if not cod:
                 context['warnings'].append('В этом пункте не принимают наложенный платёж')
@@ -402,6 +413,8 @@ class CdekOrderMixin:
 
     def cdek_documents(self, orders, form):
         """ The response with CDEK's printed form of the orders, or ShippingError when it can't be printed """
+        if len(orders) > MAX_ORDERS:
+            raise ShippingError(f'СДЭК печатает не больше {MAX_ORDERS} заказов за раз')
         shipments = {shipment.order_id: shipment for shipment in Shipment.objects.filter(
             order__in=orders, state=Shipment.STATE_REGISTERED, uuid__isnull=False).select_related('account')}
         missing = [order.pk for order in orders if order.pk not in shipments]
@@ -425,7 +438,7 @@ class CdekOrderMixin:
 
     def cdek_print_action(self, request, queryset, form):
         try:
-            return self.cdek_documents(list(queryset), form)
+            return self.cdek_documents(list(queryset[:MAX_ORDERS + 1]), form)  # the list may have the whole shop selected
         except CDEK_FAILURES as error:
             self.message_user(request, failure(error), level=messages.ERROR)
             return None

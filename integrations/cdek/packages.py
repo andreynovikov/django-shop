@@ -103,6 +103,25 @@ def product_key(product):
     return (product.article or product.code)[:KEY_LENGTH]
 
 
+def unit_weights(place):
+    """
+    What a unit of each of the place's items weighs, in grams: the product's own weight, or an even share of what the
+    known weights leave of the place's, all of it when they leave nothing. They are made less in proportion when they
+    add up to more than the place, which staff may have weighed.
+    """
+    items = place['items']
+    weights = [round(item.product.prom_weight * GRAMS) for item in items]
+    unknown = sum(item.quantity for item, weight in zip(items, weights, strict=True) if not weight)
+    if unknown:
+        left = place['weight'] - sum(item.quantity * weight for item, weight in zip(items, weights, strict=True))
+        share = left // unknown if left >= unknown else place['weight'] // sum(item.quantity for item in items)
+        weights = [weight or share for weight in weights]
+    total = sum(item.quantity * weight for item, weight in zip(items, weights, strict=True))
+    if total > place['weight']:
+        weights = [weight * place['weight'] // total for weight in weights]
+    return [max(1, weight) for weight in weights]
+
+
 def cdek_packages(order, payment):
     """
     The places as CDEK's order takes them. Each product has its price, the discount taken off, as its declared value,
@@ -111,11 +130,8 @@ def cdek_packages(order, payment):
     """
     result = []
     for number, place in enumerate(packed(order), 1):
-        units = sum(item.quantity for item in place['items'])
         contents = []
-        for item in place['items']:
-            # The product's own weight, or an even share of the place's
-            weight = max(1, round(item.product.prom_weight * GRAMS) or place['weight'] // units)
+        for item, weight in zip(place['items'], unit_weights(place), strict=True):
             for quantity, price in item.receipt_positions():
                 contents.append({'name': item.product.title[:NAME_LENGTH], 'ware_key': product_key(item.product), 'payment': payment(price),
                                  'weight': weight, 'amount': quantity, 'cost': float(price)})

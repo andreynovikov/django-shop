@@ -243,13 +243,30 @@ class BoxTests(ShippingTestCase):
         found = packages.cdek_packages(order, lambda price: {'value': float(price)})
         self.assertEqual([(place['number'], place['weight'], place['height']) for place in found], [('1', 5000, 30), ('2', 1000, 30), ('3', 700, 30)])
         self.assertEqual(found[0]['items'], [
-            {'name': 'Janome', 'ware_key': 'A1', 'payment': {'value': 10000.0}, 'weight': 5000, 'amount': 1, 'cost': 10000.0},
-            {'name': 'Нитки', 'ware_key': 'p2', 'payment': {'value': 33.33}, 'weight': 2500, 'amount': 1, 'cost': 33.33},
+            {'name': 'Janome', 'ware_key': 'A1', 'payment': {'value': 10000.0}, 'weight': 3333, 'amount': 1, 'cost': 10000.0},
+            {'name': 'Нитки', 'ware_key': 'p2', 'payment': {'value': 33.33}, 'weight': 1666, 'amount': 1, 'cost': 33.33},
         ])
         self.assertEqual([(item['amount'], item['cost'], item['weight']) for item in found[1]['items']], [(2, 33.33, 500)])
         # CDEK wants something in every place
         self.assertEqual(found[2]['items'], [{'name': f'Часть товара заказа {order.pk}', 'ware_key': str(order.pk), 'payment': {'value': 0},
                                               'weight': 700, 'amount': 1, 'cost': 0}])
+
+    def test_items_weigh_no_more_than_their_place(self):
+        def item(weight, quantity=1):
+            return SimpleNamespace(product=SimpleNamespace(prom_weight=weight), quantity=quantity)
+
+        for weight, items, expected in (
+            (1000, [item(0.9)], [900]),
+            (1000, [item(0.9), item(0)], [900, 100]),
+            (1000, [item(0.2, 2), item(0, 4)], [200, 150]),
+            (1000, [item(0, 3)], [333]),
+            (900, [item(0.6), item(0.4, 3)], [300, 200]),  # the box was weighed lighter than the products
+            (1000, [item(1), item(0)], [666, 333]),
+            (1000, [item(2), item(0)], [800, 200]),
+        ):
+            with self.subTest(expected):
+                self.assertEqual(packages.unit_weights({'weight': weight, 'items': items}), expected)
+                self.assertLessEqual(sum(item.quantity * unit for item, unit in zip(items, expected)), weight)
 
     def test_a_price_that_does_not_divide_evenly_stays_exact(self):
         order = self.order((self.thread, 3, 0))
@@ -581,6 +598,22 @@ class AnswerTests(ShippingTestCase):
                 self.assertEqual((order.delivery_tracking_number, order.alert), ('', ''))
                 shipment.delete()
 
+    def test_the_number_of_a_cancelled_order_waits_while_a_staff_page_holds_the_order(self):
+        removed = asked(cdek_order(FIRST, NUMBER, status('REMOVED', 20), status('CREATED', 19)), 'DELETE', 'SUCCESSFUL')
+        for answer in (removed, None):
+            with self.subTest(removed=answer is not None), self.assertLogs('cdek'):
+                order = self.order(delivery_tracking_number=NUMBER, owner=self.staff, lock_token=uuid4(),
+                                   locked_until=timezone.now() + timedelta(minutes=5))
+                shipment = self.pending(order, state=Shipment.STATE_CANCELLING, status='CREATED', cdek_number=NUMBER)
+                self.assertIsNone(self.follow(shipment, answer, gone=answer is None))
+                order.refresh_from_db()
+                self.assertEqual((shipment.state, order.delivery_tracking_number), (Shipment.STATE_CANCELLING, NUMBER))
+                Order.objects.filter(pk=order.pk).update(owner=None, lock_token=None, locked_until=None)
+                self.assertEqual(self.follow(shipment, answer, gone=answer is None), Shipment.STATE_CANCELLED)
+                order.refresh_from_db()
+                self.assertEqual((order.delivery_tracking_number, order.alert), ('', f'СДЭК: заказ {NUMBER} удалён'))
+                shipment.delete()
+
     def test_a_cancellation_waits_for_an_order_without_statuses(self):
         shipment = self.pending(self.order(), state=Shipment.STATE_CANCELLING)
         waiting = asked(cdek_order(FIRST, NUMBER), 'DELETE', 'WAITING')
@@ -783,13 +816,19 @@ class CollectedTests(ShippingTestCase):
 
     def test_a_typed_number_fills_a_failed_shipment(self):
         order = self.order(delivery_tracking_number=NUMBER)
-        shipment = self.draft(order, state=Shipment.STATE_FAILED, errors='Нет такого пункта')
-        self.expect_token()
-        self.cdek.expect(SPEC, ORDERS, 'GET', reply(cdek_order(FIRST, NUMBER, status('CREATED', 19))), query={'cdek_number': [NUMBER]})
-        self.assertEqual(tasks.attach_shipment.run(order.pk), 'attached')
-        shipment.refresh_from_db()
-        self.assertEqual((shipment.state, shipment.origin, shipment.uuid, shipment.errors, shipment.point_code),
-                         (Shipment.STATE_REGISTERED, Shipment.ORIGIN_ATTACHED, FIRST, '', 'KLG1'))
+        refused = {'state': Shipment.STATE_FAILED, 'status': 'INVALID', 'status_at': timezone.now(), 'errors': 'Нет такого пункта'}
+        for history, latest in (([status('CREATED', 19)], 'CREATED'), ([], '')):
+            with self.subTest(latest):
+                shipment = self.draft(order, **refused)
+                self.expect_token()
+                self.cdek.expect(SPEC, ORDERS, 'GET', reply(cdek_order(FIRST, NUMBER, *history)), query={'cdek_number': [NUMBER]})
+                self.assertEqual(tasks.attach_shipment.run(order.pk), 'attached')
+                shipment.refresh_from_db()
+                self.assertEqual((shipment.state, shipment.origin, shipment.uuid, shipment.errors, shipment.point_code),
+                                 (Shipment.STATE_REGISTERED, Shipment.ORIGIN_ATTACHED, FIRST, '', 'KLG1'))
+                self.assertEqual((shipment.status, shipment.status_at is not None), (latest, bool(latest)))
+                shipment.delete()
+                cache.clear()
 
 
 class AdminTestCase(ShippingTestCase):
@@ -820,7 +859,7 @@ class PopupTests(AdminTestCase):
 
     def data(self, order, **fields):
         """ What the popup posts """
-        return {'mode': 'office', 'city': KALUGA, 'city_name': 'Калуга', 'point': 'KLG1', 'point_name': 'KLG1', **fields}
+        return {'mode': 'office', 'city': KALUGA, 'city_name': 'Калуга', 'point': 'KLG1', 'point_name': 'KLG1', 'priced_for': 'office KLG1', **fields}
 
     def expect_saving(self, order, **route):
         self.expect_opening((136, 451), **route)
@@ -934,6 +973,31 @@ class PopupTests(AdminTestCase):
         self.open(order, self.data(order, _save='1', tariff=136, delivery_price='399,50'))
         order.refresh_from_db()
         self.assertEqual(order.delivery_price, Decimal('399.50'))
+
+    def test_a_price_for_another_destination_is_not_saved(self):
+        order = self.order(delivery_price=300)
+        self.draft(order, price_prepaid=300, price_cod=300)
+        for action in ('_save', '_register'):
+            with self.subTest(action):
+                cache.clear()
+                self.expect_token()
+                self.expect_city()
+                self.expect_sender()
+                self.expect_quotes(tariff(136, 250, 3), tariff(137, 400, 3, mode=3), priced=[(137, 600)], delivery_point=None)
+                page = self.open(order, self.data(order, **{action: '1'}, mode='door', tariff=136, delivery_price='300'))
+                self.assertContains(page, 'Место доставки изменилось')
+                self.assertContains(page, 'value="137" data-price="600" checked')
+                self.assertContains(page, f'name="priced_for" value="door {KALUGA}"')
+                self.assertRegex(page.content.decode(), r'name="delivery_price" value="600')
+                order.refresh_from_db()
+                self.assertEqual((order.delivery_price, order.shipments.get().mode), (300, Shipment.MODE_OFFICE))
+        self.register.assert_not_called()
+
+        self.expect_city()
+        self.expect_quotes(tariff(137, 400, 3, mode=3), priced=[(137, 600)], delivery_point=None)
+        self.open(order, self.data(order, _save='1', mode='door', tariff=137, delivery_price='600', priced_for=f'door {KALUGA}'))
+        order.refresh_from_db()
+        self.assertEqual((order.delivery_price, order.shipments.get().mode), (600, Shipment.MODE_DOOR))
 
     def test_saves_the_destination_without_a_tariff(self):
         order = self.order((self.thread, 1, 145), delivery_price=100)  # nor boxes
@@ -1161,8 +1225,10 @@ class PrintingTests(AdminTestCase):
         order = self.registered()
         self.expect_form('/v2/print/orders', 'INVALID')
         self.assertContains(self.admin.cdek_print(self.request(), order.pk, 'waybill').render(), 'не смог напечатать')
-        with self.assertRaises(ShippingError):
-            printing.print_form(self.account, 'label', [FIRST] * 101)
+        with mock.patch('shop.admin.order_cdek.MAX_ORDERS', 1), self.assertNumQueries(1):
+            request = self.request({})
+            self.assertIsNone(self.admin.cdek_waybills_action(request, Order.objects.order_by('pk')))
+        self.assertEqual([str(message) for message in request._messages], ['СДЭК печатает не больше 1 заказов за раз'])
 
 
 class PointFieldTests(ShippingTestCase):

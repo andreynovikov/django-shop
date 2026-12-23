@@ -12,7 +12,7 @@ FORMS = {
     'waybill': ('/v2/print/orders', {}),
     'label': ('/v2/print/barcodes', {'format': 'A6'}),
 }
-MAX_ORDERS = 100  # in a form
+MAX_ORDERS = 100  # in a form, of those that may be asked for at once
 PAUSE = 1  # seconds between the readings of the form's state
 READINGS = 20
 
@@ -20,8 +20,6 @@ READINGS = 20
 def print_form(account, name, uuids):
     """ The PDF of the form with the CDEK orders of the account """
     path, options = FORMS[name]
-    if len(uuids) > MAX_ORDERS:
-        raise ShippingError(f'СДЭК печатает не больше {MAX_ORDERS} заказов за раз')
     asked = entity_of(request(account, 'POST', path, data={'orders': [{'order_uuid': str(uuid)} for uuid in uuids], **options}),
                       'СДЭК не принял запрос на печать')
     for _ in range(READINGS):

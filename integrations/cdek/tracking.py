@@ -171,9 +171,11 @@ def registration_changes(order, shipment, state, alert):
     """
     What the shipment's registration changes in the order, whose alert is to be the given one: its CDEK number becomes
     the tracking code, unless staff typed it, and the alert that the order had no shipment goes; a CDEK order deleted
-    in CDEK's own account takes its number away, with an alert
+    in CDEK's own account takes its number away, with an alert. A closed order stays as it is.
     """
     fields = {}
+    if order.status in CLOSED_STATUSES:
+        return fields
     if state == Shipment.STATE_REGISTERED:
         if (shipment.origin != Shipment.ORIGIN_ATTACHED and shipment.cdek_number and order.delivery == Order.DELIVERY_CDEK
                 and order.delivery_tracking_number != shipment.cdek_number):
@@ -184,6 +186,26 @@ def registration_changes(order, shipment, state, alert):
         fields['delivery_tracking_number'] = ''
         fields['alert'] = with_alert(alert, f'СДЭК: заказ {shipment.cdek_number} удалён')
     return fields
+
+
+def settle(order, shipment, state, fields, **latest):
+    """
+    Saves the shipment's new state, with its latest status, and the fields that change in its order, both locked.
+    Returns whether the order changed, or None when a staff member's page holds it and the change waits for the next
+    reading of CDEK's order.
+    """
+    holder = order.lock_holder if fields else None
+    if holder is not None:
+        logger.info('CDEK status %s of order %s waits while %s edits it', latest.get('status') or state, order.pk, holder)
+        if state != Shipment.STATE_CANCELLED:  # which would end the readings, and the change with them
+            shipment.state = state
+        shipment.save()
+        return None
+    changed = bool(fields) and write_order(order, fields, {}, ShopUser.objects.system_user(), BY) != 'unchanged'
+    for field, value in {'state': state, **latest}.items():
+        setattr(shipment, field, value)
+    shipment.save()
+    return changed
 
 
 def sync(shipment_id, reply):
@@ -208,21 +230,9 @@ def sync(shipment_id, reply):
             shipment.cdek_number = str(number)
         before = shipment.state
         state, shipment.errors = shipment_state(shipment, code, reply)
-        fields = {}
-        if order.status not in CLOSED_STATUSES:
-            if code != shipment.status:
-                fields = order_changes(order, history)
-            fields.update(registration_changes(order, shipment, state, fields.get('alert', order.alert)))
-        holder = order.lock_holder if fields else None
-        if holder is not None:
-            logger.info('CDEK status %s of order %s waits while %s edits it', code, order.pk, holder)
-            if state != Shipment.STATE_CANCELLED:  # which would end the syncs, and the change with them
-                shipment.state = state
-            shipment.save()
-            return None
-        changed = bool(fields) and write_order(order, fields, {}, ShopUser.objects.system_user(), BY) != 'unchanged'
-        shipment.status, shipment.status_at, shipment.state = code or '', when, state
-        shipment.save()
+        fields = order_changes(order, history) if code != shipment.status and order.status not in CLOSED_STATUSES else {}
+        fields.update(registration_changes(order, shipment, state, fields.get('alert', order.alert)))
+        changed = settle(order, shipment, state, fields, status=code or '', status_at=when)
         if before == Shipment.STATE_PENDING and state == Shipment.STATE_FAILED:
             alert_shipping(order.pk)
     return changed
