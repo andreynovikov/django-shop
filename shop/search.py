@@ -287,8 +287,6 @@ class Search:
 
     def find_closest(self, segments, known):
         """ Whether there are products that the query may mean, although none is just what it says """
-        if all(segment.is_short_number for segment in known):
-            return False
         thing = [segment for segment in segments if segment.names_thing]
         others = [segment for segment in known if not segment.names_thing]
 
@@ -301,8 +299,8 @@ class Search:
                 # something of that name: a cord for 'атласный шнур'
                 or len(thing) > 1 and any(self.search([some for some in ways if any(segment.names_thing for segment in some)], ONE_NAMED)
                                           for ways in some_of(known))
-                # what mentions the words
-                or any(self.search([some for some in ways if some]) for ways in some_of(known)))
+                # what mentions the words, more than a color or a size of that number
+                or any(self.search([some for some in ways if not all(segment.is_short_number for segment in some)]) for ways in some_of(known)))
 
     def search(self, ways, named=None):
         """

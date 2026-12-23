@@ -219,6 +219,7 @@ class SearchTests(Base):
 
     def test_short_number_alone_is_not_close(self):
         self.assertEqual(self.ids('юки 1024'), [])
+        self.assertEqual(self.ids('singer 1024'), [1])
         self.assertEqual(self.ids('1024'), [6])
         self.assertEqual(self.ids('юки 98402228'), [8])
 
