@@ -1,8 +1,12 @@
 """
-CDEK's cities and the points where buyers take their parcels, for the checkout's choice of the delivery
-(sewingworld/api/checkout.py), through the account of the order's seller. They are the same for every account of an
-environment, and CDEK asks to read its points again daily, so the cache keeps the lists of an environment for a day.
-A point the buyer chose is read again from CDEK rather than taken from the cache or from the buyer.
+CDEK's cities and the points where buyers take their parcels, for the choice of the delivery at checkout
+(sewingworld/api/checkout.py) and on the order's page (shop/admin/order_cdek.py), through the account of the order's
+seller. They are the same for every account of an environment, and CDEK asks to read its points again daily, so the
+cache keeps the lists of an environment for a day. A point that was chosen is read again from CDEK rather than taken
+from the cache or from the request.
+
+point_destination() and door_destination() give what a chosen place makes of the order: the fields of its shipment
+and the text of its delivery_info.
 """
 import hashlib
 
@@ -49,10 +53,14 @@ def cities(account, query):
 
 
 def city(account, code):
-    """ The city of the code, {'code', 'name'} with its own name, or None when CDEK has none in Russia """
+    """
+    The city of the code, {'code', 'name', 'region_code', 'payment_limit'} with its own name, or None when CDEK has none
+    in Russia. payment_limit is how much cash on delivery CDEK takes there: -1 without a limit, 0 none.
+    """
     for found in listed(request(account, 'GET', '/v2/location/cities', query={'code': code, 'country_codes': COUNTRY})):
         if found.get('code') == code and found.get('country_code') == COUNTRY and isinstance(found.get('city'), str):
-            return {'code': code, 'name': found['city']}
+            return {'code': code, 'name': found['city'], 'region_code': found.get('region_code'),
+                    'payment_limit': found.get('payment_limit', -1)}
     return None
 
 
@@ -73,18 +81,20 @@ def described(point):
         'name': point.get('name') or point['code'],
         'city_code': location.get('city_code'),
         'city': location.get('city') or '',
+        'region_code': location.get('region_code'),
         'postal_code': location.get('postal_code') or '',
         'address': location.get('address') or '',
         'work_time': point.get('work_time') or '',
         'note': point.get('address_comment') or '',
         'latitude': location.get('latitude'),
         'longitude': location.get('longitude'),
+        'cod': bool(point.get('allowed_cod')),
     }
 
 
 def points(account, city_code, mode):
     """ The city's pickup points or parcel lockers, by the mode, where buyers can take parcels, as described() gives them """
-    key = cache_key(account, 'points', city_code, mode)
+    key = cache_key(account, 'points with cod', city_code, mode)
     found = cache.get(key)
     if found is None:
         reply = request(account, 'GET', '/v2/deliverypoints', query={
@@ -102,3 +112,46 @@ def point(account, code):
         if found.get('code') == code:
             return described(found)
     return None
+
+
+def reception_city(account, code):
+    """ The code of the city of the point where parcels are handed over to CDEK, or None when it takes none in """
+    key = cache_key(account, 'reception', code)
+    found = cache.get(key)
+    if found is None:
+        for point in listed(request(account, 'GET', '/v2/deliverypoints', query={'code': code, 'country_code': COUNTRY})):
+            if point.get('code') == code and point.get('status') == 'ACTIVE' and point.get('is_reception') and point.get('location'):
+                found = point['location'].get('city_code')
+                cache.set(key, found, KEPT_FOR)
+    return found
+
+
+POINT_KINDS = {Shipment.MODE_OFFICE: 'пункт выдачи', Shipment.MODE_POSTAMAT: 'постамат'}
+# How the lines of delivery_info that destinations give begin
+INFO_PREFIXES = tuple(f'СДЭК, {kind} ' for kind in POINT_KINDS.values()) + ('СДЭК до двери, ',)
+
+
+def clipped(value, field):
+    """ The value as long as the shipment's field takes: CDEK allows longer names and addresses """
+    return value[:Shipment._meta.get_field(field).max_length]
+
+
+def point_destination(point):
+    """ (the shipment's fields, the text of delivery_info) of the point, as described() gives it """
+    address = ', '.join(filter(None, (point['city'], point['address'])))
+    destination = {'mode': point['mode'], 'point_code': point['code'], 'point_address': clipped(address, 'point_address'),
+                   'city_code': point['city_code'], 'city': clipped(point['city'], 'city')}
+    return destination, f'СДЭК, {POINT_KINDS[point["mode"]]} {point["code"]}: {address}'
+
+
+def door_destination(city):
+    """ (the shipment's fields, the text of delivery_info) of the door of the order's address in the city """
+    destination = {'mode': Shipment.MODE_DOOR, 'point_code': '', 'point_address': '', 'city_code': city['code'],
+                   'city': clipped(city['name'], 'city')}
+    return destination, f'СДЭК до двери, {city["name"]}'
+
+
+def with_delivery_info(text, info):
+    """ The order's delivery_info with the destination's text first, in place of an earlier one; staff's lines stay """
+    kept = [line for line in text.splitlines() if not line.startswith(INFO_PREFIXES)]
+    return '\n'.join([info, *kept])

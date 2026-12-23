@@ -21,6 +21,9 @@ class Supplier(models.Model):
     show_in_list = models.BooleanField('показывать в списках', default=False, db_index=True)
     count_in_stock = models.SmallIntegerField('учитывать в наличии', choices=COUNT_CHOICES, default=COUNT_NONE)
     express_count_in_stock = models.SmallIntegerField('учитывать в наличии Экспресс', choices=COUNT_CHOICES, default=COUNT_NONE)
+    # Where parcels of the orders shipped from this warehouse are handed over to CDEK, see integrations/cdek/quotes.py
+    cdek_point = models.CharField('ПВЗ СДЭК', max_length=50, blank=True,
+                                  help_text='код пункта СДЭК, куда сдают заказы с этого склада; пусто — пункт из аккаунта СДЭК продавца')
     order = models.PositiveIntegerField()
 
     class Meta:

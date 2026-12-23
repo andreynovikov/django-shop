@@ -11,7 +11,19 @@ from django.utils.safestring import mark_safe
 
 import barcode
 
+from integrations.cdek.client import seller_account
 from shop.models import Order, Act, ActOrder
+
+
+def packed_for_cdek(order):
+    """ Whether we register the order with CDEK (integrations/cdek), which takes it in the boxes that staff say """
+    return (order.delivery == Order.DELIVERY_CDEK and not (order.integration_id and order.integration.uses_api)
+            and seller_account(order) is not None)
+
+
+def uses_boxes(order):
+    """ Whether the order's page asks what boxes the order is packed in """
+    return bool(order.integration_id and order.integration.uses_boxes) or packed_for_cdek(order)
 
 
 def measure_boxes(packed):

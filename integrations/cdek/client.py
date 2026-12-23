@@ -26,6 +26,10 @@ TOKEN_MARGIN = 60
 NOT_FOUND = {'v2_entity_not_found', 'v2_order_not_found', 'v2_entity_not_found_im_number'}
 
 
+class ShippingError(Exception):
+    """ What keeps an order from shipping by CDEK on our side, such as a missing weight; its text is for staff """
+
+
 class CdekError(IntegrationFailure):
     """ CDEK refused the request: its messages, the HTTP status, the reply's body and CDEK's codes of the errors """
     def __init__(self, message, status=None, body=None, codes=()):
@@ -35,6 +39,12 @@ class CdekError(IntegrationFailure):
     @property
     def not_found(self):
         return bool(NOT_FOUND.intersection(self.codes))
+
+
+def seller_account(order):
+    """ The enabled CDEK account of the order's seller, or None """
+    account = getattr(order.seller, 'cdek_account', None) if order.seller_id else None
+    return account if account is not None and account.enabled else None
 
 
 def reply_errors(data):
@@ -71,12 +81,15 @@ def base_url(account):
 
 
 @sensitive_variables()
-def send(account, method, path, *, query=None, data=None, form=None, token=None):
-    """ The JSON of CDEK's reply to the request, or None for an empty one, see the module's description for errors """
+def send(account, method, path, *, query=None, data=None, form=None, token=None, raw=False):
+    """
+    The JSON of CDEK's reply to the request, or None for an empty one, see the module's description for errors. raw
+    gives the reply's body as it is, that of a file.
+    """
     url = base_url(account) + path
     if query:
         url = f'{url}?{urlencode(query)}'
-    headers = {'Accept': 'application/json'}
+    headers = {'Accept': '*/*' if raw else 'application/json'}
     body = None
     if data is not None:
         body = json.dumps(data).encode()
@@ -96,6 +109,8 @@ def send(account, method, path, *, query=None, data=None, form=None, token=None)
         messages, codes = errors(text)
         logger.warning('CDEK refused %s %s with HTTP %s for account %s: %s', method, path, error.code, account.pk, text)
         raise CdekError('; '.join(messages) or f'Ошибка СДЭК (HTTP {error.code})', status=error.code, body=text, codes=codes) from error
+    if raw:
+        return reply
     return json.loads(reply) if reply.strip() else None
 
 

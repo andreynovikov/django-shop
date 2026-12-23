@@ -26,6 +26,8 @@ class CdekAccount(models.Model):
                                help_text='api.edu.cdek.ru: заказы в ней не исполняются, офисы и цены отличаются от настоящих')
     client_id = models.CharField('идентификатор (Account)', max_length=100)
     client_secret = models.CharField('секретный ключ (Secure password)', max_length=255)
+    # Where the seller hands parcels over, unless the order's warehouse has a point of its own (Supplier.cdek_point)
+    shipment_point = models.CharField('ПВЗ отгрузки', max_length=50, blank=True, help_text='код пункта СДЭК, куда сдают посылки, например MSK660')
     webhook_token = models.CharField(max_length=64, unique=True, default=webhook_token, editable=False)
 
     class Meta:
@@ -43,24 +45,38 @@ class Shipment(models.Model):
     shipment is a CDEK order that staff created in CDEK's own account and whose number they typed into the order's
     tracking code.
 
-    A draft is the buyer's choice at checkout (sewingworld/api/checkout.py), before there is a CDEK order: the
-    destination, a pickup point or parcel locker by its code, or the door of the order's address in the city. Until
-    drafts are registered through the API, staff create the CDEK order in CDEK's own account, and the number they type
-    attaches it to the draft.
+    A draft has no CDEK order yet. It is the buyer's choice at checkout (sewingworld/api/checkout.py) or a manager's on
+    the order's page (shop/admin/order_cdek.py): the destination, a pickup point by its code or the door of the order's
+    address in the city, and once a manager has priced it, the tariff. It is registered with CDEK
+    when a manager asks, or once the order is collected and, unless it is paid on delivery, paid
+    (integrations/cdek/registration.py): pending while CDEK checks it, then registered, or failed with CDEK's errors,
+    which a manager mends as a draft. A number that staff type into the order attaches the CDEK order to the draft
+    instead. A registered shipment that a manager cancels is cancelling until CDEK has deleted its order.
+
+    The places it is packed in are the order's boxes (Box, integrations/cdek/packages.py). quoted_cost is what CDEK
+    charges the seller, with VAT and insurance; price_prepaid and price_cod are what the buyer pays for the delivery
+    by the shops' rule (integrations/cdek/pricing.py), of which the order's delivery_price is one unless the manager
+    gave another.
     """
     ORIGIN_BUYER = 'buyer'
+    ORIGIN_MANAGER = 'manager'
     ORIGIN_ATTACHED = 'attached'
     ORIGIN_CHOICES = (
         (ORIGIN_BUYER, 'выбран покупателем'),
+        (ORIGIN_MANAGER, 'оформлен менеджером'),
         (ORIGIN_ATTACHED, 'введён вручную'),
     )
     STATE_DRAFT = 'draft'
+    STATE_PENDING = 'pending'
     STATE_REGISTERED = 'registered'
+    STATE_CANCELLING = 'cancelling'
     STATE_FAILED = 'failed'
     STATE_CANCELLED = 'cancelled'
     STATE_CHOICES = (
         (STATE_DRAFT, 'не зарегистрирован'),
+        (STATE_PENDING, 'регистрируется'),
         (STATE_REGISTERED, 'зарегистрирован'),
+        (STATE_CANCELLING, 'отменяется'),
         (STATE_FAILED, 'ошибка'),
         (STATE_CANCELLED, 'отменён'),
     )
@@ -90,6 +106,15 @@ class Shipment(models.Model):
     point_address = models.CharField('адрес пункта', max_length=255, blank=True)
     city_code = models.PositiveIntegerField('код города СДЭК', null=True, blank=True)
     city = models.CharField('город', max_length=255, blank=True)
+    tariff_code = models.PositiveIntegerField('код тарифа', null=True, blank=True)
+    tariff_name = models.CharField('тариф', max_length=255, blank=True)
+    quoted_cost = models.DecimalField('стоимость СДЭК', max_digits=10, decimal_places=2, null=True, blank=True)
+    price_prepaid = models.DecimalField('доставка при предоплате', max_digits=8, decimal_places=2, null=True, blank=True)
+    price_cod = models.DecimalField('доставка при наложенном платеже', max_digits=8, decimal_places=2, null=True, blank=True)
+    period_min = models.PositiveSmallIntegerField('срок от, дней', null=True, blank=True)
+    period_max = models.PositiveSmallIntegerField('срок до, дней', null=True, blank=True)
+    # CDEK's reasons for refusing the order, of a failed shipment, or for not deleting it
+    errors = models.TextField('ошибки', blank=True)
     created = models.DateTimeField('создан', auto_now_add=True)
     updated = models.DateTimeField('изменён', auto_now=True)
 
@@ -105,3 +130,15 @@ class Shipment(models.Model):
 
     def __str__(self):
         return self.cdek_number or str(self.uuid or self.pk)
+
+    # The states that a manager may still change: CDEK has no order of them
+    EDITABLE = (STATE_DRAFT, STATE_FAILED)
+    # What a quote gives, which another destination makes void
+    UNQUOTED = {'tariff_code': None, 'tariff_name': '', 'quoted_cost': None, 'price_prepaid': None, 'price_cod': None,
+                'period_min': None, 'period_max': None}
+
+    def set_destination(self, destination):
+        """ Takes the destination, its fields by name; the quote of another one is void """
+        if any(getattr(self, field) != value for field, value in destination.items()):
+            for field, value in {**destination, **self.UNQUOTED}.items():
+                setattr(self, field, value)

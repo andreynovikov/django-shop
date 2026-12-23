@@ -1,0 +1,125 @@
+{% extends 'admin/base_site.html' %}
+{% load static l10n %}
+{# The popup of CdekOrderMixin.cdek_form(): the order's CDEK shipment, which js/cdek-shipment.js helps to fill in #}
+{% block extrastyle %}{{ block.super }}
+<link rel="stylesheet" href="{% static 'admin/css/forms.css' %}">
+<link rel="stylesheet" href="{% static 'admin/css/vendor/select2/select2.css' %}">
+<link rel="stylesheet" href="{% static 'admin/css/autocomplete.css' %}">
+<style>
+    .cdek-summary { margin: 0 0 15px; }
+    #content-main label { font-size: 0.8125rem; }
+    .cdek-summary { display: grid; grid-template-columns: max-content auto; gap: 4px 20px; font-size: 0.8125rem; }
+    .cdek-summary :is(dt, dd) { margin: 0; padding: 0; line-height: 1.4; }
+    .cdek-summary dt { font-weight: normal; color: var(--body-quiet-color); }
+    .cdek-choices label { display: inline-block; float: none; width: auto; margin-right: 20px; padding: 0; font-weight: normal; color: var(--body-fg); }
+    .cdek-choices .select2-container { max-width: 100%; }
+    .cdek-boxes { margin: 10px 0; padding-left: 25px; }
+    .cdek-boxes li { list-style: decimal; font-size: 0.8125rem; line-height: 1.6; }
+    .cdek-actions { display: flex; flex-wrap: wrap; gap: 10px; padding: 12px 0; }
+    .cdek-actions input { margin: 0; }
+    #cdek-form h2 { margin-top: 20px; }
+</style>
+{% endblock %}
+
+{% block extrahead %}{{ block.super }}
+{% if form %}
+<script src="{% static 'admin/js/vendor/jquery/jquery.min.js' %}"></script>
+<script src="{% static 'admin/js/vendor/select2/select2.full.min.js' %}"></script>
+<script src="{% static 'admin/js/vendor/select2/i18n/ru.js' %}"></script>
+<script src="{% static 'admin/js/jquery.init.js' %}"></script>
+<script src="{% static 'js/cdek-shipment.js' %}" defer></script>
+{% endif %}
+{% endblock %}
+
+{% block breadcrumbs %}{% endblock %}
+
+{% block content %}
+<div id="content-main">
+{% if error %}<p class="errornote">{{ error }}</p>{% endif %}
+{% if shipment.errors %}<p class="errornote">{{ shipment.errors }}</p>{% endif %}
+{% if warnings %}<ul class="messagelist">{% for warning in warnings %}<li class="warning">{{ warning }}</li>{% endfor %}</ul>{% endif %}
+
+<dl class="cdek-summary">
+    <dt>Получатель</dt><dd>{{ order.name|default:'—' }}, {{ order.phone|default:'—' }}</dd>
+    <dt>Адрес</dt><dd>{{ order.city|default:'—' }}, {{ order.address|default:'—' }}</dd>
+    <dt>Оплата</dt><dd>{{ order.get_payment_display }}{% if order.paid %}, оплачен{% elif on_delivery %}, СДЭК возьмёт с покупателя сумму заказа с доставкой{% else %}, не оплачен{% endif %}</dd>
+    <dt>Товары</dt><dd>{{ order.products_price }} руб.</dd>
+{% if shipment and not form %}
+    <dt>Отправление</dt><dd>{{ shipment.get_state_display }}{% if shipment.cdek_number %}, № {{ shipment.cdek_number }}{% endif %}</dd>
+    {% if shipment.mode %}<dt>Куда</dt><dd>{{ shipment.get_mode_display }}: {% if shipment.point_code %}{{ shipment.point_code }}, {{ shipment.point_address }}{% else %}{{ shipment.city }}{% endif %}</dd>{% endif %}
+    {% if shipment.tariff_name %}<dt>Тариф</dt><dd>{{ shipment.tariff_name }}, {{ shipment.quoted_cost }} руб.</dd>{% endif %}
+    <dt>Доставка</dt><dd>{{ order.delivery_price }} руб.</dd>
+{% endif %}
+</dl>
+
+{% if form %}
+<form method="post" id="cdek-form" data-cities="{% url 'admin:shop_order_cdek_cities' order.pk %}" data-points="{% url 'admin:shop_order_cdek_points' order.pk %}">
+    {% csrf_token %}
+    {% if is_popup %}<input type="hidden" name="_popup" value="1">{% endif %}
+
+    <fieldset class="module aligned cdek-choices">
+        <h2>Куда</h2>
+        <div class="form-row">{{ form.mode.errors }}{% for radio in form.mode %}<label>{{ radio.tag }} {{ radio.choice_label }}</label>{% endfor %}</div>
+        <div class="form-row">
+            {{ form.city.errors }}
+            <label for="id_city">Город:</label>
+            <select name="city" id="id_city" style="width: 30em">{% if form.city.value %}<option value="{{ form.city.value|unlocalize }}" selected>{{ form.city_name.value }}</option>{% endif %}</select>
+            <input type="hidden" name="city_name" value="{{ form.city_name.value|default_if_none:'' }}">
+        </div>
+        <div class="form-row" id="cdek-point-row">
+            {{ form.point.errors }}
+            <label for="id_point">Пункт выдачи:</label>
+            <select name="point" id="id_point" style="width: 40em">{% if form.point.value %}<option value="{{ form.point.value }}" selected>{{ form.point_name.value }}</option>{% endif %}</select>
+            <input type="hidden" name="point_name" value="{{ form.point_name.value|default_if_none:'' }}">
+        </div>
+        <p class="help" id="cdek-search-error" role="alert" style="color: var(--error-fg)"></p>
+    </fieldset>
+
+    <fieldset class="module">
+        <h2>Коробки</h2>
+        {% if unpacked %}
+        <p class="help">{{ unpacked }}. {% if boxes_on_page %}Укажите на странице заказа и откройте это окно снова.{% else %}Сохраните доставку, и коробки появятся на странице заказа.{% endif %}</p>
+        {% else %}
+        <ol class="cdek-boxes">{% for box in boxes %}<li>{{ box.measures }} — {{ box.items|default:'часть товара' }}</li>{% endfor %}</ol>
+        <p class="help">{% if suggested %}По весу и размерам товара. Коробка добавится в заказ, когда вы сохраните доставку.{% else %}Изменить их можно на странице заказа.{% endif %}</p>
+        {% endif %}
+    </fieldset>
+
+    <fieldset class="module">
+        <h2>Стоимость</h2>
+        {{ form.tariff.errors }}
+        {% if quotes %}
+        <table>
+            <thead><tr><th></th><th>Тариф</th><th>СДЭК возьмёт</th><th>Дней</th>
+                {% if both_prices %}<th>Покупателю по предоплате</th><th>Покупателю наложенным</th>{% else %}<th>Покупателю</th>{% endif %}</tr></thead>
+            <tbody>
+            {% for quote, price in quotes %}
+            <tr>
+                <td><input type="radio" name="tariff" id="id_tariff_{{ forloop.counter }}" value="{{ quote.tariff_code|unlocalize }}" data-price="{{ price|default_if_none:''|unlocalize }}"{% if form.tariff.value|unlocalize == quote.tariff_code|unlocalize %} checked{% endif %}></td>
+                <td><label for="id_tariff_{{ forloop.counter }}">{{ quote.tariff_name }}</label></td>
+                <td>{{ quote.quoted_cost|floatformat:-2 }}</td>
+                <td>{{ quote.period_min }}{% if quote.period_max != quote.period_min %}–{{ quote.period_max }}{% endif %}</td>
+                {% if both_prices %}<td>{{ quote.price_prepaid|floatformat }}</td><td>{{ quote.price_cod|floatformat }}</td>{% else %}<td>{{ price|floatformat }}</td>{% endif %}
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        {% endif %}
+        <div class="form-row">{{ form.delivery_price.errors }}{{ form.delivery_price.label_tag }} {{ form.delivery_price }} руб.</div>
+    </fieldset>
+
+    <div class="cdek-actions">
+        <input type="submit" name="_quote" value="Рассчитать">
+        <input type="submit" name="_save" value="Сохранить">
+        <input type="submit" class="default" name="_register" value="Создать в СДЭК">
+    </div>
+</form>
+{% elif cancellable %}
+<form method="post" class="cdek-actions" onsubmit="return confirm('Отменить заказ в СДЭК?')">
+    {% csrf_token %}
+    {% if is_popup %}<input type="hidden" name="_popup" value="1">{% endif %}
+    <input type="submit" name="_cancel" value="Отменить в СДЭК">
+</form>
+{% endif %}
+</div>
+{% endblock %}

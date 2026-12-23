@@ -10,13 +10,16 @@ from shop.models import DeliveryOption, Order, Shipment
 
 from .content import StoreListSerializer
 
+# Where buyers may have CDEK bring an order now; one that goes to a parcel locker was placed when the site offered them
+CHOICES = [choice for choice in Shipment.MODE_CHOICES if choice[0] != Shipment.MODE_POSTAMAT]
+
 
 class DeliveryOptionSerializer(serializers.ModelSerializer):
     delivery = serializers.ChoiceField(Order.DELIVERY_CHOICES, help_text='The order\'s delivery once chosen')
     stores = serializers.SerializerMethodField(help_text='The stores to pick the order up at, of pickup (delivery 3); '
                                                          'empty for the other ways')
-    cdek = serializers.SerializerMethodField(help_text='Whether the buyer chooses a CDEK pickup point, a parcel locker '
-                                                       'or the door, see delivery/cdek/cities/ and delivery/cdek/points/')
+    cdek = serializers.SerializerMethodField(help_text='Whether the buyer chooses a CDEK pickup point or the door, '
+                                                       'see delivery/cdek/cities/ and delivery/cdek/points/')
 
     class Meta:
         model = DeliveryOption
@@ -39,7 +42,7 @@ class CdekCitySerializer(serializers.Serializer):
 
 class CdekPointSerializer(serializers.Serializer):
     code = serializers.CharField(help_text='CDEK\'s code of the point')
-    mode = serializers.ChoiceField(Shipment.MODE_CHOICES[:2])
+    mode = serializers.ChoiceField(CHOICES[:1])
     name = serializers.CharField()
     city_code = serializers.IntegerField()
     city = serializers.CharField(allow_blank=True)
@@ -55,12 +58,11 @@ class DeliveryChoiceSerializer(serializers.Serializer):
     """ The buyer's choice; mode, city_code and point_code say where CDEK brings the order, for CDEK """
     delivery = serializers.IntegerField(help_text='One of the site\'s ways of delivery, see GET delivery/')
     store = serializers.IntegerField(required=False, allow_null=True, help_text='The store of pickup, one of its stores')
-    mode = serializers.ChoiceField(Shipment.MODE_CHOICES, required=False, help_text='Where CDEK brings the order')
+    mode = serializers.ChoiceField(CHOICES, required=False, help_text='Where CDEK brings the order')
     city_code = serializers.IntegerField(min_value=1, max_value=2 ** 31 - 1, required=False,
                                          help_text='CDEK\'s code of the city, see delivery/cdek/cities/')
     point_code = serializers.CharField(max_length=50, required=False,
-                                       help_text='The pickup point or parcel locker, see delivery/cdek/points/; none '
-                                                 'for the door')
+                                       help_text='The pickup point, see delivery/cdek/points/; none for the door')
 
 
 class OrderShipmentSerializer(serializers.ModelSerializer):

@@ -14,6 +14,7 @@ def combine_orders(order, other):
     for item in other.items.all():
         item.pk = None
         item.order = order
+        item.box = None  # the box is the other order's
         item.save()
     return True
 

@@ -20,6 +20,38 @@
           "client_name"
         ]
       },
+      "AdditionalServiceRequestDto": {
+        "properties": {
+          "code": {
+            "maxLength": 16
+          },
+          "discount_percent": {
+            "format": "float",
+            "readOnly": true
+          },
+          "discount_sum": {
+            "format": "float",
+            "readOnly": true
+          },
+          "parameter": {},
+          "sum": {
+            "format": "float",
+            "readOnly": true
+          },
+          "total_sum": {
+            "format": "float",
+            "readOnly": true
+          },
+          "vat_rate": {
+            "format": "float",
+            "readOnly": true
+          },
+          "vat_sum": {
+            "format": "float",
+            "readOnly": true
+          }
+        }
+      },
       "AdditionalServiceResponseDto": {
         "properties": {
           "code": {
@@ -80,6 +112,401 @@
         "title": "AuthResponseDto",
         "type": "object"
       },
+      "BarcodeDto": {
+        "properties": {
+          "copy_count": {
+            "format": "int32"
+          },
+          "format": {
+            "enum": [
+              "A4",
+              "A5",
+              "A6",
+              "A7"
+            ],
+            "maxLength": 2
+          },
+          "lang": {
+            "enum": [
+              "RUS",
+              "ENG",
+              "DEU",
+              "ITA",
+              "TUR",
+              "CES",
+              "KOR",
+              "LIT",
+              "LAV"
+            ],
+            "maxLength": 3
+          },
+          "orders": {
+            "items": {
+              "$ref": "#/components/schemas/PrintOrderDto"
+            }
+          },
+          "statuses": {
+            "items": {
+              "$ref": "#/components/schemas/PrintStatusDto"
+            },
+            "uniqueItems": true
+          },
+          "url": {},
+          "uuid": {
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "orders",
+          "statuses",
+          "uuid"
+        ]
+      },
+      "BarcodeGetResponseDto": {
+        "properties": {
+          "entity": {
+            "$ref": "#/components/schemas/BarcodeDto"
+          },
+          "related_entities": {
+            "items": {
+              "$ref": "#/components/schemas/RelatedEntityDto"
+            }
+          },
+          "requests": {
+            "items": {
+              "$ref": "#/components/schemas/RequestDto"
+            }
+          }
+        },
+        "required": [
+          "related_entities",
+          "requests"
+        ]
+      },
+      "BarcodePrintResponseDto": {
+        "properties": {
+          "entity": {
+            "$ref": "#/components/schemas/BarcodeResponseRootEntityDto"
+          },
+          "related_entities": {
+            "items": {
+              "$ref": "#/components/schemas/RelatedEntityDto"
+            }
+          },
+          "requests": {
+            "items": {
+              "$ref": "#/components/schemas/RequestDto"
+            }
+          }
+        }
+      },
+      "BarcodeRequestDto": {
+        "properties": {
+          "copy_count": {
+            "default": 1,
+            "format": "int32"
+          },
+          "format": {
+            "default": "A4",
+            "enum": [
+              "A4",
+              "A5",
+              "A6",
+              "A7"
+            ],
+            "maxLength": 2
+          },
+          "lang": {
+            "enum": [
+              "RUS",
+              "ENG"
+            ],
+            "maxLength": 3
+          },
+          "orders": {
+            "items": {
+              "$ref": "#/components/schemas/PrintOrderDto"
+            }
+          }
+        },
+        "required": [
+          "orders"
+        ]
+      },
+      "BarcodeResponseRootEntityDto": {
+        "properties": {
+          "uuid": {
+            "format": "uuid"
+          }
+        }
+      },
+      "CalcAdditionalServiceDto": {
+        "properties": {
+          "code": {
+            "maxLength": 255
+          },
+          "parameter": {
+            "maxLength": 255
+          }
+        }
+      },
+      "CalcPackageRequestDto": {
+        "properties": {
+          "height": {
+            "format": "int32"
+          },
+          "length": {
+            "format": "int32"
+          },
+          "weight": {
+            "format": "int32"
+          },
+          "width": {
+            "format": "int32"
+          }
+        },
+        "required": [
+          "weight"
+        ]
+      },
+      "CalcResponseAdditionalServiceDto": {
+        "properties": {
+          "code": {},
+          "discount_percent": {
+            "format": "float",
+            "readOnly": true
+          },
+          "discount_sum": {
+            "format": "float",
+            "readOnly": true
+          },
+          "sum": {
+            "format": "float",
+            "readOnly": true
+          },
+          "total_sum": {
+            "format": "float",
+            "readOnly": true
+          },
+          "vat_rate": {
+            "format": "float",
+            "readOnly": true
+          },
+          "vat_sum": {
+            "format": "float",
+            "readOnly": true
+          }
+        },
+        "required": [
+          "code",
+          "discount_percent",
+          "discount_sum",
+          "sum",
+          "total_sum",
+          "vat_rate",
+          "vat_sum"
+        ]
+      },
+      "CalculatorLocationDto": {
+        "properties": {
+          "address": {
+            "maxLength": 255
+          },
+          "city": {
+            "maxLength": 255
+          },
+          "code": {
+            "format": "int32"
+          },
+          "contragent_type": {
+            "maxLength": 20
+          },
+          "country_code": {
+            "maxLength": 2
+          },
+          "latitude": {
+            "format": "double",
+            "maxLength": 20
+          },
+          "longitude": {
+            "format": "double",
+            "maxLength": 20
+          },
+          "postal_code": {
+            "maxLength": 255
+          }
+        }
+      },
+      "CalculatorRequestDto": {
+        "properties": {
+          "additional_order_types": {
+            "items": {
+              "format": "int32"
+            },
+            "uniqueItems": true
+          },
+          "currency": {
+            "format": "int32"
+          },
+          "date": {
+            "pattern": "yyyy-MM-dd'T'HH:mm:ssZ"
+          },
+          "delivery_point": {
+            "maxLength": 255
+          },
+          "from_location": {
+            "$ref": "#/components/schemas/CalculatorLocationDto"
+          },
+          "lang": {
+            "maxLength": 3
+          },
+          "packages": {
+            "items": {
+              "$ref": "#/components/schemas/CalcPackageRequestDto"
+            }
+          },
+          "services": {
+            "items": {
+              "$ref": "#/components/schemas/CalcAdditionalServiceDto"
+            }
+          },
+          "shipment_point": {
+            "maxLength": 255
+          },
+          "tariff_code": {
+            "format": "int32"
+          },
+          "to_location": {
+            "$ref": "#/components/schemas/CalculatorLocationDto"
+          },
+          "type": {
+            "format": "int32"
+          }
+        },
+        "required": [
+          "from_location",
+          "packages",
+          "tariff_code",
+          "to_location"
+        ]
+      },
+      "CalculatorResponseDto": {
+        "properties": {
+          "calendar_max": {
+            "format": "int32"
+          },
+          "calendar_min": {
+            "format": "int32"
+          },
+          "currency": {
+            "maxLength": 3
+          },
+          "delivery_date_range": {
+            "$ref": "#/components/schemas/DeliveryDateRangeDto"
+          },
+          "delivery_sum": {
+            "format": "float"
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/ErrorDto2"
+            }
+          },
+          "period_max": {
+            "format": "int32"
+          },
+          "period_min": {
+            "format": "int32"
+          },
+          "services": {
+            "items": {
+              "$ref": "#/components/schemas/CalcResponseAdditionalServiceDto"
+            }
+          },
+          "total_sum": {
+            "format": "float"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/WarningDto"
+            }
+          },
+          "weight_calc": {
+            "format": "int32"
+          }
+        },
+        "required": [
+          "currency",
+          "delivery_sum",
+          "period_max",
+          "period_min",
+          "total_sum",
+          "weight_calc"
+        ]
+      },
+      "CalculatorTariffListRequestDto": {
+        "properties": {
+          "additional_order_types": {
+            "items": {
+              "format": "int32"
+            },
+            "uniqueItems": true
+          },
+          "currency": {
+            "format": "int32"
+          },
+          "date": {
+            "pattern": "yyyy-MM-dd'T'HH:mm:ssZ"
+          },
+          "delivery_point": {
+            "maxLength": 255
+          },
+          "from_location": {
+            "$ref": "#/components/schemas/CalculatorLocationDto"
+          },
+          "lang": {
+            "maxLength": 3
+          },
+          "packages": {
+            "items": {
+              "$ref": "#/components/schemas/CalcPackageRequestDto"
+            }
+          },
+          "shipment_point": {
+            "maxLength": 255
+          },
+          "to_location": {
+            "$ref": "#/components/schemas/CalculatorLocationDto"
+          },
+          "type": {
+            "format": "int32"
+          }
+        },
+        "required": [
+          "from_location",
+          "packages",
+          "to_location"
+        ]
+      },
+      "CalculatorTariffListResponseDto": {
+        "properties": {
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/ErrorDto2"
+            }
+          },
+          "tariff_codes": {
+            "items": {
+              "$ref": "#/components/schemas/TariffCodeDto"
+            }
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/WarningDto"
+            }
+          }
+        }
+      },
       "CallsResponseDto": {
         "properties": {
           "failed_calls": {
@@ -110,6 +537,16 @@
           }
         }
       },
+      "DeliveryDateRangeDto": {
+        "properties": {
+          "max": {
+            "format": "date"
+          },
+          "min": {
+            "format": "date"
+          }
+        }
+      },
       "DeliveryProblemResponseDto": {
         "properties": {
           "code": {},
@@ -117,6 +554,22 @@
             "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:?\\d{2})$"
           }
         }
+      },
+      "DeliveryRecipientCostRequestDto": {
+        "properties": {
+          "value": {
+            "format": "float"
+          },
+          "vat_rate": {
+            "format": "int32"
+          },
+          "vat_sum": {
+            "format": "float"
+          }
+        },
+        "required": [
+          "value"
+        ]
       },
       "DeliveryRecipientCostResponseDto": {
         "properties": {
@@ -200,6 +653,60 @@
           "reason_code"
         ]
       },
+      "ItemRequestDto": {
+        "properties": {
+          "amount": {
+            "format": "int32"
+          },
+          "brand": {
+            "maxLength": 255
+          },
+          "cost": {},
+          "country_code": {
+            "maxLength": 2
+          },
+          "feacn_code": {
+            "maxLength": 255
+          },
+          "jewel_uin": {},
+          "marking": {},
+          "material": {},
+          "name": {
+            "maxLength": 255
+          },
+          "name_i18n": {
+            "maxLength": 255
+          },
+          "payment": {
+            "$ref": "#/components/schemas/MoneyDto"
+          },
+          "seller": {
+            "$ref": "#/components/schemas/SellerItemDto"
+          },
+          "url": {
+            "maxLength": 255
+          },
+          "used": {},
+          "ware_key": {
+            "maxLength": 50
+          },
+          "weight": {
+            "format": "int32"
+          },
+          "weight_gross": {
+            "format": "int32"
+          },
+          "wifi_gsm": {}
+        },
+        "required": [
+          "amount",
+          "cost",
+          "name",
+          "payment",
+          "ware_key",
+          "weight"
+        ]
+      },
       "ItemResponseDto": {
         "properties": {
           "amount": {
@@ -263,6 +770,22 @@
           "payment",
           "ware_key",
           "weight"
+        ]
+      },
+      "MoneyDto": {
+        "properties": {
+          "value": {
+            "format": "float"
+          },
+          "vat_rate": {
+            "format": "int32"
+          },
+          "vat_sum": {
+            "format": "float"
+          }
+        },
+        "required": [
+          "value"
         ]
       },
       "OfficeCellDimensionsDto": {
@@ -511,6 +1034,98 @@
           "is_working"
         ]
       },
+      "OrderCreateRequestDto": {
+        "properties": {
+          "accompanying_number": {
+            "maxLength": 255
+          },
+          "additional_order_types": {
+            "items": {
+              "format": "int32"
+            },
+            "uniqueItems": true
+          },
+          "comment": {
+            "maxLength": 255
+          },
+          "date_invoice": {
+            "format": "date"
+          },
+          "delivery_point": {
+            "maxLength": 255
+          },
+          "delivery_recipient_cost": {
+            "$ref": "#/components/schemas/DeliveryRecipientCostRequestDto"
+          },
+          "delivery_recipient_cost_adv": {
+            "items": {
+              "$ref": "#/components/schemas/DeliveryCostThresholdDto"
+            }
+          },
+          "delivery_types": {
+            "items": {}
+          },
+          "developer_key": {},
+          "from_location": {
+            "$ref": "#/components/schemas/RequestFromLocationDto"
+          },
+          "has_reverse_order": {},
+          "is_client_return": {},
+          "number": {
+            "maxLength": 40
+          },
+          "packages": {
+            "items": {
+              "$ref": "#/components/schemas/PackageRequestDto"
+            }
+          },
+          "print": {
+            "enum": [
+              "WAYBILL",
+              "BARCODE"
+            ],
+            "maxLength": 7
+          },
+          "recipient": {
+            "$ref": "#/components/schemas/RecipientContactDto"
+          },
+          "seller": {
+            "$ref": "#/components/schemas/SellerDto"
+          },
+          "sender": {
+            "$ref": "#/components/schemas/SenderContactDto"
+          },
+          "services": {
+            "items": {
+              "$ref": "#/components/schemas/AdditionalServiceRequestDto"
+            }
+          },
+          "shipment_point": {
+            "maxLength": 255
+          },
+          "shipper_address": {
+            "maxLength": 255
+          },
+          "shipper_name": {
+            "maxLength": 255
+          },
+          "tariff_code": {
+            "format": "int32"
+          },
+          "to_location": {
+            "$ref": "#/components/schemas/RequestToLocationDto"
+          },
+          "type": {
+            "format": "int32"
+          },
+          "widgetToken": {}
+        },
+        "required": [
+          "packages",
+          "recipient",
+          "tariff_code"
+        ]
+      },
       "OrderDelayReason": {
         "properties": {
           "create_date": {
@@ -680,6 +1295,38 @@
           "code"
         ]
       },
+      "PackageRequestDto": {
+        "properties": {
+          "comment": {
+            "maxLength": 255
+          },
+          "height": {
+            "format": "int32"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ItemRequestDto"
+            }
+          },
+          "length": {
+            "format": "int32"
+          },
+          "number": {
+            "maxLength": 30
+          },
+          "package_id": {},
+          "weight": {
+            "format": "int32"
+          },
+          "width": {
+            "format": "int32"
+          }
+        },
+        "required": [
+          "number",
+          "weight"
+        ]
+      },
       "PackageResponseDto": {
         "properties": {
           "barcode": {
@@ -737,6 +1384,84 @@
         },
         "required": [
           "number"
+        ]
+      },
+      "PrintOrderDto": {
+        "properties": {
+          "cdek_number": {
+            "format": "int64"
+          },
+          "order_uuid": {
+            "format": "uuid"
+          }
+        }
+      },
+      "PrintStatusDto": {
+        "properties": {
+          "code": {
+            "enum": [
+              "ACCEPTED",
+              "PROCESSING",
+              "READY",
+              "INVALID",
+              "REMOVED"
+            ]
+          },
+          "date_time": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:?\\d{2})$"
+          },
+          "name": {}
+        },
+        "required": [
+          "code",
+          "date_time",
+          "name"
+        ]
+      },
+      "RecipientContactDto": {
+        "properties": {
+          "company": {
+            "maxLength": 255
+          },
+          "contragent_type": {
+            "maxLength": 255
+          },
+          "email": {
+            "maxLength": 255
+          },
+          "name": {
+            "maxLength": 255
+          },
+          "passport_date_of_birth": {
+            "format": "date"
+          },
+          "passport_date_of_issue": {
+            "format": "date"
+          },
+          "passport_number": {
+            "maxLength": 30
+          },
+          "passport_organization": {
+            "maxLength": 255
+          },
+          "passport_requirements_satisfied": {
+            "readOnly": true
+          },
+          "passport_series": {
+            "maxLength": 4
+          },
+          "phones": {
+            "items": {
+              "$ref": "#/components/schemas/PhoneDto"
+            }
+          },
+          "tin": {
+            "maxLength": 12
+          }
+        },
+        "required": [
+          "name",
+          "phones"
         ]
       },
       "RecipientResponseContactDto": {
@@ -854,6 +1579,61 @@
           "type"
         ]
       },
+      "RequestFromLocationDto": {
+        "properties": {
+          "address": {
+            "maxLength": 255
+          },
+          "city": {
+            "maxLength": 255
+          },
+          "city_uuid": {
+            "format": "uuid"
+          },
+          "code": {
+            "format": "int32"
+          },
+          "country": {},
+          "country_code": {
+            "maxLength": 2
+          },
+          "fias_guid": {
+            "format": "uuid"
+          },
+          "fias_region_guid": {
+            "format": "uuid"
+          },
+          "kladr_code": {
+            "deprecated": true,
+            "maxLength": 255
+          },
+          "latitude": {
+            "format": "double"
+          },
+          "longitude": {
+            "format": "double"
+          },
+          "payment_limit": {
+            "format": "double"
+          },
+          "postal_code": {
+            "maxLength": 255
+          },
+          "region": {
+            "maxLength": 255
+          },
+          "region_code": {
+            "format": "int32"
+          },
+          "sub_region": {
+            "maxLength": 255
+          },
+          "time_zone": {}
+        },
+        "required": [
+          "address"
+        ]
+      },
       "RequestInfoDto": {
         "properties": {
           "date_time": {
@@ -885,6 +1665,61 @@
           }
         },
         "title": "RequestInfoDto"
+      },
+      "RequestToLocationDto": {
+        "properties": {
+          "address": {
+            "maxLength": 255
+          },
+          "city": {
+            "maxLength": 255
+          },
+          "city_uuid": {
+            "format": "uuid"
+          },
+          "code": {
+            "format": "int32"
+          },
+          "country": {},
+          "country_code": {
+            "maxLength": 2
+          },
+          "fias_guid": {
+            "format": "uuid"
+          },
+          "fias_region_guid": {
+            "format": "uuid"
+          },
+          "kladr_code": {
+            "deprecated": true,
+            "maxLength": 255
+          },
+          "latitude": {
+            "format": "double"
+          },
+          "longitude": {
+            "format": "double"
+          },
+          "payment_limit": {
+            "format": "double"
+          },
+          "postal_code": {
+            "maxLength": 255
+          },
+          "region": {
+            "maxLength": 255
+          },
+          "region_code": {
+            "format": "int32"
+          },
+          "sub_region": {
+            "maxLength": 255
+          },
+          "time_zone": {}
+        },
+        "required": [
+          "address"
+        ]
       },
       "RescheduledCallResponseDto": {
         "properties": {
@@ -957,6 +1792,26 @@
         "properties": {
           "entity": {
             "$ref": "#/components/schemas/OrderResponseDto"
+          },
+          "related_entities": {
+            "items": {
+              "$ref": "#/components/schemas/RelatedEntityDto"
+            }
+          },
+          "requests": {
+            "items": {
+              "$ref": "#/components/schemas/RequestDto"
+            }
+          }
+        },
+        "required": [
+          "requests"
+        ]
+      },
+      "ResponseDtoRootEntityDto": {
+        "properties": {
+          "entity": {
+            "$ref": "#/components/schemas/RootEntityDto"
           },
           "related_entities": {
             "items": {
@@ -1127,6 +1982,16 @@
           "direct_package_number"
         ]
       },
+      "RootEntityDto": {
+        "properties": {
+          "uuid": {
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "uuid"
+        ]
+      },
       "SellerDto": {
         "properties": {
           "address": {
@@ -1159,6 +2024,55 @@
           "ownership_form": {},
           "phone": {}
         }
+      },
+      "SenderContactDto": {
+        "properties": {
+          "company": {
+            "maxLength": 255
+          },
+          "contragent_type": {
+            "enum": [
+              "LEGAL_ENTITY",
+              "INDIVIDUAL"
+            ],
+            "maxLength": 255
+          },
+          "email": {
+            "maxLength": 255
+          },
+          "name": {
+            "maxLength": 255
+          },
+          "passport_date_of_birth": {
+            "format": "date"
+          },
+          "passport_date_of_issue": {
+            "format": "date"
+          },
+          "passport_number": {
+            "maxLength": 30
+          },
+          "passport_organization": {
+            "maxLength": 255
+          },
+          "passport_requirements_satisfied": {
+            "readOnly": true
+          },
+          "passport_series": {
+            "maxLength": 4
+          },
+          "phones": {
+            "items": {
+              "$ref": "#/components/schemas/PhoneDto"
+            }
+          },
+          "tin": {
+            "maxLength": 12
+          }
+        },
+        "required": [
+          "name"
+        ]
       },
       "SenderResponseContactDto": {
         "properties": {
@@ -1265,6 +2179,48 @@
         ],
         "type": "object"
       },
+      "TariffCodeDto": {
+        "properties": {
+          "calendar_max": {
+            "format": "int32"
+          },
+          "calendar_min": {
+            "format": "int32"
+          },
+          "delivery_date_range": {
+            "$ref": "#/components/schemas/DeliveryDateRangeDto"
+          },
+          "delivery_mode": {
+            "format": "int32"
+          },
+          "delivery_sum": {
+            "format": "float"
+          },
+          "period_max": {
+            "format": "int32"
+          },
+          "period_min": {
+            "format": "int32"
+          },
+          "tariff_code": {
+            "format": "int32"
+          },
+          "tariff_description": {
+            "maxLength": 255
+          },
+          "tariff_name": {
+            "maxLength": 255
+          }
+        },
+        "required": [
+          "delivery_mode",
+          "delivery_sum",
+          "period_max",
+          "period_min",
+          "tariff_code",
+          "tariff_name"
+        ]
+      },
       "V2LocationCityDto": {
         "nullable": false,
         "properties": {
@@ -1361,6 +2317,133 @@
           "message"
         ]
       },
+      "WaybillDto": {
+        "properties": {
+          "copy_count": {
+            "format": "int32"
+          },
+          "orders": {
+            "items": {
+              "$ref": "#/components/schemas/PrintOrderDto"
+            }
+          },
+          "statuses": {
+            "items": {
+              "$ref": "#/components/schemas/PrintStatusDto"
+            },
+            "uniqueItems": true
+          },
+          "type": {
+            "enum": [
+              "tpl_china",
+              "tpl_armenia",
+              "tpl_russia",
+              "tpl_english",
+              "tpl_italian",
+              "tpl_korean",
+              "tpl_latvian",
+              "tpl_lithuanian",
+              "tpl_german",
+              "tpl_turkish",
+              "tpl_czech",
+              "tpl_thailand",
+              "tpl_invoice"
+            ],
+            "maxLength": 255
+          },
+          "url": {},
+          "uuid": {
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "orders",
+          "statuses",
+          "uuid"
+        ]
+      },
+      "WaybillGetResponseDto": {
+        "properties": {
+          "entity": {
+            "$ref": "#/components/schemas/WaybillDto"
+          },
+          "related_entities": {
+            "items": {
+              "$ref": "#/components/schemas/RelatedEntityDto"
+            }
+          },
+          "requests": {
+            "items": {
+              "$ref": "#/components/schemas/RequestDto"
+            }
+          }
+        },
+        "required": [
+          "related_entities",
+          "requests"
+        ]
+      },
+      "WaybillPrintResponseDto": {
+        "properties": {
+          "entity": {
+            "$ref": "#/components/schemas/WaybillResponseRootEntityDto"
+          },
+          "related_entities": {
+            "items": {
+              "$ref": "#/components/schemas/RelatedEntityDto"
+            }
+          },
+          "requests": {
+            "items": {
+              "$ref": "#/components/schemas/RequestDto"
+            }
+          }
+        },
+        "required": [
+          "requests"
+        ]
+      },
+      "WaybillRequestDto": {
+        "properties": {
+          "copy_count": {
+            "default": 2,
+            "format": "int32"
+          },
+          "orders": {
+            "items": {
+              "$ref": "#/components/schemas/PrintOrderDto"
+            }
+          },
+          "type": {
+            "enum": [
+              "tpl_china",
+              "tpl_armenia",
+              "tpl_russia",
+              "tpl_english",
+              "tpl_italian",
+              "tpl_korean",
+              "tpl_latvian",
+              "tpl_lithuanian",
+              "tpl_german",
+              "tpl_turkish",
+              "tpl_czech",
+              "tpl_thailand",
+              "tpl_invoice"
+            ],
+            "maxLength": 255
+          }
+        },
+        "required": [
+          "orders"
+        ]
+      },
+      "WaybillResponseRootEntityDto": {
+        "properties": {
+          "uuid": {
+            "format": "uuid"
+          }
+        }
+      },
       "WebhookDto": {
         "properties": {
           "type": {
@@ -1418,6 +2501,112 @@
   },
   "openapi": "3.0.1",
   "paths": {
+    "/v2/calculator/tariff": {
+      "post": {
+        "operationId": "tariff",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "header",
+            "name": "developer-key",
+            "required": false,
+            "schema": {},
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CalculatorRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalculatorResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimplifiedResponseDto1"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "calculator"
+        ]
+      }
+    },
+    "/v2/calculator/tarifflist": {
+      "post": {
+        "operationId": "tariffList",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "header",
+            "name": "developer-key",
+            "required": false,
+            "schema": {},
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CalculatorTariffListRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalculatorTariffListResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimplifiedResponseDto1"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "calculator"
+        ]
+      }
+    },
     "/v2/deliverypoints": {
       "get": {
         "operationId": "search",
@@ -2161,9 +3350,101 @@
         "tags": [
           "order"
         ]
+      },
+      "post": {
+        "operationId": "register_1",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "header",
+            "name": "developer-key",
+            "required": false,
+            "schema": {},
+            "style": "simple"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderCreateRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseDtoRootEntityDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseDtoRootEntityDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "order"
+        ]
       }
     },
     "/v2/orders/{uuid}": {
+      "delete": {
+        "operationId": "delete",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "path",
+            "name": "uuid",
+            "required": true,
+            "schema": {},
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseDtoRootEntityDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseDtoRootEntityDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "order"
+        ]
+      },
       "get": {
         "operationId": "get_2",
         "parameters": [
@@ -2212,6 +3493,254 @@
         ],
         "tags": [
           "order"
+        ]
+      }
+    },
+    "/v2/print/barcodes": {
+      "post": {
+        "operationId": "barcodePrint",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BarcodeRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarcodePrintResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimplifiedResponseDto1"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "print"
+        ]
+      }
+    },
+    "/v2/print/barcodes/{uuid}": {
+      "get": {
+        "operationId": "barcodeGet",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "path",
+            "name": "uuid",
+            "required": true,
+            "schema": {
+              "format": "uuid"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarcodeGetResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimplifiedResponseDto1"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "print"
+        ]
+      }
+    },
+    "/v2/print/barcodes/{uuid}.pdf": {
+      "get": {
+        "operationId": "barcodeDownload",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "path",
+            "name": "uuid",
+            "required": true,
+            "schema": {
+              "format": "uuid"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "format": "byte"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "print"
+        ]
+      }
+    },
+    "/v2/print/orders": {
+      "post": {
+        "operationId": "waybillPrint",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WaybillRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaybillPrintResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimplifiedResponseDto1"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "print"
+        ]
+      }
+    },
+    "/v2/print/orders/{uuid}": {
+      "get": {
+        "operationId": "waybillGet",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "path",
+            "name": "uuid",
+            "required": true,
+            "schema": {
+              "format": "uuid"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaybillGetResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimplifiedResponseDto1"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "print"
+        ]
+      }
+    },
+    "/v2/print/orders/{uuid}.pdf": {
+      "get": {
+        "operationId": "waybillDownload",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "path",
+            "name": "uuid",
+            "required": true,
+            "schema": {
+              "format": "uuid"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {
+                  "format": "byte"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "print"
         ]
       }
     },

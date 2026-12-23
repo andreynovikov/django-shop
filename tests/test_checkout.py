@@ -281,14 +281,27 @@ class ChoiceTests(Base):
         order.refresh_from_db()
         self.assertEqual(order.delivery_info, f'СДЭК, пункт выдачи KLG1: Калуга, {address}')
 
-    def test_cdek_parcel_locker(self):
+    def test_cdek_parcel_lockers_are_no_longer_chosen(self):
         order = self.order()
-        self.expect_token()
-        self.expect_point('KLG5', office('KLG5', kind='POSTAMAT'))
         response = self.choose(order, delivery=Order.DELIVERY_CDEK, mode='postamat', city_code=KALUGA, point_code='KLG5')
-        self.assertEqual(response.status_code, 200, response.content)
-        order.refresh_from_db()
-        self.assertEqual(order.delivery_info, 'СДЭК, постамат KLG5: Калуга, ул. Глаголева, 2А')
+        self.assertEqual((response.status_code, list(response.json())), (400, ['mode']))
+        # an order that has one already shows it
+        self.draft(order, mode=Shipment.MODE_POSTAMAT, point_code='KLG5')
+        Order.objects.filter(pk=order.pk).update(delivery=Order.DELIVERY_CDEK)
+        response = self.client.get(f'/api/v0/orders/{order.pk}/')
+        self.assertEqual((response.json()['shipment']['mode'], response.json()['shipment']['point_code']), ('postamat', 'KLG5'))
+
+    def test_another_cdek_point_voids_the_quote(self):
+        order = self.order()
+        shipment = self.draft(order, tariff_code=136, tariff_name='Посылка', price_prepaid=500, price_cod=500)
+        self.expect_token()
+        for code, tariff in (('KLG1', 136), ('KLG2', None)):
+            with self.subTest(code):
+                self.expect_point(code, office(code))
+                response = self.choose(order, delivery=Order.DELIVERY_CDEK, mode='office', city_code=KALUGA, point_code=code)
+                self.assertEqual(response.status_code, 200, response.content)
+                shipment.refresh_from_db()
+                self.assertEqual((shipment.point_code, shipment.tariff_code), (code, tariff))
 
     def test_cdek_point_where_parcels_cannot_be_taken(self):
         order = self.order()
@@ -411,7 +424,7 @@ class CdekSearchTests(Base):
 
     def test_invalid_points_query(self):
         order = self.order()
-        for params in ({'city': KALUGA}, {'city': KALUGA, 'mode': 'door'}, {'city': 'Калуга', 'mode': 'office'}, {'mode': 'office'}):
+        for params in ({'city': KALUGA, 'mode': 'postamat'}, {'city': KALUGA, 'mode': 'door'}, {'city': 'Калуга', 'mode': 'office'}, {'mode': 'office'}):
             with self.subTest(params):
                 self.assertEqual(self.client.get(f'/api/v0/orders/{order.pk}/delivery/cdek/points/', params).status_code, 400)
 

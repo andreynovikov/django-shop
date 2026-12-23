@@ -238,7 +238,7 @@ class Order(models.Model):
 
     # status for the signals, what decides whether a collected order can be paid online (shop/signals.py), and its CDEK
     # number (integrations/cdek/signals.py)
-    tracker = FieldTracker(fields=['status', 'payment', 'seller_id', 'delivery_price', 'delivery', 'delivery_tracking_number'])
+    tracker = FieldTracker(fields=['status', 'payment', 'paid', 'seller_id', 'delivery_price', 'delivery', 'delivery_tracking_number'])
 
     @property
     def in_checkout(self):
@@ -308,7 +308,7 @@ class Order(models.Model):
         for item in self.items.all():
             if item.product.prom_weight == 0:
                 return None
-            weight += item.product.prom_weight
+            weight += item.product.prom_weight * item.quantity
         return weight
 
     @property
