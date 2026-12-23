@@ -1218,8 +1218,11 @@ Use the branch, deployment name, port and directory from the table.
   and the image production runs. Until `DELETE` in the workflow is `true`, a run only lists in its summary what it would
   delete. The workflow's token may delete only from packages that give this repository the Admin role: in each
   package's settings, Manage Actions access.
-- [PR review](../.github/workflows/pr-review.yml) runs automated code reviews on published pull requests using the
-  repository secret `GEMINI_API_KEY` (from Google AI Studio). Its model, `gemini-4-neon` thinking at `medium`, has no
+- [PR review](../.github/workflows/pr-review.yml) runs automated code reviews on published pull requests while the
+  repository variable `PR_REVIEW` is `on` (`gh variable set PR_REVIEW --body on`). It is off since December 2026 for
+  its cost: the job is skipped, which passes the `review` check. Don't disable the workflow on GitHub instead, as the
+  check would never report and every pull request would wait for it. The reviews use the
+  repository secret `GEMINI_API_KEY` (from Google AI Studio). Their model, `gemini-4-neon` thinking at `medium`, has no
   free tier, so the key's project needs billing; each run reports the tokens it used as a notice. When Critical issues
   are found, it posts a request-changes review and fails the `review` check. A review that fails, comes back empty, or
   doesn't end with its verdict line fails the check too: the review posted says so, with Google's error when there is
