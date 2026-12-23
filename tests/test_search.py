@@ -54,6 +54,17 @@ class WordsTests(SimpleTestCase):
             with self.subTest(typed):
                 self.assertEqual(search.split_words(typed), [word])
 
+    def test_words_of_a_query(self):
+        """ Each word once, but every preposition: what follows one isn't what is asked for """
+        self.assertEqual(search.query_words('для ткани лапка доя машины, лапка'), ['для', 'ткани', 'лапка', 'для', 'машины'])
+        self.assertEqual(search.query_words('1 для 2 для 3 4 5 6 7 8 9')[-1], '8')  # eight besides the prepositions
+
+    def test_typing_errors(self):
+        for word, right, errors in (('игла', 'игла', 0), ('игда', 'игла', 1), ('игл', 'игла', 1), ('иигла', 'игла', 1), ('илга', 'игла', 1),
+                                    ('флезилин', 'флизелин', 2), ('саратов', 'салатово', 2), ('', 'игла', 4)):
+            with self.subTest(word):
+                self.assertEqual(search.typing_errors(word, right), errors)
+
     def test_long_query_is_cut(self):
         self.assertLessEqual(len(search.normalize('нитки ' * 1000)), search.MAX_LENGTH)
 
@@ -67,9 +78,10 @@ class Base(TestCase):
         self.machines = Category.objects.create(name='Швейные машины', slug='machines', parent=root)
         self.overlocks = Category.objects.create(name='Оверлоки и коверлоки', slug='overlocks', parent=root)
         self.needles = Category.objects.create(name='Иглы для машин', slug='needles', parent=root)
-        self.singer = Manufacturer.objects.create(code='singer', name='Singer')
-        self.janome = Manufacturer.objects.create(code='janome', name='Janome')
-        self.gutermann = Manufacturer.objects.create(code='gutermann', name='Gutermann')
+        # ids of their own: one that the database gives may be 49, which products without a brand get
+        self.singer = Manufacturer.objects.create(pk=1001, code='singer', name='Singer')
+        self.janome = Manufacturer.objects.create(pk=1002, code='janome', name='Janome')
+        self.gutermann = Manufacturer.objects.create(pk=1003, code='gutermann', name='Gutermann')
         self.client = StorefrontClient()
         for pk, title, fields, category in (
             (1, 'Singer Heavy Duty 4423', {'whatisit': 'Швейная машина', 'manufacturer': self.singer, 'descr': 'Шьёт толстые ткани'}, self.machines),
@@ -106,7 +118,7 @@ class SearchTests(Base):
             ('janome memory', [2]),  # the brand and the title
             ('оверлок', [4]),  # the type
             ('коверлок', [4]),  # the category
-            ('ТОЛСТАЯ ткань', [1]),  # the description, in another form
+            ('ОВЕРЛОКИ', [4]),  # in another form
             ('98402228', [8]), ('984022', [8]),  # the start of a part number
             ('madeira', [8]),  # though the title has a Cyrillic letter in it
             ('gutermann', [6]), ('gütermann', [6]),
@@ -149,6 +161,7 @@ class SearchTests(Base):
         self.assertEqual(self.ids('иголки для джинсов'), [5])
         self.assertEqual(self.ids('нитки для вышивания'), [6])
         self.assertEqual(self.ids('оверлок merrylock'), [4])
+        self.assertEqual(self.ids('zinger'), [1])  # added to an earlier synonym
 
     def test_synonym_of_staff_works_at_once(self):
         self.assertEqual(self.ids('бобина'), [])
@@ -163,7 +176,7 @@ class SearchTests(Base):
         self.assertEqual(self.ids('бобина'), [])
 
     def test_corrects_typing_errors(self):
-        for text, correction, first in (('аверлок', 'оверлок', 4), ('zinger', 'singer', 1), ('швейная машына', 'швейная машина', 1),
+        for text, correction, first in (('аверлок', 'оверлок', 4), ('singre', 'singer', 1), ('шпулльки', 'шпульки', 7), ('швейная машына', 'швейная машина', 1),
                                         ('жданоме', 'джаноме', 2)):
             with self.subTest(text):
                 data = self.get(text)
@@ -172,11 +185,60 @@ class SearchTests(Base):
                 self.assertNotIn('partial', data)
 
     def test_keyboard_layout(self):
-        for text, correction, found in (('l;fyjvt', 'джаноме', 2), ('jdthkjr', 'оверлок', 4), ('ыштпук', 'singer', 1)):
+        add_product(10, title='Юбка', enabled=True, sites=[self.site])
+        search.update_index([10])
+        for text, correction, found in (('l;fyjvt', 'джаноме', 2), ('jdthkjr', 'оверлок', 4), ('ыштпук', 'singer', 1), ('.,rf', 'юбка', 10)):
             with self.subTest(text):
                 data = self.get(text)
                 self.assertEqual(data['correction'], correction)
                 self.assertIn(found, [product['id'] for product in data['results']])
+
+    def test_what_is_only_described(self):
+        """ A machine for thick fabrics is no fabric, but the closest to it here """
+        data = self.get('ткань')
+        self.assertEqual([product['id'] for product in data['results']], [1])
+        self.assertIs(data['partial'], True)
+        add_product(10, title='Ткань хлопковая', enabled=True, sites=[self.site], descr='С толстыми нитками')
+        search.update_index([10])
+        data = self.get('ткань')
+        self.assertEqual([product['id'] for product in data['results']], [10])
+        self.assertNotIn('partial', data)
+        self.assertEqual(self.ids('толстая ткань'), [10])  # one of the words that name the thing may be described
+        self.assertEqual(sorted(self.ids('машина для толстой ткани')), [1])  # and what it is for
+
+    def test_closest_keep_the_thing(self):
+        """ When nothing is just that: the same thing for something else, not something else for the same """
+        for pk, title in ((10, 'Пенал дорожный'), (11, 'Спицы круговые'), (12, 'Шнур эластичный'), (13, 'Лента атласная')):
+            add_product(pk, title=title, enabled=True, sites=[self.site], descr='Атласный шнур' if pk == 10 else '')
+        search.update_index()
+        for text, ids in (('пенал для спиц', [10]), ('пенал для спиц brother', [10]), ('атласный шнур', [12, 13]), ('шнур janome 123', [12])):
+            with self.subTest(text):
+                data = self.get(text)
+                self.assertEqual(sorted(product['id'] for product in data['results']), ids)
+                self.assertIs(data['partial'], True)
+
+    def test_closest_have_the_whole_name_if_any_do(self):
+        """ Not the threads for a machine beside the machines, when none of them is for leather """
+        add_product(10, title='Нитки швейные', enabled=True, sites=[self.site], descr='Для любой машины')
+        search.update_index([10])
+        data = self.get('швейная машина для кожи brother')
+        self.assertIn(1, [product['id'] for product in data['results']])
+        self.assertNotIn(10, [product['id'] for product in data['results']])
+        self.assertIs(data['partial'], True)
+
+    def test_short_number_alone_is_not_close(self):
+        self.assertEqual(self.ids('юки 1024'), [])
+        self.assertEqual(self.ids('singer 1024'), [1])
+        self.assertEqual(self.ids('1024'), [6])
+        self.assertEqual(self.ids('юки 98402228'), [8])
+
+    def test_mistyped_and_repeated_words(self):
+        for text, first in (('сумка доя швейной машины', 3), ('машинка машинка', 1), ('машинка неизвестная', 1)):
+            with self.subTest(text):
+                data = self.get(text)
+                self.assertEqual(data['results'][0]['id'], first)
+                self.assertGreater(data['results'][0]['rank'], 0.1)
+        self.assertNotIn('partial', self.get('сумка доя швейной машины'))
 
     def test_some_of_the_words(self):
         """ What the shop doesn't have: the nearest it has, and the list says so """
@@ -211,6 +273,24 @@ class SearchTests(Base):
         Product.objects.filter(pk=21).update(num=-1)  # waits to be counted
         self.assertEqual(self.ids('ножницы')[0], 21)
 
+    def test_brand_alone_by_the_value_of_the_orders(self):
+        """ Its machines before its needles, that are ordered more often """
+        add_product(20, title='Иглы Singer 2020', enabled=True, sites=[self.site], manufacturer=self.singer, price=200, type_prefix='Иглы для швейных машин')
+        Product.objects.filter(pk=1).update(price=30000)
+        search.update_index()
+        ProductSearchData.objects.filter(pk=20).update(popularity=300)
+        ProductSearchData.objects.filter(pk=1).update(popularity=100)
+        self.assertEqual(self.ids('singer'), [1, 20])
+        self.assertEqual(self.ids('иглы singer'), [20])
+
+    def test_type_of_more_words(self):
+        """ 'Нитки швейные' are the thread asked for, scissors of its category are not """
+        category = Category.objects.create(name='Нитки', slug='threads', parent=self.machines.parent)
+        add_product(20, title='Ножницы для ниток', enabled=True, sites=[self.site], categories=[category], type_prefix='Ножницы для рукоделия')
+        add_product(21, title='Dor Tak №40/2', enabled=True, sites=[self.site], type_prefix='Нитки швейные')
+        search.update_index()
+        self.assertEqual(self.ids('нитки')[-1], 20)
+
     def test_picking_a_filter_does_not_change_the_words(self):
         """ The filters narrow what the text finds: it isn't searched for again in what they leave """
         self.assertEqual(self.ids('singer', manufacturer=self.janome.pk), [])
@@ -235,6 +315,17 @@ class SearchTests(Base):
                 self.assertEqual([product['id'] for product in data['results']], [7])
                 self.assertNotIn('correction', data)
                 self.assertIs(data['partial'], True)
+
+    def test_words_that_are_not_close_enough(self):
+        """ Another word is no typing error: a wrong product is worse than none """
+        for pk in range(70, 95):
+            add_product(pk, title=f'Гайка салатовая {pk}', enabled=True, sites=[self.site])
+        self.index()
+        for text in ('чайка', 'саратов', 'сингл', 'ро', 'иг'):
+            with self.subTest(text):
+                self.assertNotIn('correction', self.get(text))
+        self.assertEqual(self.get('гафка')['correction'], 'гайка')
+        self.assertEqual(self.get('салатавоя')['correction'], 'салатовая')
 
     def test_right_words_are_not_corrected(self):
         """ Words of products that this storefront doesn't sell, and those with synonyms """
@@ -316,7 +407,6 @@ class IndexTests(Base):
             cursor.execute('SET LOCAL enable_seqscan = off')
         found = search.Search('швейная машинка', Product.objects.all())
         self.assertIn('fts_vector', Product.objects.filter(fts_vector=search.ParsedQuery(found.query)).explain())
-        self.assertIn('shop_searchword_trgm', SearchWord.objects.filter(word__trigram_similar='аверлок').explain())
 
 
 class ProductFormTests(Base):
@@ -373,8 +463,8 @@ class EvaluateSearchTests(Base):
     def test_report(self):
         output, _ = self.evaluate('аверлок', 'шпульки brother', 'бернина', '')
         self.assertIn('аверлок [1] → оверлок', output)
-        self.assertIn('шпульки brother [1] some words', output)
-        self.assertIn('3 queries: 1 found nothing (33%), 1 by some of the words, 1 corrected', output)
+        self.assertIn('шпульки brother [1] closest', output)
+        self.assertIn('3 queries: 1 found nothing (33%), 1 only the closest products, 1 corrected', output)
 
     def test_sheet_to_compare(self):
         """ The lists of both searches, and in another file which of them is ours """

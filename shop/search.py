@@ -6,25 +6,31 @@ language model gave it (ProductSearchData.keywords), together with how often it 
 product, the nightly shop.tasks.update_search_index for all of them, which picks up what no save tells of: renamed
 categories and brands, orders, products changed by an import.
 
-Search finds the products that have every word of the query or a synonym of it (SearchSynonym). When there are none,
-it goes on until something is found:
+Search finds the products that have every word of the query or a synonym of it (SearchSynonym). What the query names, such
+as 'лампа' in 'лампа для janome 550e', must be in the product's name, type, categories or given words: a description that
+mentions a lamp doesn't make the machine one. What it is for, brands and models may be anywhere. When there is no such
+product, the search goes on until something is found:
 1. a query typed in the other keyboard layout is read in the right one ('l;fyjvt' is 'джаноме');
 2. words that no product has are corrected to the closest ones of the catalog (SearchWord), see Search.correction;
-3. products with some of the words do, the more the better, see Search.partial.
+3. the closest products do, see Search.partial: the thing that the query names, for something else; then those with a
+   part of its name ('шнур' for 'атласный шнур'); then those that only mention the words. In each case the more words,
+   the better.
 
-The best matches come first: by how well the texts match, by orders of the last year, with products of the very type asked
-for ahead of their accessories, and those out of stock behind.
+The best matches come first: by how well the texts match, by orders of the last year (by their value when the query is only a
+brand or a model, whose machines matter more than the needles), with products of the very type asked for ahead of their
+accessories, and those out of stock behind.
 """
 import datetime
-import difflib
 import re
 import unicodedata
+from functools import reduce
 from itertools import combinations
+from operator import and_
 
 from django.contrib.postgres.search import SearchQuery, SearchRank, TrigramSimilarity, quote_lexeme
 from django.core.cache import cache
 from django.db import connection, transaction
-from django.db.models import Case, ExpressionWrapper, F, FloatField, Value, When
+from django.db.models import Case, ExpressionWrapper, F, FloatField, Q, Value, When
 from django.db.models.functions import Coalesce, Ln
 from django.utils import timezone
 
@@ -38,14 +44,22 @@ MAX_WORDS = 8
 
 # Weights of ts_rank for the parts of the index: D, C, B, A
 WEIGHTS = [0.05, 0.2, 0.4, 1.0]
+NAMING = 'ABC'  # the parts that say what the product is, all but its descriptions
+ALL_NAMED, ONE_NAMED = 'all', 'one'  # how many of the words that name the thing must be there
 POPULARITY = 0.5  # how much a product's orders lift it, on a logarithmic scale
 TYPE_BOOST = 3.0  # of a product whose type the query names: machines before their accessories
 OUT_OF_STOCK = 0.2
 
-# How close a word of the catalog must be to a mistyped one, and how long that one must be to be corrected
-CLOSE = 0.72
+# Typing errors that are corrected: two in a word of that many letters, one in a shorter one. The first letter is seldom
+# wrong: when it is, only a longer word is corrected, and only that ('чайка' is no 'гайка').
 MIN_CORRECTED = 4
+TWO_ERRORS = 8
+WRONG_START = 6
+SHORT, COMMON = 5, 20  # words up to SHORT letters are close to many, so they are corrected only to those of COMMON products
+SIMILAR = 0.15  # trigram similarity of the words compared letter by letter
 CORRECTIONS = 3  # the closest words tried
+MIN_OTHER_LAYOUT = 4  # letters and digits typed in the wrong layout: fewer make some sense in either
+SHORT_NUMBER = 4  # digits of a number that finds colors and sizes as well: alone it isn't enough for a closest product
 # A word that the catalog has is right, though this storefront sells nothing by it, unless another is that many times
 # more common: titles have typing errors too
 MORE_COMMON = 10
@@ -61,6 +75,7 @@ EN_KEYS = "`qwertyuiop[]asdfghjkl;'zxcvbnm,."
 RU_KEYS = 'ёйцукенгшщзхъфывапролджэячсмитьбю'
 TO_RU = str.maketrans(EN_KEYS, RU_KEYS)
 TO_EN = str.maketrans(RU_KEYS, EN_KEYS)
+MISTYPED_FOR = ('доя', 'жля', 'лдя', 'доч')  # 'для', too short to be corrected as other words are
 
 # Letters that look the same in both alphabets, small or capital: titles have words such as 'Мadeira' with a Cyrillic М
 LATIN_LOOKALIKES = 'aeopcxykmtbh'
@@ -69,6 +84,7 @@ TO_LATIN = str.maketrans(CYRILLIC_LOOKALIKES, LATIN_LOOKALIKES)
 TO_CYRILLIC = str.maketrans(LATIN_LOOKALIKES, CYRILLIC_LOOKALIKES)
 CYRILLIC = re.compile('[а-яё]')
 LATIN = re.compile('[a-z]')
+MODEL = re.compile(r'[a-z\d]')
 MIXED = '[a-zA-Z][а-яА-ЯёЁ]|[а-яА-ЯёЁ][a-zA-Z]'
 
 
@@ -92,6 +108,19 @@ def normalize(text):
 
 def split_words(text):
     return [unmix(word) for word in WORD.findall(normalize(text))]
+
+
+def query_words(text):
+    """ The words of a query that are looked up, each once (see ranked_by), with the prepositions between them """
+    words = []
+    for word in split_words(text):
+        if word in PREPOSITIONS or word in MISTYPED_FOR:
+            words.append('для' if word in MISTYPED_FOR else word)
+        elif word not in words:
+            words.append(word)
+        if sum(word not in PREPOSITIONS for word in words) == MAX_WORDS:
+            break
+    return words
 
 
 def stems_of(words):
@@ -128,11 +157,15 @@ def load_synonyms():
     return synonyms
 
 
-def term(stem):
-    """ A lexeme of a tsquery. The start of a model or part number is enough: '4423' for 4423S, 'sk840' for SK840N """
+def term(stem, weights=''):
+    """
+    A lexeme of a tsquery, in the parts of the index with these weights or in any. The start of a model or part number is
+    enough: '4423' for 4423S, 'sk840' for SK840N.
+    """
     digits = sum(char.isdigit() for char in stem)
     prefix = stem.isalnum() and (digits >= 4 or 0 < digits < len(stem) and len(stem) > 2)
-    return quote_lexeme(stem) + (':*' if prefix else '')
+    options = ('*' if prefix else '') + weights
+    return quote_lexeme(stem) + (f':{options}' if options else '')
 
 
 class ParsedQuery(SearchQuery):
@@ -147,12 +180,20 @@ class Segment:
     """
     def __init__(self, words, alternatives, names_thing):
         self.words = words
-        self.names_thing = names_thing
         self.alternatives = list(dict.fromkeys(alternatives))  # tuples of stems
+        # Brands and models, which have Latin letters or digits here, say which thing or what it fits, not what it is
+        self.names_thing = names_thing and not any(MODEL.search(stem) for stems in self.alternatives for stem in stems)
+
+    def tsquery(self, weights=''):
+        return '({})'.format(' | '.join(' & '.join(term(stem, weights) for stem in stems) for stems in self.alternatives))
 
     @property
-    def tsquery(self):
-        return '({})'.format(' | '.join(' & '.join(map(term, stems)) for stems in self.alternatives))
+    def is_short_number(self):
+        return all(word.isdigit() and len(word) <= SHORT_NUMBER for word in self.words)
+
+    @property
+    def stems(self):
+        return sorted({stem for stems in self.alternatives for stem in stems})
 
 
 def segments_of(words):
@@ -176,15 +217,34 @@ def segments_of(words):
     return segments
 
 
+def typing_errors(word, right):
+    """ Letters to change, add, drop or swap with the next one to get the right word """
+    before, last = None, list(range(len(right) + 1))
+    for row, letter in enumerate(word, 1):
+        current = [row]
+        for column, other in enumerate(right, 1):
+            errors = min(last[column] + 1, current[-1] + 1, last[column - 1] + (letter != other))
+            if before and column > 1 and letter == right[column - 2] and word[row - 2] == other:
+                errors = min(errors, before[column - 2] + 1)
+            current.append(errors)
+        before, last = last, current
+    return last[-1]
+
+
 def closest_words(word):
-    """ The words of the catalog that a mistyped one may be, the closest first """
+    """ The words of the catalog that a mistyped one may be, the closest first, the most common of those equally close """
     if len(word) < MIN_CORRECTED or any(char.isdigit() for char in word):
         return []
     products = SearchWord.objects.filter(word=word).values_list('products', flat=True).first() or 0
-    candidates = SearchWord.objects.filter(word__trigram_similar=word, products__gte=products * MORE_COMMON).exclude(word=word).annotate(
-        similarity=TrigramSimilarity('word', word)).order_by('-similarity', '-products').values_list('word', 'products')[:20]
-    close = [(difflib.SequenceMatcher(None, word, candidate).ratio(), products, candidate) for candidate, products in candidates]
-    return [candidate for ratio, _, candidate in sorted(close, reverse=True) if ratio >= CLOSE][:CORRECTIONS]
+    common = max(products * MORE_COMMON, COMMON if len(word) <= SHORT else 0)
+    similar = SearchWord.objects.exclude(word=word).filter(products__gte=common).annotate(similarity=TrigramSimilarity('word', word)).filter(
+        similarity__gte=SIMILAR).order_by('-similarity', '-products').values_list('word', 'products')[:30]
+    close = []
+    for right, products in similar:
+        errors = typing_errors(word, right)
+        if errors == 1 and (word[0] == right[0] or len(word) >= WRONG_START) or errors == 2 and word[0] == right[0] and len(word) >= TWO_ERRORS:
+            close.append((errors, -products, right))
+    return [right for *_, right in sorted(close)[:CORRECTIONS]]
 
 
 class Search:
@@ -195,11 +255,11 @@ class Search:
     def __init__(self, text, products):
         self.products = products.order_by()
         self.correction = None  # the query as it was understood, when some words were corrected
-        self.partial = False  # no product has all the words, those found have some
-        self.query = None
-        self.thing = []  # stems of what the query names, without what it is for
+        self.partial = False  # no product is just what the query says, those found are the closest
+        self.query = self.ranked_by = None
+        self.thing = []  # what the query names, without brands, models and what it is for: segments
 
-        words = split_words(text)[:MAX_WORDS]
+        words = query_words(text)
         segments = segments_of(words)
         if not segments or self.find(segments):
             return
@@ -215,26 +275,63 @@ class Search:
             if self.find(segments):
                 return
             known = self.known(segments)
-        self.partial = True
-        most = len(known) - (len(known) == len(segments))  # no product has all the segments
-        if not any(self.find(known, at_least) for at_least in range(most, 0, -1)):
-            self.partial = False
+        self.partial = self.find_closest(segments, known)
+        if not self.partial:
             self.correction = None
 
-    def find(self, segments, at_least=None):
-        """ Whether any products have all the segments, or at least so many of them; the search is for them then """
-        if not segments:
-            return False
-        chosen = [segments] if at_least is None else combinations(segments, at_least)
-        query = ' | '.join(' & '.join(segment.tsquery for segment in some) for some in chosen)
-        if not self.products.filter(fts_vector=ParsedQuery(query)).exists():
+    def find(self, segments):
+        """ Whether any products are just what the query says """
+        return self.find_named([segments], [segment for segment in segments if segment.names_thing])
+
+    def find_named(self, ways, thing):
+        """ Whether any products are the thing that each of the ways has: by all of its words, or else by one of them """
+        # 'нитки полиэстер': the material is only described
+        return self.search(ways, ALL_NAMED) or len(thing) > 1 and self.search(ways, ONE_NAMED)
+
+    def find_closest(self, segments, known):
+        """ Whether there are products that the query may mean, although none is just what it says """
+        thing = [segment for segment in segments if segment.names_thing]
+        others = [segment for segment in known if not segment.names_thing]
+        tried = len(known) == len(segments)  # all of them together, by find()
+
+        def some_of(segments, but=0):
+            """ The ways to take some of the segments, all but so many at most, the most of them first """
+            return (list(combinations(segments, number)) for number in range(len(segments) - but, -1, -1))
+
+        # the thing itself, for something else
+        if thing and all(segment in known for segment in thing) and any(
+                self.find_named([[*thing, *some] for some in ways], thing) for ways in some_of(others, but=tried)):
+            return True
+        # something of that name: a cord for 'атласный шнур'
+        if len(thing) > 1 and any(self.search([some for some in ways if any(segment.names_thing for segment in some)], ONE_NAMED)
+                                  for ways in some_of(known, but=tried)):
+            return True
+        # what mentions the words, more than a color or a size of that number
+        return any(self.search([some for some in ways if not all(segment.is_short_number for segment in some)]) for ways in some_of(known))
+
+    def search(self, ways, named=None):
+        """
+        Whether any products have all the segments of one of the ways, and all or one of those that name the thing in
+        the parts that say what the product is; the search is for them then
+        """
+        def terms(segments):
+            naming = [segment.tsquery(NAMING) for segment in segments if segment.names_thing]
+            if named == ALL_NAMED:
+                return naming + [segment.tsquery() for segment in segments if not segment.names_thing]
+            return [segment.tsquery() for segment in segments] + ([f"({' | '.join(naming)})"] if named and naming else [])
+
+        query = ' | '.join(' & '.join(terms(segments)) for segments in ways)
+        if not query or not self.products.filter(fts_vector=ParsedQuery(query)).exists():
             return False
         self.query = query
-        self.thing = sorted({stem for segment in segments if segment.names_thing for stems in segment.alternatives for stem in stems})
+        # In an AND ts_rank counts pairs of different words, so it must not have the terms of the thing twice: a product
+        # with one of the synonyms has no pair and ranks at zero
+        self.ranked_by = ' | '.join(' & '.join(segment.tsquery() for segment in segments) for segments in ways)
+        self.thing = list({segment: None for segments in ways for segment in segments if segment.names_thing})
         return True
 
     def is_known(self, segment):
-        return self.products.filter(fts_vector=ParsedQuery(segment.tsquery)).exists()
+        return self.products.filter(fts_vector=ParsedQuery(segment.tsquery())).exists()
 
     def known(self, segments):
         return list(filter(self.is_known, segments))
@@ -244,9 +341,10 @@ class Search:
         text = normalize(text)
         for table in (TO_RU, TO_EN):
             typed = text.translate(table)
-            if typed == text:
+            # counted as they were meant: 'юбка' is typed as '.,rf'
+            if typed == text or sum(char.isalnum() for char in typed) < MIN_OTHER_LAYOUT:
                 continue
-            words = split_words(typed)[:MAX_WORDS]
+            words = query_words(typed)
             segments = segments_of(words)
             if segments and all(map(self.is_known, segments)):
                 self.correction = ' '.join(words)
@@ -277,15 +375,25 @@ class Search:
         if self.query is None:
             return queryset.none().annotate(rank=Value(0.0, output_field=FloatField()))
         query = ParsedQuery(self.query)
+        orders = Coalesce(F('search_data__popularity'), 0)
+        if not self.thing:  # only a brand or a model: by the value of the orders, in thousands
+            orders = ExpressionWrapper(orders * F('price') / Value(1000), output_field=FloatField())
         rank = ExpressionWrapper(
-            SearchRank(F('fts_vector'), query, weights=WEIGHTS)
-            * (Value(1.0) + Value(POPULARITY) * Ln(Value(1.0) + Coalesce(F('search_data__popularity'), 0)))
+            SearchRank(F('fts_vector'), ParsedQuery(self.ranked_by), weights=WEIGHTS)
+            * (Value(1.0) + Value(POPULARITY) * Ln(Value(1.0) + orders))
             # its stock counted already as none, not one below zero that waits to be counted
             * Case(When(num=0, then=Value(OUT_OF_STOCK)), default=Value(1.0), output_field=FloatField())
-            * Case(When(search_data__type_words__len__gt=0, search_data__type_words__contained_by=self.thing, then=Value(TYPE_BOOST)),
-                   default=Value(1.0), output_field=FloatField()),
+            * Case(When(self.is_the_thing(), then=Value(TYPE_BOOST)), default=Value(1.0), output_field=FloatField()),
             output_field=FloatField())
         return queryset.filter(fts_vector=query).annotate(rank=rank).order_by('-enabled', '-rank')
+
+    def is_the_thing(self):
+        """ Whether a product's type says no more than the query, or all that it names: 'нитки' for 'нитки швейные' """
+        stems = [segment.stems for segment in self.thing]
+        condition = Q(search_data__type_words__len__gt=0, search_data__type_words__contained_by=sorted({stem for some in stems for stem in some}))
+        if stems:
+            condition |= reduce(and_, (Q(search_data__type_words__overlap=some) for some in stems))
+        return condition
 
 
 # The index of the products. A: what names the product; B: its type and short texts; C: the words given to it and its
