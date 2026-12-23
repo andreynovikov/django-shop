@@ -22,7 +22,7 @@ from django.utils import timezone
 
 from celery.exceptions import Retry
 
-from integrations.cdek import packages, places, pricing, printing, quotes, registration, tasks
+from integrations.cdek import packages, places, pricing, printing, quotes, registration, tasks, tracking
 from integrations.cdek.client import CdekError, ShippingError
 from shop.admin import order_cdek
 from shop.admin.forms import CdekAccountAdminForm, SupplierAdminForm
@@ -581,6 +581,19 @@ class AnswerTests(ShippingTestCase):
                 self.assertEqual((order.delivery_tracking_number, order.alert), ('', ''))
                 shipment.delete()
 
+    def test_a_cancellation_waits_for_an_order_without_statuses(self):
+        shipment = self.pending(self.order(), state=Shipment.STATE_CANCELLING)
+        waiting = asked(cdek_order(FIRST, NUMBER), 'DELETE', 'WAITING')
+        self.assertIsNone(self.follow(shipment, waiting))
+        self.assertEqual((shipment.state, shipment.errors), (Shipment.STATE_CANCELLING, ''))
+
+    def test_the_latest_request_tells(self):
+        refused = {'type': 'CREATE', 'state': 'INVALID', 'errors': [{'code': 'v2_bad', 'message': 'Нет такого пункта'}]}
+        done = {'type': 'CREATE', 'state': 'SUCCESSFUL', 'date_time': moment(19)}
+        for requests, reasons in (([refused, done], None), ([done, {**refused, 'date_time': moment(20)}], 'Нет такого пункта'), ([refused], 'Нет такого пункта')):
+            with self.subTest(requests):
+                self.assertEqual(tracking.refusal({'requests': requests}, 'CREATE'), reasons)
+
     def test_an_order_that_cdek_does_not_delete_is_registered_again(self):
         order = self.order()
         shipment = self.pending(order, state=Shipment.STATE_CANCELLING, status='CREATED', cdek_number=NUMBER)
@@ -645,6 +658,50 @@ class CollectedTests(ShippingTestCase):
         order.boxes.update(weight=0)
         self.assertEqual(self.save(order, paid=False),
                          f'{registration.ALERT}: не выбран тариф; не указаны вес и размеры коробки {order.boxes.get().code}; заказ не оплачен\nПозвонить')
+        self.register.assert_not_called()
+
+    def test_what_is_mended_on_the_page_registers_the_order(self):
+        other = Contractor.objects.create(code='other', name='ООО Без договора', is_seller=True)
+        self.enterContext(mock.patch.object(tasks.attach_shipment, 'delay'))
+        for broken, changes, mended in (
+            ({'name': ''}, {}, {'name': 'Покупатель'}),
+            ({'phone': ''}, {}, {'phone': '+79161234567'}),
+            ({'address': ''}, DOOR, {'address': 'ул. Ленина, 5'}),
+            ({'delivery_price': 320}, {'price_prepaid': 0, 'price_cod': 320}, {'delivery_price': 0}),
+            ({'delivery': Order.DELIVERY_COURIER}, {}, {'delivery': Order.DELIVERY_CDEK}),
+            ({'seller': other}, {}, {'seller': self.seller}),
+            ({'delivery_tracking_number': NUMBER}, {}, {'delivery_tracking_number': ''}),
+        ):
+            with self.subTest(broken):
+                order = self.order(**broken)
+                shipment = self.draft(order, **changes)
+                self.save(order, status=Order.STATUS_COLLECTED)
+                self.register.assert_not_called()
+                self.assertEqual(self.save(order, **mended), '')
+                self.register.assert_called_once_with(shipment.pk)
+                self.register.reset_mock()
+
+    def test_the_alert_goes_with_its_reason(self):
+        self.enterContext(mock.patch.object(tasks.attach_shipment, 'delay'))
+        for mended in ({'delivery': Order.DELIVERY_COURIER}, {'delivery_tracking_number': NUMBER}, {'name': 'Покупатель'}):
+            with self.subTest(mended):
+                order = self.order(name='', paid=False)
+                self.draft(order)
+                self.assertIn(registration.ALERT, self.save(order, status=Order.STATUS_COLLECTED))
+                self.assertEqual(self.save(order, **mended), '')  # the payment is waited for without one
+        order = self.order(name='')
+        self.draft(order)
+        self.save(order, status=Order.STATUS_COLLECTED)
+        self.assertEqual(self.save(order, status=Order.STATUS_COLLECTING), '')
+        self.register.assert_not_called()
+
+    def test_the_alert_of_a_refused_shipment_stays_while_it_ships_by_cdek(self):
+        self.enterContext(mock.patch.object(tasks.attach_shipment, 'delay'))
+        alert = f'{registration.ALERT}: Нет такого пункта'
+        order = self.order(alert=alert)
+        self.draft(order, state=Shipment.STATE_FAILED, errors='Нет такого пункта')
+        self.assertEqual(self.save(order, name='Другой покупатель'), alert)
+        self.assertEqual(self.save(order, delivery=Order.DELIVERY_COURIER), '')
         self.register.assert_not_called()
 
     def test_orders_left_to_staff(self):
@@ -898,6 +955,27 @@ class PopupTests(AdminTestCase):
         shipment = order.shipments.get()
         self.assertEqual((shipment.state, shipment.uuid, shipment.cdek_number, shipment.status, shipment.status_at, shipment.errors),
                          (Shipment.STATE_DRAFT, None, '', '', None, ''))
+
+    def test_a_collected_order_mended_in_the_popup(self):
+        order = self.order(status=Order.STATUS_COLLECTED, alert=f'{registration.ALERT}: Нет такого пункта\nПозвонить')
+        self.draft(order, state=Shipment.STATE_FAILED, errors='Нет такого пункта')
+        self.expect_saving(order)
+        with mock.patch.object(tasks.register_collected, 'delay', side_effect=tasks.register_collected.run):
+            self.open(order, self.data(order, _save='1', tariff=136))
+        order.refresh_from_db()
+        shipment = order.shipments.get()
+        self.assertEqual((order.alert, shipment.state), ('Позвонить', Shipment.STATE_PENDING))
+        self.register.assert_called_once_with(shipment.pk)
+
+        # without a tariff it can't be registered, which the alert says
+        order = self.order(status=Order.STATUS_COLLECTED)
+        cache.clear()
+        self.expect_token()
+        self.expect_point(office())
+        with mock.patch.object(tasks.register_collected, 'delay', side_effect=tasks.register_collected.run):
+            self.open(order, self.data(order, _save='1'))
+        order.refresh_from_db()
+        self.assertEqual(order.alert, f'{registration.ALERT}: не выбран тариф')
 
     def test_registers(self):
         order = self.order()

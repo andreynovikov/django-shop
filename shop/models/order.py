@@ -236,9 +236,10 @@ class Order(models.Model):
     lock_token = models.UUIDField(null=True, blank=True, editable=False)
     locked_until = models.DateTimeField(null=True, blank=True, editable=False)
 
-    # status for the signals, what decides whether a collected order can be paid online (shop/signals.py), and its CDEK
-    # number (integrations/cdek/signals.py)
-    tracker = FieldTracker(fields=['status', 'payment', 'paid', 'seller_id', 'delivery_price', 'delivery', 'delivery_tracking_number'])
+    # status for the signals, what decides whether a collected order can be paid online (shop/signals.py), and what
+    # attaches it to a CDEK order or lets it be registered with CDEK (integrations/cdek/signals.py)
+    tracker = FieldTracker(fields=['status', 'payment', 'paid', 'seller_id', 'delivery_price', 'delivery', 'delivery_tracking_number',
+                                   'name', 'phone', 'address'])
 
     @property
     def in_checkout(self):

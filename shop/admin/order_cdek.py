@@ -141,7 +141,9 @@ def writable_order(order_id, user):
 def save_shipment(order_id, user, account, destination, info, quote, price, register=False):
     """
     Saves the draft shipment, with its quote unless it is None, and the delivery in its order, with the price unless
-    it is None, and completes the order's boxes, see pack(). register also has the draft registered, unless something keeps it from that: then nothing is saved.
+    it is None, and completes the order's boxes, see pack(). register also has the draft registered, unless something
+    keeps it from that: then nothing is saved. The draft of a collected order is registered without being asked, once
+    nothing does.
     """
     with transaction.atomic():
         order = writable_order(order_id, user)
@@ -168,6 +170,9 @@ def save_shipment(order_id, user, account, destination, info, quote, price, regi
             queue_registration(shipment)
         else:
             shipment.save()
+            if order.status == Order.STATUS_COLLECTED:
+                register_collected.delay_on_commit(order.pk)
+        write_order(order, {'alert': shipping_alert(order)}, {}, user, f'пользователем {user}')
     return shipment
 
 

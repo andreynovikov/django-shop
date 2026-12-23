@@ -145,7 +145,7 @@ def order_changes(order, history):
 def refusal(reply, kind):
     """ CDEK's reasons for refusing our latest request of the kind (CREATE, DELETE) on the order, or None """
     asked = [asked for asked in reply.get('requests') or [] if isinstance(asked, dict) and asked.get('type') == kind]
-    latest = max(asked, key=lambda asked: str(asked.get('date_time')), default=None)
+    latest = max(asked, key=lambda asked: str(asked.get('date_time') or ''), default=None)
     if latest is None or latest.get('state') != 'INVALID':
         return None
     return '; '.join(reply_errors(latest)[0])
@@ -162,7 +162,7 @@ def shipment_state(shipment, code, reply):
         return Shipment.STATE_REGISTERED, ''
     if shipment.state == Shipment.STATE_CANCELLING:
         not_deleted = refusal(reply, 'DELETE')
-        if not_deleted is not None or code not in NOT_SHIPPED:
+        if not_deleted is not None or (code and code not in NOT_SHIPPED):
             return Shipment.STATE_REGISTERED, f'СДЭК не отменил заказ: {not_deleted or status_name(code)}'
     return shipment.state, shipment.errors
 

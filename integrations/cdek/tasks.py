@@ -444,24 +444,24 @@ def register_shipment(self, shipment_id):
 def register_collected(self, order_id):
     """
     Queues the registration of the draft of a collected order, once it is paid unless it is paid on delivery. The
-    managers get an alert of anything else that keeps it from being registered. An order with a CDEK number, or whose
-    shipment CDEK has or has refused, is left to staff, and so is that of a seller without an account or of a
-    marketplace.
+    managers get an alert of anything else that keeps it from being registered, and an alert whose reason is gone goes,
+    whatever the order's status. An order with a CDEK number, or whose shipment CDEK has or has refused, is left to
+    staff, and so is that of a seller without an account or of a marketplace.
     """
     with transaction.atomic():
         order = order_lock.locked_order(order_id)
-        if order is None or order.status != Order.STATUS_COLLECTED or not awaits_registration(order):
+        if order is None:
             return None
         shipment = active_shipment(order)
-        if shipment is not None and shipment.state != Shipment.STATE_DRAFT:
-            return None
-        found = problems(order, shipment)
-        if not found:
-            queue_registration(shipment)
-            return 'queued'
-        if found != [UNPAID]:
+        found = None
+        if (order.status == Order.STATUS_COLLECTED and awaits_registration(order)
+                and (shipment is None or shipment.state == Shipment.STATE_DRAFT)):
+            found = problems(order, shipment)
+            if not found:
+                queue_registration(shipment)
+        if ALERT in order.alert or (found and found != [UNPAID]):
             alert_shipping(order.pk)
-        return '; '.join(found)
+        return None if found is None else '; '.join(found) or 'queued'
 
 
 @shared_task(bind=True, autoretry_for=(DatabaseError,), max_retries=12, retry_backoff=300, retry_jitter=False)

@@ -108,6 +108,9 @@
         <div class="form-row">{{ form.delivery_price.errors }}{{ form.delivery_price.label_tag }} {{ form.delivery_price }} руб.</div>
     </fieldset>
 
+    {% if order.status == order.STATUS_COLLECTED %}
+    <p class="help">Заказ собран: после сохранения он сам оформится в СДЭК, как только всё будет заполнено{% if not on_delivery and not order.paid %} и заказ оплатят{% endif %}.</p>
+    {% endif %}
     <div class="cdek-actions">
         <input type="submit" name="_quote" value="Рассчитать">
         <input type="submit" name="_save" value="Сохранить">

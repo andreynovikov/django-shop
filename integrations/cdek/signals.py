@@ -3,7 +3,12 @@ from django.dispatch import receiver
 
 from shop.models import CdekAccount, Order
 
+from .registration import ALERT
 from .tasks import attach_shipment, ensure_webhooks, register_collected
+
+# What the order's page may mend of the reasons that keep an order from being registered (registration.problems());
+# its boxes and the popup of its shipment have the order looked at again themselves
+REGISTERED_BY = ('status', 'paid', 'payment', 'delivery', 'delivery_price', 'delivery_tracking_number', 'seller_id', 'name', 'phone', 'address')
 
 
 @receiver(post_save, sender=Order, dispatch_uid='cdek_order_saved_receiver')
@@ -11,8 +16,8 @@ def order_saved(sender, instance, created=False, raw=False, **kwargs):
     """
     A CDEK number typed into an order of delivery "СДЭК", or taken from it, is attached or detached once the order is
     saved, see tasks.attach_shipment(); so is a change of the seller, whose account the shipment goes through. An order
-    of delivery "СДЭК" without a number is registered with CDEK once it is collected and paid, see
-    tasks.register_collected().
+    of delivery "СДЭК" without a number is registered with CDEK once it is collected and paid, or once what kept it from
+    that is mended, and the alert of it goes, see tasks.register_collected().
     """
     if raw:
         return
@@ -21,12 +26,12 @@ def order_saved(sender, instance, created=False, raw=False, **kwargs):
             attach_shipment.delay_on_commit(instance.pk)
         return
     tracker = instance.tracker
-    if (instance.status == Order.STATUS_COLLECTED and instance.delivery == Order.DELIVERY_CDEK
-            and any(tracker.has_changed(field) for field in ('status', 'paid', 'payment'))):
-        register_collected.delay_on_commit(instance.pk)
-    if not any(tracker.has_changed(field) for field in ('delivery', 'delivery_tracking_number', 'seller_id')):
+    if Order.DELIVERY_CDEK not in (instance.delivery, tracker.previous('delivery')):
         return
-    if Order.DELIVERY_CDEK in (instance.delivery, tracker.previous('delivery')):
+    if ((instance.status == Order.STATUS_COLLECTED or ALERT in instance.alert)
+            and any(tracker.has_changed(field) for field in REGISTERED_BY)):
+        register_collected.delay_on_commit(instance.pk)
+    if any(tracker.has_changed(field) for field in ('delivery', 'delivery_tracking_number', 'seller_id')):
         attach_shipment.delay_on_commit(instance.pk)
 
 
