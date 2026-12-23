@@ -20,7 +20,7 @@ from celery import shared_task
 from celery.exceptions import Retry
 
 from sewingworld.notifications import notify_user
-from shop import order_lock
+from shop import order_lock, search
 from shop.models import ShopUser, Product, Basket, Order
 from shop.revalidation import revalidate_products
 
@@ -223,6 +223,14 @@ def post_update_product(product_id, origin):
     """ Saved in the admin: the search vector. The admin revalidates the product's pages itself, see save_model() """
     if origin == 'admin':
         Product.objects.get(pk=product_id).update_fts_vector()
+
+
+@shared_task(name='shop.tasks.update_search_index')
+def update_search_index():
+    """ The product search's index, orders and words, each night: what no save of a product tells of, see shop/search.py """
+    changed = search.update_index()
+    search.update_words()
+    return changed
 
 
 @shared_task(name='shop.tasks.post_update_products')

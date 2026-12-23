@@ -154,6 +154,11 @@ class ProductViewSet(viewsets.ReadOnlyModelViewSet):
             facets = self.filterset.facets()
             if facets:
                 response.data['filters'] = facets
+            found = self.filterset.found
+            if found is not None and found.correction:
+                response.data['correction'] = found.correction  # the query as it was understood
+            if found is not None and found.partial:
+                response.data['partial'] = True  # no product has all the words, these have some of them
         return response
 
     @action(detail=False)

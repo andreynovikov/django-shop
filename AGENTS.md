@@ -45,6 +45,8 @@ python manage.py cleanup_modulpos_orders  # take orders no longer sent off Modul
 python manage.py cleanup_product_images  # link media/products/ files named after products, delete unused ones; lists only, --apply changes
 python manage.py cleanup_legacy_links  # rewrite stored HTML's links to the old site's addresses (shop/legacy_links.py); lists only, --apply changes
 python manage.py list_small_product_images  # products whose main image is under --min-size (400) px on its longer side; lists only
+python manage.py update_fts_vector      # rebuild the product search's index, as shop.tasks.update_search_index does each night
+python manage.py evaluate_search queries.txt  # how the product search answers a file of real queries; lists only
 python manage.py backup_db --dry-run    # hourly pg_dump into restic; --kind full|hot|config|media forces a kind
 python manage.py postman_spec /tmp/spec.json  # OpenAPI spec of the Postman collection, see postman/README.md
 ```

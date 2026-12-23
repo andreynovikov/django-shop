@@ -21,6 +21,12 @@ tests check this API's schema.
   contract tests reject them. Coordinate with storefront `src/lib/search-params.ts` (`productSearchParams`).
 - Preserve range syntax (`price=a-b`, `cost=a-b`), `variations=` meaning no variations, and `ta=1` returning title
   strings; `text` with `ta` keeps relevance order, and empty `ordering=` must not discard it.
+- `text` is looked up by `shop/search.py`, whose docstring tells how: keep what the index holds, the synonyms, the
+  corrections and the ranking there. The list adds `correction`, the query as it was understood after a typing error,
+  and `partial: true` when no product has all the words and those found have some; a storefront should say so. The words
+  mean the same whatever filters are picked: they are looked up in the site's products with the request's flags
+  (`enabled`, `show_on_sw`), not in what the other filters leave. Judge a change of the ranking with
+  `manage.py evaluate_search` on real queries, which are business data: keep them in `logs/`, out of the repository.
 - `price` is list price, `cost` includes site discounts. Keep `Product.site_cost()` and SQL `Product.with_site_cost()`
   consistent for filtering, facets and ordering; keep `price` compatibility and price bounds in sitemap/XML feeds.
 - `instock` is applied after the other parameters (`ProductFilterSet.filter_queryset()`, facets too) and counts the reset

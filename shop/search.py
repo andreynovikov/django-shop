@@ -1,0 +1,383 @@
+"""
+The product search: what the index of a product (Product.fts_vector) holds, and how a customer's words are looked up in it.
+
+update_index() fills the index from the product's texts, its type, brand and categories, and from the words staff or a
+language model gave it (ProductSearchData.keywords), together with how often it was ordered. A save in the admin does it for the
+product, the nightly shop.tasks.update_search_index for all of them, which picks up what no save tells of: renamed
+categories and brands, orders, products changed by an import.
+
+Search finds the products that have every word of the query or a synonym of it (SearchSynonym). When there are none,
+it goes on until something is found:
+1. a query typed in the other keyboard layout is read in the right one ('l;fyjvt' is 'джаноме');
+2. words that no product has are corrected to the closest ones of the catalog (SearchWord), see Search.correction;
+3. products with some of the words do, the more the better, see Search.partial.
+
+The best matches come first: by how well the texts match, by orders of the last year, with products of the very type asked
+for ahead of their accessories, and those out of stock behind.
+"""
+import datetime
+import difflib
+import re
+import unicodedata
+from itertools import combinations
+
+from django.contrib.postgres.search import SearchQuery, SearchRank, TrigramSimilarity, quote_lexeme
+from django.core.cache import cache
+from django.db import connection, transaction
+from django.db.models import Case, ExpressionWrapper, F, FloatField, Value, When
+from django.db.models.functions import Coalesce, Ln
+from django.utils import timezone
+
+from shop.models import Order, Product, ProductSearchData, SearchSynonym, SearchWord
+
+CONFIG = 'russian'
+
+# Longer queries are cut: nobody types them, and each word may cost a query of its own
+MAX_LENGTH = 200
+MAX_WORDS = 8
+
+# Weights of ts_rank for the parts of the index: D, C, B, A
+WEIGHTS = [0.05, 0.2, 0.4, 1.0]
+POPULARITY = 0.5  # how much a product's orders lift it, on a logarithmic scale
+TYPE_BOOST = 3.0  # of a product whose type the query names: machines before their accessories
+OUT_OF_STOCK = 0.2
+
+# How close a word of the catalog must be to a mistyped one, and how long that one must be to be corrected
+CLOSE = 0.72
+MIN_CORRECTED = 4
+
+SYNONYMS_TIMEOUT = 600  # the admin that changes them drops them from the cache, this is for a cache that isn't shared
+INDEX_CHUNK = 1000  # products updated by one statement, which locks their rows until it is done
+
+WORD = re.compile(r'\d+(?:[.,]\d+)+|\w+')
+# What follows them says what the thing is for, or has: a table for a sewing machine is no sewing machine
+PREPOSITIONS = ('без', 'в', 'для', 'из', 'к', 'на', 'от', 'по', 'под', 'с', 'со')
+
+EN_KEYS = "`qwertyuiop[]asdfghjkl;'zxcvbnm,."
+RU_KEYS = 'ёйцукенгшщзхъфывапролджэячсмитьбю'
+TO_RU = str.maketrans(EN_KEYS, RU_KEYS)
+TO_EN = str.maketrans(RU_KEYS, EN_KEYS)
+
+# Letters that look the same in both alphabets, small or capital: titles have words such as 'Мadeira' with a Cyrillic М
+LATIN_LOOKALIKES = 'aeopcxykmtbh'
+CYRILLIC_LOOKALIKES = 'аеорсхукмтвн'
+TO_LATIN = str.maketrans(CYRILLIC_LOOKALIKES, LATIN_LOOKALIKES)
+TO_CYRILLIC = str.maketrans(LATIN_LOOKALIKES, CYRILLIC_LOOKALIKES)
+CYRILLIC = re.compile('[а-яё]')
+LATIN = re.compile('[a-z]')
+MIXED = '[a-zA-Z][а-яА-ЯёЁ]|[а-яА-ЯёЁ][a-zA-Z]'
+
+
+def unmix(word):
+    """ The word in one alphabet when it mixes both and its stray letters look the same there, else as it is """
+    cyrillic, latin = len(CYRILLIC.findall(word)), len(LATIN.findall(word))
+    if cyrillic and latin:
+        ways = [(TO_LATIN, CYRILLIC), (TO_CYRILLIC, LATIN)]
+        for table, stray in ways if latin >= cyrillic else reversed(ways):
+            fixed = word.translate(table)
+            if not stray.search(fixed):
+                return fixed
+    return word
+
+
+def normalize(text):
+    """ The text in lower case, without control characters and extra spaces """
+    text = unicodedata.normalize('NFC', text[:MAX_LENGTH]).lower().replace('_', ' ')
+    return ' '.join(''.join(char if char.isprintable() else ' ' for char in text).split())
+
+
+def split_words(text):
+    return [unmix(word) for word in WORD.findall(normalize(text))]
+
+
+def stems_of(words):
+    """ The lexemes that the index has for each of the words or phrases, none for a stop word such as 'для' """
+    words = list(dict.fromkeys(words))
+    if not words:
+        return {}
+    with connection.cursor() as cursor:
+        cursor.execute('SELECT word, tsvector_to_array(to_tsvector(%s, word)) FROM unnest(%s::text[]) AS word', [CONFIG, words])
+        return {word: tuple(stems) for word, stems in cursor.fetchall()}
+
+
+def phrases(text):
+    """ The phrases of a synonym's field, separated by commas, as the words that a query has """
+    return [' '.join(words) for words in map(split_words, text.split(',')) if words]
+
+
+def load_synonyms():
+    """ The stems of each phrase that customers type, with those of the phrases to look for besides it """
+    synonyms = cache.get(SearchSynonym.CACHE_KEY)
+    if synonyms is None:
+        rows = [(phrases(words), phrases(meanings)) for words, meanings in SearchSynonym.objects.values_list('words', 'meanings')]
+        # word by word: the lexemes of a whole phrase come sorted, not in its order
+        stems = stems_of(word for row in rows for column in row for phrase in column for word in phrase.split())
+
+        def phrase_stems(phrase):
+            return tuple(stem for word in phrase.split() for stem in stems[word])
+
+        synonyms = {}
+        for typed, meanings in rows:
+            for phrase in filter(None, map(phrase_stems, typed)):
+                synonyms.setdefault(phrase, []).extend(filter(None, map(phrase_stems, meanings)))
+        cache.set(SearchSynonym.CACHE_KEY, synonyms, SYNONYMS_TIMEOUT)
+    return synonyms
+
+
+def term(stem):
+    """ A lexeme of a tsquery. The start of a model or part number is enough: '4423' for 4423S, 'sk840' for SK840N """
+    digits = sum(char.isdigit() for char in stem)
+    prefix = stem.isalnum() and (digits >= 4 or 0 < digits < len(stem) and len(stem) > 2)
+    return quote_lexeme(stem) + (':*' if prefix else '')
+
+
+class ParsedQuery(SearchQuery):
+    """ A tsquery of lexemes as the index has them, which a configuration would stem once more """
+    template = '%(expressions)s::tsquery'
+
+
+class Segment:
+    """
+    A word of the query, or several that a synonym takes as one, with all that it may be found by. The segments up to
+    the first preposition name the thing itself.
+    """
+    def __init__(self, words, alternatives, names_thing):
+        self.words = words
+        self.names_thing = names_thing
+        self.alternatives = list(dict.fromkeys(alternatives))  # tuples of stems
+
+    @property
+    def tsquery(self):
+        return '({})'.format(' | '.join(' & '.join(map(term, stems)) for stems in self.alternatives))
+
+
+def segments_of(words):
+    """ The words that mean something to the search, each with its synonyms, the longest phrases first """
+    stems = stems_of(words)
+    synonyms = load_synonyms()
+    longest = max(map(len, synonyms), default=1)
+    preposition = next((index for index, word in enumerate(words) if index and word in PREPOSITIONS), len(words))
+    named = sum(bool(stems[word]) for word in words[:preposition])
+    words = [word for word in words if stems[word]]
+    segments = []
+    start = 0
+    while start < len(words):
+        for length in range(min(longest, len(words) - start), 0, -1):
+            taken = words[start:start + length]
+            typed = tuple(stem for word in taken for stem in stems[word])
+            if length == 1 or typed in synonyms:
+                segments.append(Segment(taken, [typed, *synonyms.get(typed, ())], names_thing=start < named))
+                start += length
+                break
+    return segments
+
+
+def closest_word(word):
+    """ The word of the catalog that a mistyped one must be, or None """
+    if len(word) < MIN_CORRECTED or any(char.isdigit() for char in word):
+        return None
+    candidates = SearchWord.objects.filter(word__trigram_similar=word).annotate(
+        similarity=TrigramSimilarity('word', word)).order_by('-similarity', '-products').values_list('word', 'products')[:20]
+    close = [(difflib.SequenceMatcher(None, word, candidate).ratio(), products, candidate) for candidate, products in candidates]
+    ratio, _, candidate = max(close, default=(0, 0, None))
+    return candidate if ratio >= CLOSE else None
+
+
+class Search:
+    """
+    A customer's query looked up in the given products: those the storefront lists, whatever filters are picked, so that
+    picking one doesn't change what the words mean. `query` is what finds the products, None when nothing does.
+    """
+    def __init__(self, text, products):
+        self.products = products.order_by()
+        self.correction = None  # the query as it was understood, when some words were corrected
+        self.partial = False  # no product has all the words, those found have some
+        self.query = None
+        self.thing = []  # stems of what the query names, without what it is for
+
+        words = split_words(text)[:MAX_WORDS]
+        segments = segments_of(words)
+        if not segments or self.find(segments):
+            return
+        known = self.known(segments)
+        if len(known) < len(segments) and (typed := self.other_layout(text)):
+            words, segments = typed
+            if self.find(segments):
+                return
+            known = segments
+        words = self.correct(words, segments, known)
+        if words is not None:
+            segments = segments_of(words)
+            if self.find(segments):
+                return
+            known = self.known(segments)
+        self.partial = True
+        if not any(self.find(known, at_least) for at_least in range(len(known), 0, -1)):
+            self.partial = False
+            self.correction = None
+
+    def find(self, segments, at_least=None):
+        """ Whether any products have all the segments, or at least so many of them; the search is for them then """
+        if not segments:
+            return False
+        chosen = [segments] if at_least is None else combinations(segments, at_least)
+        query = ' | '.join(' & '.join(segment.tsquery for segment in some) for some in chosen)
+        if not self.products.filter(fts_vector=ParsedQuery(query)).exists():
+            return False
+        self.query = query
+        self.thing = sorted({stem for segment in segments if segment.names_thing for stems in segment.alternatives for stem in stems})
+        return True
+
+    def known(self, segments):
+        return [segment for segment in segments if self.products.filter(fts_vector=ParsedQuery(segment.tsquery)).exists()]
+
+    def other_layout(self, text):
+        """ The query typed without switching the keyboard: when all its words make sense in the other layout, else None """
+        text = normalize(text)
+        for table in (TO_RU, TO_EN):
+            typed = text.translate(table)
+            if typed == text:
+                continue
+            words = split_words(typed)[:MAX_WORDS]
+            segments = segments_of(words)
+            if segments and len(self.known(segments)) == len(segments):
+                self.correction = ' '.join(words)
+                return words, segments
+        return None
+
+    def correct(self, words, segments, known):
+        """ The words with the unknown ones corrected, or None when there is nothing to correct """
+        corrections = {}
+        for segment in segments:
+            if segment not in known:
+                corrections.update({word: closest for word in segment.words if (closest := closest_word(word))})
+        if not corrections:
+            return None
+        words = [corrections.get(word, word) for word in words]
+        self.correction = ' '.join(words)
+        return words
+
+    def apply(self, queryset):
+        """ The products of the queryset that are found, the best matches first, with their rank """
+        if self.query is None:
+            return queryset.none().annotate(rank=Value(0.0, output_field=FloatField()))
+        query = ParsedQuery(self.query)
+        rank = ExpressionWrapper(
+            SearchRank(F('fts_vector'), query, weights=WEIGHTS)
+            * (Value(1.0) + Value(POPULARITY) * Ln(Value(1.0) + Coalesce(F('search_data__popularity'), 0)))
+            # its stock counted already as none, not one below zero that waits to be counted
+            * Case(When(num=0, then=Value(OUT_OF_STOCK)), default=Value(1.0), output_field=FloatField())
+            * Case(When(search_data__type_words__len__gt=0, search_data__type_words__contained_by=self.thing, then=Value(TYPE_BOOST)),
+                   default=Value(1.0), output_field=FloatField()),
+            output_field=FloatField())
+        return queryset.filter(fts_vector=query).annotate(rank=rank).order_by('-enabled', '-rank')
+
+
+# The index of the products. A: what names the product; B: its type and short texts; C: the words given to it and its
+# categories; D: its descriptions. Customers write codes and models with spaces, hyphens or neither, so those of the name
+# are there in each way: 'SK840/SRP-60N' also as sk840 and srp60n, and taken apart into sk, 840, srp, 60 and n.
+UPDATE_VECTORS = r"""
+WITH paths AS (
+    SELECT category.id, string_agg(parent.name, ' ' ORDER BY parent.level) AS names
+    FROM shop_category category
+    JOIN shop_category parent ON parent.tree_id = category.tree_id AND parent.lft <= category.lft AND parent.rght >= category.rght
+    WHERE category.active AND parent.active AND parent.level > 0
+    GROUP BY category.id
+), categories AS (
+    SELECT link.product_id, string_agg(paths.names, ' ' ORDER BY paths.id) AS names
+    FROM shop_product_categories link JOIN paths ON paths.id = link.category_id
+    WHERE link.product_id = ANY(%(ids)s)
+    GROUP BY link.product_id
+), vectors AS (
+    SELECT product.id,
+        setweight(to_tsvector(%(config)s, concat_ws(' ', product.title, unmixed.title, product.code, product.article,
+                                                    product.partnumber, manufacturer.name, product.whatisit)), 'A')
+        || setweight(to_tsvector(%(config)s, concat_ws(' ', product.type_prefix, product.whatis, product.runame, product.shortdescr,
+            regexp_replace(regexp_replace(names.title, '(?<=[[:alpha:]])-(?=\d)', '', 'g'), '[/\\_-]+', ' ', 'g'),
+            regexp_replace(names.title, '[/\\_-]+|(?<=[[:alpha:]])(?=\d)|(?<=\d)(?=[[:alpha:]])', ' ', 'g'))), 'B')
+        || setweight(to_tsvector(%(config)s, concat_ws(' ', data.keywords, categories.names)), 'C')
+        || setweight(to_tsvector(%(config)s, concat_ws(' ', product.descr, product.spec)), 'D') AS vector
+    FROM shop_product product
+    CROSS JOIN LATERAL (SELECT concat_ws(' ', product.title, product.partnumber) AS title) AS names
+    JOIN shop_manufacturer manufacturer ON manufacturer.id = product.manufacturer_id
+    LEFT JOIN shop_productsearchdata data ON data.product_id = product.id
+    LEFT JOIN categories ON categories.product_id = product.id
+    LEFT JOIN unnest(%(unmixed_ids)s::int[], %(unmixed_titles)s::text[]) AS unmixed(id, title) ON unmixed.id = product.id
+    WHERE product.id = ANY(%(ids)s)
+)
+UPDATE shop_product SET fts_vector = vectors.vector
+FROM vectors
+WHERE vectors.id = shop_product.id AND shop_product.fts_vector IS DISTINCT FROM vectors.vector
+"""
+
+UPDATE_DATA = """
+INSERT INTO shop_productsearchdata AS data (product_id, keywords, keywords_locked, popularity, type_words)
+SELECT product.id, '', false, COALESCE(orders.number, 0),
+    tsvector_to_array(to_tsvector(%(config)s, regexp_replace(COALESCE(NULLIF(product.whatisit, ''), product.type_prefix),
+                                                             %(preposition)s, '', 'i')))
+FROM shop_product product
+LEFT JOIN (
+    SELECT item.product_id, count(DISTINCT item.order_id) AS number
+    FROM shop_orderitem item JOIN shop_order ON shop_order.id = item.order_id
+    WHERE item.product_id = ANY(%(ids)s) AND shop_order.created > %(since)s AND shop_order.status <> %(canceled)s
+    GROUP BY item.product_id
+) orders ON orders.product_id = product.id
+WHERE product.id = ANY(%(ids)s)
+ON CONFLICT (product_id) DO UPDATE SET popularity = EXCLUDED.popularity, type_words = EXCLUDED.type_words
+WHERE (data.popularity, data.type_words) IS DISTINCT FROM (EXCLUDED.popularity, EXCLUDED.type_words)
+"""
+
+# Words in the products' names, not of their descriptions: those have typing errors of their own
+UPDATE_WORDS = """
+WITH words AS (
+    SELECT word, ndoc FROM ts_stat($$
+        SELECT to_tsvector('simple', concat_ws(' ', product.title, product.whatisit, product.type_prefix, product.runame, manufacturer.name))
+        FROM shop_product product JOIN shop_manufacturer manufacturer ON manufacturer.id = product.manufacturer_id
+        WHERE product.enabled
+    $$)
+    WHERE word ~ '^[[:alpha:]]{3,100}$'
+    UNION ALL
+    SELECT word, 0 FROM unnest(%(typed)s::text[]) AS word
+), counted AS (
+    SELECT word, max(ndoc) AS products FROM words GROUP BY word
+), gone AS (
+    DELETE FROM shop_searchword WHERE word NOT IN (SELECT word FROM counted)
+)
+INSERT INTO shop_searchword AS known (word, products) SELECT word, products FROM counted
+ON CONFLICT (word) DO UPDATE SET products = EXCLUDED.products WHERE known.products <> EXCLUDED.products
+"""
+
+
+def update_index(ids=None):
+    """ The index and the orders of these products, or of all of them; returns how many products it changed """
+    products = Product.objects.order_by('pk')
+    if ids is not None:
+        products = products.filter(pk__in=ids)
+    ids = list(products.values_list('pk', flat=True))
+    unmixed = [(pk, ' '.join(split_words(title))) for pk, title in products.filter(title__regex=MIXED).values_list('pk', 'title')]
+    params = {'config': CONFIG, 'preposition': rf"\s({'|'.join(PREPOSITIONS)})\s.*$", 'since': timezone.now() - datetime.timedelta(days=365), 'canceled': Order.STATUS_CANCELED,
+              'unmixed_ids': [pk for pk, _ in unmixed], 'unmixed_titles': [title for _, title in unmixed]}
+    changed = 0
+    for start in range(0, len(ids), INDEX_CHUNK):
+        params['ids'] = ids[start:start + INDEX_CHUNK]
+        with connection.cursor() as cursor:
+            cursor.execute(UPDATE_DATA, params)
+            cursor.execute(UPDATE_VECTORS, params)
+            changed += cursor.rowcount
+    return changed
+
+
+def update_words():
+    """
+    The words that mistyped ones are corrected to: those of the names of products on sale, and of the synonyms, the
+    first spelling of each, as customers see the correction
+    """
+    typed = {word for words in SearchSynonym.objects.values_list('words', flat=True)
+             for word in split_words(words.partition(',')[0]) if word.isalpha()}
+    with transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute(UPDATE_WORDS, {'typed': sorted(typed)})
+
+
+def set_keywords(product, keywords):
+    """ Words that staff gave the product, which generated ones no longer replace """
+    ProductSearchData.objects.update_or_create(product=product, defaults={'keywords': keywords, 'keywords_locked': True})

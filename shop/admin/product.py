@@ -330,7 +330,7 @@ class ProductAdmin(ImportExportMixin, SortableAdminBase, admin.ModelAdmin, Dynam
         ('Основное', {
             'classes': ('collapse',),
             'fields': (('code', 'article'), ('partnumber', 'tnved'), 'title', 'runame', 'whatis', 'whatisit', 'type_prefix', 'kind', 'categories',
-                       'manufacturer', ('gtin', 'gtins'), ('country', 'developer_country'), 'variations', 'certificate', 'spec', 'shortdescr',
+                       'manufacturer', ('gtin', 'gtins'), ('country', 'developer_country'), 'variations', 'search_keywords', 'certificate', 'spec', 'shortdescr',
                        'seodescr', 'yandexdescr', 'descr', 'manuals', 'state', 'complect', 'dealertxt')
         }),
         ('Деньги', {
@@ -608,6 +608,8 @@ class ProductAdmin(ImportExportMixin, SortableAdminBase, admin.ModelAdmin, Dynam
             obj.save(update_fields={*form.changed_model_fields(), 'num', *Product.CONVERTED_FIELDS})
         else:
             super().save_model(request, obj, form, change)
+        if isinstance(form, ProductAdminForm):  # not a row of the list
+            form.save_search_keywords(obj)
         # Rebuild the search vector after commit so the worker sees the saved product.
         post_update_product.delay_on_commit(obj.pk, 'admin')
         # Revalidation runs after save_related() updates site assignments. Include pages that used to show the product.

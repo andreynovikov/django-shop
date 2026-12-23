@@ -59,6 +59,7 @@ _TASK_QUEUES = {
     'revalidation': [
         'shop.tasks.post_update_product',
         'shop.tasks.revalidate_nextjs',
+        'shop.tasks.update_search_index',
     ],
     # Its worker finishes its task before a deploy restarts it, see "The import worker" in deploy/README.md
     'import': [
