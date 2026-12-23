@@ -185,7 +185,9 @@ class SearchTests(Base):
                 self.assertNotIn('partial', data)
 
     def test_keyboard_layout(self):
-        for text, correction, found in (('l;fyjvt', 'джаноме', 2), ('jdthkjr', 'оверлок', 4), ('ыштпук', 'singer', 1)):
+        add_product(10, title='Юбка', enabled=True, sites=[self.site])
+        search.update_index([10])
+        for text, correction, found in (('l;fyjvt', 'джаноме', 2), ('jdthkjr', 'оверлок', 4), ('ыштпук', 'singer', 1), ('.,rf', 'юбка', 10)):
             with self.subTest(text):
                 data = self.get(text)
                 self.assertEqual(data['correction'], correction)

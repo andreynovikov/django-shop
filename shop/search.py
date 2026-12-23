@@ -295,7 +295,8 @@ class Search:
             return (list(combinations(segments, number)) for number in range(len(segments), -1, -1))
 
         # the thing itself, for something else
-        return (bool(thing) and any(self.search([[*thing, *some] for some in ways], ONE_NAMED) for ways in some_of(others))
+        return (bool(thing) and all(segment in known for segment in thing)
+                and any(self.search([[*thing, *some] for some in ways], ONE_NAMED) for ways in some_of(others))
                 # something of that name: a cord for 'атласный шнур'
                 or len(thing) > 1 and any(self.search([some for some in ways if any(segment.names_thing for segment in some)], ONE_NAMED)
                                           for ways in some_of(known))
@@ -332,11 +333,10 @@ class Search:
     def other_layout(self, text):
         """ The query typed without switching the keyboard: when all its words make sense in the other layout, else None """
         text = normalize(text)
-        if sum(char.isalnum() for char in text) < MIN_OTHER_LAYOUT:
-            return None
         for table in (TO_RU, TO_EN):
             typed = text.translate(table)
-            if typed == text:
+            # counted as they were meant: 'юбка' is typed as '.,rf'
+            if typed == text or sum(char.isalnum() for char in typed) < MIN_OTHER_LAYOUT:
                 continue
             words = query_words(typed)
             segments = segments_of(words)
