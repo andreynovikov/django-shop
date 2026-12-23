@@ -15,8 +15,10 @@ concurrency:
 jobs:
 
   review:
+    # Reviews cost money, so they run only while the repository variable PR_REVIEW is `on`. A job skipped here passes the
+    # `review` check that main requires; the workflow itself, disabled on GitHub, would leave every PR waiting for it.
     # Review only published PRs; draft PRs are reviewed once marked ready_for_review.
-    if: github.event.pull_request.draft == false
+    if: vars.PR_REVIEW == 'on' && github.event.pull_request.draft == false
     runs-on: ubuntu-24.04
     timeout-minutes: 15
 
