@@ -14,6 +14,7 @@ from django.core.cache import cache
 from django.views.decorators.debug import sensitive_variables
 
 from shop.health import IntegrationFailure, read_body, retryable
+from shop.models import Order
 
 logger = logging.getLogger('cdek')
 
@@ -45,6 +46,12 @@ def seller_account(order):
     """ The enabled CDEK account of the order's seller, or None """
     account = getattr(order.seller, 'cdek_account', None) if order.seller_id else None
     return account if account is not None and account.enabled else None
+
+
+def ships_by_cdek(order):
+    """ Whether the order ships by CDEK through its seller's account; a marketplace ships its orders itself """
+    return (order.delivery == Order.DELIVERY_CDEK and not (order.integration_id and order.integration.uses_api)
+            and seller_account(order) is not None)
 
 
 def reply_errors(data):

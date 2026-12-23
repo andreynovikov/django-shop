@@ -23,7 +23,7 @@ from shop.tasks.workflow import change_locked_order, with_alert, write_order
 
 from .client import CdekError, ShippingError, reply_errors, request, seller_account
 from .registration import (
-    ALERT, UNPAID, active_shipment, alert_shipping, payload, problems, queue_registration, shipping_alert, unanswered,
+    ALERT, UNPAID, active_shipment, alert_shipping, awaits_registration, payload, problems, queue_registration, shipping_alert, unanswered,
 )
 from .tracking import BY, FINAL, refusal, statuses, sync
 
@@ -445,12 +445,12 @@ def register_collected(self, order_id):
     """
     Queues the registration of the draft of a collected order, once it is paid unless it is paid on delivery. The
     managers get an alert of anything else that keeps it from being registered. An order with a CDEK number, or whose
-    shipment CDEK has or has refused, is left to staff, and so is that of a seller without an account.
+    shipment CDEK has or has refused, is left to staff, and so is that of a seller without an account or of a
+    marketplace.
     """
     with transaction.atomic():
         order = order_lock.locked_order(order_id)
-        if (order is None or order.status != Order.STATUS_COLLECTED or order.delivery != Order.DELIVERY_CDEK
-                or tracked_number(order) or seller_account(order) is None):
+        if order is None or order.status != Order.STATUS_COLLECTED or not awaits_registration(order):
             return None
         shipment = active_shipment(order)
         if shipment is not None and shipment.state != Shipment.STATE_DRAFT:

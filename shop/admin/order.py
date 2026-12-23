@@ -27,6 +27,7 @@ from django.utils.text import smart_split, unescape_string_literal
 from daterangefilter.filters import FutureDateRangeFilter, PastDateRangeFilter
 from more_admin_filters import ChoicesDropdownFilter, RelatedDropdownFilter
 
+from integrations.cdek.client import ships_by_cdek
 from shop import order_lock
 from shop.models import ShopUserManager, ShopUser, Supplier, Order, OrderItem, Box, PosTerminal, Integration
 from shop.tasks.user_interaction import send_message
@@ -38,7 +39,7 @@ from .order_cdek import CdekOrderMixin
 from .order_editing import apply_discount, combine_orders, confirm_buyer_email
 from .order_filters import OrderStatusListFilter, OrderDeliveryListFilter, BooleanDropdownFilter, OrderOwnerFilter, \
     OrderIntegrationFilter
-from .order_shipping import measure_boxes, fill_box, packed_for_cdek, uses_boxes, ym_order_labels, act_problems, make_act, missing_1c_data
+from .order_shipping import measure_boxes, fill_box, uses_boxes, ym_order_labels, act_problems, make_act, missing_1c_data
 from .order_supply import OWN_WAREHOUSE, DEFAULT_SUPPLIER, order_products, allocate_stock, stock_workbook, \
     products_workbook
 from .views import action_selection, check_permission, join_html, permitted_object, product_stock_view
@@ -534,7 +535,7 @@ class OrderAdmin(CdekOrderMixin, admin.ModelAdmin):
 
     def save_related(self, request, form, formsets, change):
         super().save_related(request, form, formsets, change)
-        if packed_for_cdek(form.instance):
+        if ships_by_cdek(form.instance):
             self.save_cdek_boxes(form.instance, formsets)
             return
         # Boxes of marketplace orders: the weight, and the dimensions of a box with one item, are taken from what is

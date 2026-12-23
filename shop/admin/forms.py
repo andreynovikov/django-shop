@@ -18,7 +18,7 @@ from model_field_list import ModelFieldListFormField
 from filemanager.widgets import HTMLTextarea
 
 from integrations.cdek import places
-from integrations.cdek.client import CdekError
+from integrations.cdek.client import CdekError, ships_by_cdek
 from sewingworld.widgets import AutosizedTextarea, JsonAutosizedTextarea
 
 from shop.models import Category, Supplier, Product, ProductSearchData, ProductSet, Order, OrderItem, Box, ActOrder, Integration, Contractor, \
@@ -27,7 +27,6 @@ from shop.search import set_keywords
 from shop.tasks.stocks import import1c
 from shop.tidy import tidy_html5
 
-from .order_shipping import packed_for_cdek
 from .widgets import PhoneWidget, ReadOnlyInput, DisablePluralText, OrderItemTotalText, \
     OrderItemProductLink, ListTextWidget, LockedTextInputWidget
 
@@ -478,7 +477,7 @@ class OrderItemInlineAdminForm(ChangedFieldsFormMixin, forms.ModelForm):
     def clean_box(self):
         box = self.cleaned_data.get('box', None)
         order = self.instance.order
-        if not box and boxes_required(self.data, order) and not (packed_for_cdek(order) and single_box(self.data)):
+        if not box and boxes_required(self.data, order) and not (ships_by_cdek(order) and single_box(self.data)):
             raise forms.ValidationError("Не выбрана коробка")
         return box
 

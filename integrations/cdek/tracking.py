@@ -200,7 +200,9 @@ def sync(shipment_id, reply):
         shipment = Shipment.objects.select_for_update().filter(pk=shipment_id).first()
         if order is None or shipment is None or shipment.state == Shipment.STATE_CANCELLED:
             return False
-        code, when = history[-1] if history else (shipment.status, shipment.status_at)
+        code, when = shipment.status, shipment.status_at  # which stay while CDEK tells no status
+        if history:
+            code, when = history[-1]
         number = entity.get('cdek_number')
         if type(number) in (str, int) and str(number):  # bool, an int too, is no number
             shipment.cdek_number = str(number)

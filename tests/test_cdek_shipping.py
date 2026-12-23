@@ -695,6 +695,20 @@ class CollectedTests(ShippingTestCase):
                 self.assertEqual((order.alert, shipment.state), (alert, Shipment.STATE_PENDING))
         self.register.assert_not_called()  # CDEK has it
 
+    def test_no_alert_of_an_order_that_we_do_not_register(self):
+        """ Staff changed it before the alert was written, or a marketplace ships it """
+        market = Integration.objects.create(name='Маркет', uses_api=True, settings={}, source_site=self.order().site, target_site=self.order().site)
+        other = Contractor.objects.create(code='other', name='ООО Без договора', is_seller=True)
+        for state, order_status in ((None, Order.STATUS_COLLECTED), (Shipment.STATE_FAILED, Order.STATUS_ACCEPTED)):
+            for fields in ({}, {'delivery': Order.DELIVERY_COURIER}, {'delivery_tracking_number': NUMBER}, {'seller': other}, {'integration': market}):
+                with self.subTest(state=state, fields=fields):
+                    order = self.order(status=order_status, **fields)
+                    if state:
+                        self.draft(order, state=state, errors='Нет такого пункта')
+                    self.assertEqual(bool(registration.shipping_alert(order)), not fields)
+                    order.alert = f'{registration.ALERT}: что-то\nПозвонить'
+                    self.assertEqual(registration.shipping_alert(order) == 'Позвонить', bool(fields))
+
     def test_a_registration_whose_order_cannot_be_read(self):
         """ CDEK refuses the keys after it has taken the order, or tells no status of it """
         shipment = self.draft(self.order(), state=Shipment.STATE_PENDING, uuid=FIRST, status_at=timezone.now() - 2 * registration.ANSWER_DUE)
@@ -875,6 +889,15 @@ class PopupTests(AdminTestCase):
         shipment = order.shipments.get()
         self.assertEqual((shipment.mode, shipment.point_code, shipment.tariff_code, order.city, order.delivery_price),
                          (Shipment.MODE_DOOR, '', None, 'Калуга', 100))
+
+    def test_a_refused_shipment_saved_as_a_draft_forgets_its_cdek_order(self):
+        order = self.order()
+        self.draft(order, state=Shipment.STATE_FAILED, uuid=FIRST, cdek_number=NUMBER, status='INVALID', status_at=timezone.now(), errors='Нет такого пункта')
+        self.expect_saving(order)
+        self.open(order, self.data(order, _save='1', tariff=136))
+        shipment = order.shipments.get()
+        self.assertEqual((shipment.state, shipment.uuid, shipment.cdek_number, shipment.status, shipment.status_at, shipment.errors),
+                         (Shipment.STATE_DRAFT, None, '', '', None, ''))
 
     def test_registers(self):
         order = self.order()

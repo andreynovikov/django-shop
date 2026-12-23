@@ -23,7 +23,7 @@ from shop.models import Contractor, Order, Shipment
 from shop.models.order import KOPECK
 from shop.tasks.workflow import with_alert
 
-from .client import ShippingError, seller_account
+from .client import ShippingError, seller_account, ships_by_cdek
 from .packages import cdek_packages, packed
 from .pricing import paid_on_delivery, suggested_price
 from .quotes import ONLINE_STORE, shipment_point
@@ -132,12 +132,14 @@ def queue_registration(shipment):
     """ Has the draft, locked with its order in the current transaction, registered once the transaction commits """
     from .tasks import register_shipment  # which imports this module
     shipment.state = Shipment.STATE_PENDING
-    # of an order that CDEK refused before
-    shipment.uuid = None
-    shipment.cdek_number = shipment.status = shipment.errors = ''
-    shipment.status_at = None
+    shipment.forget_order()
     shipment.save()
     register_shipment.delay_on_commit(shipment.pk)
+
+
+def awaits_registration(order):
+    """ Whether it is for us to register the order with CDEK: staff haven't typed the number of a CDEK order of theirs """
+    return ships_by_cdek(order) and not order.delivery_tracking_number.strip()
 
 
 def unanswered(shipment):
@@ -157,6 +159,8 @@ def without_shipping_alert(alert):
 def shipping_alert(order):
     """ The locked order's alert, which says first what keeps the order from shipping by CDEK, if anything does now """
     alert = without_shipping_alert(order.alert)
+    if not awaits_registration(order):
+        return alert
     shipment = active_shipment(order)
     reason = ''
     if shipment is not None and shipment.state == Shipment.STATE_FAILED:

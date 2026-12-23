@@ -137,6 +137,11 @@ class Shipment(models.Model):
     UNQUOTED = {'tariff_code': None, 'tariff_name': '', 'quoted_cost': None, 'price_prepaid': None, 'price_cod': None,
                 'period_min': None, 'period_max': None}
 
+    def forget_order(self):
+        """ Drops what is kept of a CDEK order that CDEK refused or doesn't know, before another one """
+        self.uuid = self.status_at = None
+        self.cdek_number = self.status = self.errors = ''
+
     def set_destination(self, destination):
         """ Takes the destination, its fields by name; the quote of another one is void """
         if any(getattr(self, field) != value for field, value in destination.items()):
