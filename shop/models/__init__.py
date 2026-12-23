@@ -26,6 +26,8 @@ from .store import *  # NOQA
 from .store import __all__ as store_all
 from .product import *  # NOQA
 from .product import __all__ as product_all
+from .search import *  # NOQA
+from .search import __all__ as search_all
 from .integration import *  # NOQA
 from .integration import __all__ as integration_all
 from .import_run import *  # NOQA
@@ -59,6 +61,7 @@ __all__ = [
     *sales_action_all,
     *news_all,
     *product_all,
+    *search_all,
     *integration_all,
     *import_run_all,
     *basket_all,

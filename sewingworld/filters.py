@@ -9,7 +9,6 @@ from decimal import Decimal
 from typing import Callable
 
 from django import forms
-from django.contrib.postgres.search import SearchQuery, SearchRank
 from django.db import models
 from django.db.models import F, Max, Min, Q
 from django.utils.text import capfirst
@@ -21,6 +20,7 @@ from django_filters.widgets import QueryArrayWidget
 from drf_spectacular.utils import extend_schema_field
 
 from shop.models import Category, Manufacturer, Product
+from shop.search import Search
 
 # The flags of the price import, which the product page doesn't publish either (ProductSerializer)
 PRIVATE_FLAGS = ('forbid_price_import', 'forbid_ws_price_import', 'recalculate_price')
@@ -128,6 +128,8 @@ class ProductFilterSet(filters.FilterSet):
         model = Product
         fields = BOOLEAN_FIELDS
 
+    found = None  # the Search, once the text is looked up
+
     @staticmethod
     def stock_last(data):
         """ The parameters as given, instock last: it counts the reset stock of what the others find, see filter_instock() """
@@ -139,9 +141,12 @@ class ProductFilterSet(filters.FilterSet):
         return queryset
 
     def search(self, queryset, name, value):
-        query = SearchQuery(value, config='russian')
-        rank = SearchRank(F('fts_vector'), query, weights=[0.1, 0.2, 0.4, 1.0])
-        return queryset.annotate(rank=rank).filter(fts_vector=query, rank__gte=0.001).order_by('-enabled', '-rank')
+        if self.found is None:
+            # The words are looked up once, facets() filters by them again, in the products that the storefront lists:
+            # it picks them by the flags, such as enabled. The customer's own filters don't change what the words mean.
+            flags = {flag: self.form.cleaned_data[flag] for flag in BOOLEAN_FIELDS if self.form.cleaned_data.get(flag) is not None}
+            self.found = Search(value, self.queryset.filter(**flags))
+        return self.found.apply(queryset)
 
     def filter_instock(self, queryset, name, value):
         """

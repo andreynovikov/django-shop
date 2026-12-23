@@ -1,6 +1,8 @@
 from datetime import timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
+from django.core.cache import cache
+from django.db import transaction
 from django.db.models import Q
 from django.db.models.signals import m2m_changed, post_delete, post_save, pre_delete, pre_save
 from django.dispatch import receiver
@@ -16,7 +18,7 @@ from reviews import get_review_model
 from reviews.signals import review_was_posted
 
 from shop.models import Advert, Category, Currency, Manufacturer, News, Order, OrderItem, Product, ProductPrice, \
-    ProductRelation, ProductSet, SalesAction, ServiceCenter, StaffNotification, Store
+    ProductRelation, ProductSet, SalesAction, SearchSynonym, ServiceCenter, StaffNotification, Store
 from shop.checkout import MANAGER_MAIL_DELAY
 from shop.models.integration import manager_phones
 from shop.revalidation import CATEGORY_TREE_FIELDS, category_listing_tags, category_sites, revalidate, \
@@ -380,3 +382,10 @@ def site_profile_saved(sender, instance, raw=False, **kwargs):
     if changed(instance, 'root_category_id'):
         tags.add('catalog')
     revalidate(tags, [instance.site_id])
+
+
+@receiver(post_save, sender=SearchSynonym, dispatch_uid='search_synonym_saved_receiver')
+@receiver(post_delete, sender=SearchSynonym, dispatch_uid='search_synonym_deleted_receiver')
+def search_synonym_changed(sender, **kwargs):
+    """ The search takes the synonyms from the cache, see shop/search.py: once committed, not to cache the old ones again """
+    transaction.on_commit(lambda: cache.delete(SearchSynonym.CACHE_KEY))

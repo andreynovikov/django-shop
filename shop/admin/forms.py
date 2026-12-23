@@ -18,7 +18,8 @@ from filemanager.widgets import HTMLTextarea
 
 from sewingworld.widgets import AutosizedTextarea, JsonAutosizedTextarea
 
-from shop.models import Category, Supplier, Product, ProductSet, Order, OrderItem, Box, ActOrder, Integration, Contractor
+from shop.models import Category, Supplier, Product, ProductSearchData, ProductSet, Order, OrderItem, Box, ActOrder, Integration, Contractor
+from shop.search import set_keywords
 from shop.tasks.stocks import import1c
 from shop.tidy import tidy_html5
 
@@ -208,6 +209,8 @@ class ProductAdminForm(ChangedFieldsFormMixin, forms.ModelForm):
     is refused with the new value, to be saved again if theirs is still right.
     """
     tracked_fields = Product.IMPORTED_FIELDS
+    # Kept apart from the product, see ProductSearchData
+    search_keywords = ProductSearchData._meta.get_field('keywords').formfield(widget=AutosizedTextarea(attrs={'rows': 2}))
 
     class Meta:
         model = Product
@@ -234,6 +237,17 @@ class ProductAdminForm(ChangedFieldsFormMixin, forms.ModelForm):
             'dealertxt': HTMLTextarea(attrs={'rows': 2}),
             'stitches': HTMLTextarea(attrs={'rows': 3}),
         }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance.pk is not None and 'search_keywords' in self.fields:
+            self.initial.setdefault('search_keywords', ProductSearchData.objects.filter(
+                product=self.instance.pk).values_list('keywords', flat=True).first() or '')
+
+    def save_search_keywords(self, product):
+        """ The words for the search, when the staff member changed them: generated ones don't replace them then """
+        if 'search_keywords' in self.changed_data:
+            set_keywords(product, self.cleaned_data['search_keywords'])
 
     def clean_article(self):
         article = self.cleaned_data['article']

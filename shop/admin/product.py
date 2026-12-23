@@ -32,7 +32,7 @@ from import_export import resources
 from import_export.admin import ImportExportMixin
 
 
-from shop.models import Category, Product, ProductImage, ProductPrice, ProductRelation, ProductSet, ProductKind, \
+from shop.models import Category, Product, ProductImage, ProductPrice, ProductRelation, ProductSearchData, ProductSet, ProductKind, \
     ProductReview, Stock, Integration, ProductIntegration, Order, ImportRun
 from shop.revalidation import product_tag, revalidate_products
 from shop.tasks.workflow import post_update_product
@@ -293,6 +293,11 @@ class ProductAdmin(ImportExportMixin, SortableAdminBase, admin.ModelAdmin, Dynam
     def integrations(self, obj):
         pass
 
+    # The form's field of this name, for those who only view products
+    @admin.display(description=ProductSearchData._meta.get_field('keywords').verbose_name)
+    def search_keywords(self, obj):
+        return ProductSearchData.objects.filter(product=obj.pk).values_list('keywords', flat=True).first()
+
     form = ProductAdminForm
     # change_list_template = 'admin/shop/product/change_list.html'
     import_export_change_list_template = 'admin/shop/product/change_list.html'
@@ -330,7 +335,7 @@ class ProductAdmin(ImportExportMixin, SortableAdminBase, admin.ModelAdmin, Dynam
         ('Основное', {
             'classes': ('collapse',),
             'fields': (('code', 'article'), ('partnumber', 'tnved'), 'title', 'runame', 'whatis', 'whatisit', 'type_prefix', 'kind', 'categories',
-                       'manufacturer', ('gtin', 'gtins'), ('country', 'developer_country'), 'variations', 'certificate', 'spec', 'shortdescr',
+                       'manufacturer', ('gtin', 'gtins'), ('country', 'developer_country'), 'variations', 'search_keywords', 'certificate', 'spec', 'shortdescr',
                        'seodescr', 'yandexdescr', 'descr', 'manuals', 'state', 'complect', 'dealertxt')
         }),
         ('Деньги', {
@@ -608,6 +613,8 @@ class ProductAdmin(ImportExportMixin, SortableAdminBase, admin.ModelAdmin, Dynam
             obj.save(update_fields={*form.changed_model_fields(), 'num', *Product.CONVERTED_FIELDS})
         else:
             super().save_model(request, obj, form, change)
+        if isinstance(form, ProductAdminForm):  # not a row of the list
+            form.save_search_keywords(obj)
         # Rebuild the search vector after commit so the worker sees the saved product.
         post_update_product.delay_on_commit(obj.pk, 'admin')
         # Revalidation runs after save_related() updates site assignments. Include pages that used to show the product.

@@ -7,7 +7,7 @@ from itertools import batched
 from decimal import Decimal, ROUND_UP, ROUND_HALF_EVEN
 
 from django.conf import settings
-from django.contrib.postgres.search import SearchVector, SearchVectorField
+from django.contrib.postgres.search import SearchVectorField
 from django.contrib.postgres.indexes import GinIndex, OpClass
 from django.contrib.sites.models import Site
 from django.core.files.images import get_image_dimensions
@@ -277,7 +277,7 @@ class Product(models.Model):
     prom_stitch_type = models.CharField('Тип стежка', max_length=255, blank=True)
     prom_autothread = models.CharField('Автоматический нитеотводчик', max_length=255, blank=True)
 
-    fts_vector = SearchVectorField(null=True)
+    fts_vector = SearchVectorField(null=True)  # filled by shop/search.py
 
     class Meta:
         verbose_name = 'товар'
@@ -379,11 +379,8 @@ class Product(models.Model):
         self.sp_price = sp_price
 
     def update_fts_vector(self):
-        language = 'russian'
-        vector = SearchVector('title', 'code', 'article', 'partnumber', weight='A', config=language)
-        vector = vector + SearchVector('whatis', 'shortdescr', weight='B', config=language)
-        vector = vector + SearchVector('descr', 'spec', weight='D', config=language)
-        Product.objects.filter(id=self.id).update(fts_vector=vector)  # use direct DB update to skip heavy save() logic
+        from shop.search import update_index  # which imports the models
+        update_index([self.pk])
 
     @cached_property
     def breadcrumbs(self):
