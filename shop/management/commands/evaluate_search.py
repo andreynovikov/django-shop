@@ -66,13 +66,13 @@ class Command(BaseCommand):
             partial += search.partial
             corrected += search.correction is not None
             notes = [f'→ {search.correction}'] if search.correction else []
-            notes += ['some words'] if search.partial else []
+            notes += ['closest'] if search.partial else []
             self.stdout.write(f'{query} [{count}] {", ".join(notes)}'.rstrip())
             for _, title, rank in first[:show]:
                 self.stdout.write(f'    {rank:7.3f}  {title[:90]}')
 
         times.sort()
-        self.stdout.write(f'\n{len(queries)} queries: {empty} found nothing ({empty / len(queries):.0%}), {partial} by some of the words, '
+        self.stdout.write(f'\n{len(queries)} queries: {empty} found nothing ({empty / len(queries):.0%}), {partial} only the closest products, '
                           f'{corrected} corrected; {times[len(times) // 2]:.0f} ms median, {times[int(len(times) * .95)]:.0f} ms 95%, {times[-1]:.0f} ms at most')
         if baseline:
             compared = [query for query in queries if query in other]

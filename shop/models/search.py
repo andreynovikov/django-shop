@@ -1,5 +1,4 @@
 from django.contrib.postgres.fields import ArrayField
-from django.contrib.postgres.indexes import GinIndex
 from django.db import models
 
 from .product import Product
@@ -60,7 +59,6 @@ class SearchWord(models.Model):
     class Meta:
         verbose_name = 'слово каталога'
         verbose_name_plural = 'слова каталога'
-        indexes = [GinIndex(fields=['word'], opclasses=['gin_trgm_ops'], name='shop_searchword_trgm')]
 
     def __str__(self):
         return self.word
