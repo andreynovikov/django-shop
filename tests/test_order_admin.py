@@ -32,7 +32,7 @@ from django.utils.html import escape
 
 from shop.admin.order_supply import order_products
 from shop.admin.views import goto_order, product_stock_view
-from shop.models import Act, ActOrder, Box, Contractor, Courier, Integration, Manager, Order, OrderItem, Product, ShopUser, \
+from shop.models import Act, ActOrder, Box, CdekAccount, Contractor, Courier, Integration, Manager, Order, OrderItem, Product, ShopUser, \
     Stock, Store, Supplier
 from sewingworld.models import SiteProfile
 
@@ -432,6 +432,14 @@ class EditingTests(Base):
         self.assertEqual(sorted(order.items.values_list('product', 'quantity')), [(1, 1), (2, 3)])
         self.assertEqual(list(other.items.values_list('product', 'quantity')), [(2, 3)])
 
+    def test_combined_items_leave_their_box(self):
+        order, other = self.order((self.machine, 1)), self.order((self.needles, 3))
+        box = Box.objects.create(order=other)
+        other.items.update(box=box)
+        self.admin.combine_form(self.request({'order_number': other.pk}), str(order.pk))
+        self.assertEqual(list(order.items.values_list('box', flat=True)), [None, None])
+        self.assertEqual(other.items.get().box, box)
+
     def test_combine_orders_of_different_buyers(self):
         order = self.order((self.machine, 1))
         other = self.order((self.needles, 3), user=ShopUser.objects.create(phone='+79160000000'))
@@ -655,7 +663,7 @@ class PermissionTests(Base):
     def test_actions_of_those_who_only_view(self):
         self.assertEqual(self.actions(self.staff_with('view_order')), {
             'order_product_list_action', 'order_1c_action', 'order_stock_action',
-            'order_products_action', 'order_ym_action', 'ym_labels'})
+            'order_products_action', 'order_ym_action', 'ym_labels', 'cdek_waybills_action', 'cdek_labels_action'})
         self.assertEqual(self.actions(self.staff_with('change_order')), set(self.admin.actions))
         self.assertEqual(self.actions(self.staff_with()), set())
 
@@ -666,6 +674,8 @@ class PermissionTests(Base):
             self.admin.discount_form(self.request({'discount': 5, 'unit': 'pct'}, user=viewer), order.pk)
         with self.assertRaises(PermissionDenied):
             self.admin.combine_form(self.request({'order_number': self.order().pk}, user=viewer), order.pk)
+        with self.assertRaises(PermissionDenied):
+            self.admin.cdek_form(self.request({'_save': '1'}, user=viewer), order.pk)
         self.assertEqual(order.items.get().pct_discount, 0)
         self.assertEqual(self.admin.unlock(self.request({'_lock_token': 'x'}, user=viewer), order.pk).status_code, 204)
         with self.assertRaises(PermissionDenied):
@@ -735,6 +745,10 @@ class UrlTests(Base):
             ('shop_order_combine', [5], {'id': 5}),
             ('shop_order_discount', [5], {'id': 5}),
             ('shop_order_ym_labels', [5], {'arg': 5}),
+            ('shop_order_cdek', [5], {'id': 5}),
+            ('shop_order_cdek_cities', [5], {'id': 5}),
+            ('shop_order_cdek_points', [5], {'id': 5}),
+            ('shop_order_cdek_print', [5, 'waybill'], {'id': 5, 'form': 'waybill'}),
             ('shop_order_lock', [5], {'id': 5}),
             ('shop_order_unlock', [5], {'id': 5}),
             ('shop_order_take_over', [5], {'id': 5}),
@@ -955,6 +969,111 @@ class LockTests(Base):
         self.assertIsNone(other.lock_holder)
         html = self.admin.changelist_view(self.request(query={})).render().content.decode()
         self.assertEqual(html.count('ti-lock'), 1)
+
+
+class CdekBoxTests(Base):
+    """ The boxes on the page of an order that we register with CDEK (integrations/cdek/packages.py) """
+    FILLED = {'weight': '6.5', 'length': '60', 'width': '40', 'height': '35'}
+    EMPTY = dict.fromkeys(FILLED, '0')
+
+    def setUp(self):
+        super().setUp()
+        Contractor.objects.filter(pk=self.seller.pk).update(is_seller=True)  # else the form can't show it
+        self.account = CdekAccount.objects.create(seller=self.seller, enabled=True, client_id='id', client_secret='secret', shipment_point='MSK660')
+        mock.patch('sewingworld.notifications.publish').start()
+        self.register = mock.patch('integrations.cdek.tasks.register_collected.delay').start()
+        self.addCleanup(mock.patch.stopall)
+
+    def cdek_order(self, *items, **fields):
+        return self.order(*items or [(self.machine, 1)], **{'delivery': Order.DELIVERY_CDEK, 'status': Order.STATUS_ACCEPTED, **fields})
+
+    def box(self, order, **measures):
+        return Box.objects.create(order=order, **{'weight': 5, 'length': 50, 'width': 40, 'height': 30, **measures})
+
+    def open(self, order):
+        """ The page and what its form posts """
+        html = self.admin.change_view(self.request(query={}), str(order.pk)).render().content.decode()
+        form = FormData('order_form')
+        form.feed(html)
+        return html, form.data
+
+    def save(self, order, *added, **changes):
+        """ Saves the page with the boxes added; returns the errors of its items and boxes, none once it is saved """
+        _, data = self.open(order)
+        count = order.boxes.count()
+        for index, measures in enumerate(added, count):
+            data.update({f'boxes-{index}-{name}': [value] for name, value in {'id': '', 'order': str(order.pk), **measures}.items()})
+        data.update({'boxes-TOTAL_FORMS': [str(count + len(added))], '_continue': ['yes'], **{name: [str(value)] for name, value in changes.items()}})
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.admin.change_view(self.request(data), str(order.pk))
+        if response.status_code == 302:
+            return []
+        return [error for inline in response.context_data['inline_admin_formsets'] for row in inline.formset.errors
+                for errors in row.values() for error in errors]
+
+    def test_only_orders_that_we_register_have_them(self):
+        market = Integration.objects.create(name='Озон', code='ozon', source_site=self.site, target_site=self.site, uses_api=True, settings={}, admin_user_fields=[])
+        for fields, shown in (({}, True), ({'delivery': Order.DELIVERY_COURIER}, False), ({'integration': market}, False)):
+            with self.subTest(fields):
+                html, data = self.open(self.cdek_order(**fields))
+                self.assertEqual(('boxes-TOTAL_FORMS' in data, 'items-0-box' in data, '5 кг 50&times;40&times;30 см' in html), (shown,) * 3)
+        CdekAccount.objects.update(enabled=False)
+        self.assertNotIn('boxes-TOTAL_FORMS', self.open(self.cdek_order())[1])
+
+    def test_an_item_goes_only_in_a_box_of_its_order(self):
+        order = self.cdek_order()
+        box, other = self.box(order), self.box(self.cdek_order())
+        html, _ = self.open(order)
+        self.assertEqual(html.count(f'>{box}</option>'), 2)  # of the item, and of the row for a new one
+        self.assertNotIn(other.code, html)
+
+    def test_a_single_box_gets_the_items_and_their_measures(self):
+        order = self.cdek_order()
+        self.assertEqual(self.save(order, self.EMPTY), [])
+        box = order.boxes.get()
+        self.assertEqual((box.weight, box.length, box.width, box.height, order.items.get().box), (5, 50, 40, 30, box))
+        self.register.assert_not_called()
+
+    def test_a_collected_order_needs_its_boxes(self):
+        collected = {'status': Order.STATUS_COLLECTED}
+        self.assertEqual(self.save(self.cdek_order(), **collected), ['Не выбрана коробка'])
+        self.assertEqual(self.save(self.cdek_order(), self.EMPTY, **collected),
+                         ['Отсутствует вес', 'Отсутствует длина', 'Отсутствует ширина', 'Отсутствует высота'])
+        order = self.cdek_order((self.machine, 1), (self.thread, 2))
+        self.assertEqual(self.save(order, self.FILLED, self.FILLED, **collected), ['Не выбрана коробка'] * 2)
+        self.assertFalse(order.boxes.exists())
+        self.assertEqual(self.save(order, self.FILLED, **collected), [])  # which holds both
+        self.assertEqual(set(order.items.values_list('box', flat=True)), {order.boxes.get().pk})
+        self.register.assert_called_with(order.pk)
+
+    def test_a_box_being_deleted_does_not_count(self):
+        order = self.cdek_order()
+        self.box(order)
+        self.assertEqual(self.save(order, status=Order.STATUS_COLLECTED, **{'boxes-0-DELETE': 'on'}), ['Не выбрана коробка'])
+
+    def test_orders_that_staff_register_or_send_otherwise_need_none(self):
+        with mock.patch('integrations.cdek.tasks.attach_shipment.delay'):
+            for changes in ({'delivery_tracking_number': '1106394999'}, {'delivery': Order.DELIVERY_COURIER}):
+                with self.subTest(changes):
+                    self.assertEqual(self.save(self.cdek_order(), status=Order.STATUS_COLLECTED, **changes), [])
+
+    def test_a_collected_order_that_waited_for_its_boxes_is_registered(self):
+        order = self.cdek_order(status=Order.STATUS_COLLECTED)
+        self.box(order)
+        order.items.update(box=order.boxes.get())
+        self.assertEqual(self.save(order, manager_comment='Позвонить'), [])
+        self.register.assert_not_called()
+        self.assertEqual(self.save(order, **{'boxes-0-weight': '7'}), [])
+        self.register.assert_called_once_with(order.pk)
+
+    def test_a_copy_of_the_order_has_no_boxes(self):
+        order = self.cdek_order()
+        order.items.update(box=self.box(order))
+        _, data = self.open(order)
+        self.assertEqual(self.admin.change_view(self.request({**data, '_saveasnew': 'yes'}), str(order.pk)).status_code, 302)
+        copy = Order.objects.exclude(pk=order.pk).get()
+        self.assertEqual((copy.boxes.count(), copy.items.get().box), (0, None))
+        self.assertEqual(order.items.get().box, order.boxes.get())
 
 
 class IntegrationNumberTests(Base):

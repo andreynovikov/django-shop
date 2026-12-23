@@ -1,13 +1,14 @@
 from django.contrib import admin
 
 from shop.models import CdekAccount, Contractor, PosTerminal
-from .forms import PosTerminalAdminForm
+from .forms import CdekAccountAdminForm, PosTerminalAdminForm
 
 
 class CdekAccountInline(admin.StackedInline):
     """ The seller's account in CDEK's API, see integrations/cdek """
     model = CdekAccount
-    fields = [('enabled', 'test'), ('client_id', 'client_secret')]
+    form = CdekAccountAdminForm
+    fields = [('enabled', 'test'), ('client_id', 'client_secret'), 'shipment_point']
     extra = 0
     max_num = 1
 

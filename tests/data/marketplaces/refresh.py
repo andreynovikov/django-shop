@@ -33,8 +33,16 @@ SOURCES = {
         'https://gateway.cdek.ru/api-cdek-docs/web/docs/merged/file/openapi_api_v2_integration.json',
         {
             '/v2/oauth/token': 'post',
-            '/v2/orders': 'get',
-            '/v2/orders/{uuid}': 'get',
+            '/v2/orders': ('get', 'post'),
+            '/v2/orders/{uuid}': ('get', 'delete'),
+            '/v2/calculator/tarifflist': 'post',
+            '/v2/calculator/tariff': 'post',
+            '/v2/print/orders': 'post',
+            '/v2/print/orders/{uuid}': 'get',
+            '/v2/print/orders/{uuid}.pdf': 'get',
+            '/v2/print/barcodes': 'post',
+            '/v2/print/barcodes/{uuid}': 'get',
+            '/v2/print/barcodes/{uuid}.pdf': 'get',
             '/v2/webhooks': ('get', 'post'),
             '/v2/webhooks/{uuid}': 'delete',
             '/v2/location/suggest/cities': 'get',
@@ -168,7 +176,7 @@ def cdek_date_times(node):
 
 
 def normalize_cdek(spec):
-    """ What CDEK's test environment answered on 2026-12-22, where its schema differs """
+    """ What CDEK's test environment answered on 2026-12-22 and 2026-12-23, where its schema differs """
     cdek_date_times(spec)
     token = spec['components']['schemas'].get('AuthResponseDto', {}).get('properties', {}).get('access_token', {})
     if token.get('format') == 'uuid':
@@ -184,6 +192,15 @@ def normalize_cdek(spec):
             # An order it doesn't know: 400 by number, 404 by uuid, with the errors in the requests of the usual reply,
             # {"requests": [{"state": "INVALID", "errors": [...]}], "related_entities": []}
             responses['400'] = responses['404'] = responses['200']
+    for path, method in (('/v2/orders', 'post'), ('/v2/orders/{uuid}', 'delete')):
+        responses = spec['paths'].get(path, {}).get(method, {}).get('responses', {})
+        if '202' in responses:
+            # A refused request has its errors there too
+            responses['400'] = responses['202']
+    print_status = spec['components']['schemas'].get('PrintStatusDto', {}).get('properties', {}).get('code', {})
+    if print_status.get('enum') == ['', '']:
+        # The schema lost the names of the printed forms' statuses
+        print_status['enum'] = ['ACCEPTED', 'PROCESSING', 'READY', 'INVALID', 'REMOVED']
     for path in ('/v2/location/suggest/cities', '/v2/location/cities', '/v2/deliverypoints'):
         response = spec['paths'].get(path, {}).get('get', {}).get('responses', {}).get('200', {})
         content = response.get('content', {}).get('application/json', {})

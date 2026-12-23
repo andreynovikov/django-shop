@@ -5,9 +5,9 @@ notices of the new order that still wait (shop/checkout.py).
 
 The delivery is one of the site's DeliveryOption rows, without a price: the managers agree on it. Pickup is at one of
 the site's stores that have a warehouse. CDEK, through the CDEK account of the order's seller, brings the order to a
-pickup point or a parcel locker, which the buyer finds by the city (delivery/cdek/cities/, delivery/cdek/points/), or
-to the door of the order's address. The CDEK choice is a draft shipment (shop.models.Shipment), whose point is read
-again from CDEK rather than taken from the buyer.
+pickup point, which the buyer finds by the city (delivery/cdek/cities/, delivery/cdek/points/), or to the door of the
+order's address; the shops don't send orders to its parcel lockers, though older orders may go to one. The CDEK choice
+is a draft shipment (shop.models.Shipment), whose point is read again from CDEK rather than taken from the buyer.
 """
 import logging
 from functools import partial
@@ -23,8 +23,8 @@ from rest_framework.response import Response
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema, inline_serializer
 
 from integrations.cdek import places
-from integrations.cdek.client import CdekError
-from integrations.cdek.tasks import seller_account
+from integrations.cdek.client import CdekError, seller_account
+from integrations.cdek.registration import active_shipment
 from shop import order_lock
 from shop.checkout import BUYER_NOTICE_DELAY, MANAGER_MAIL_DELAY
 from shop.models import DeliveryOption, Order, Shipment, StaffNotification, Store
@@ -58,7 +58,6 @@ QUERY_TOO_SHORT = 'Введите хотя бы две буквы названи
 CHECKOUT_ACTIONS = ('delivery', 'cdek_cities', 'cdek_points', 'complete')
 # The ways of delivery that bring the order to the buyer's address
 TO_ADDRESS = (Order.DELIVERY_COURIER, Order.DELIVERY_TRANSPORT, Order.DELIVERY_POST)
-POINT_KINDS = {Shipment.MODE_OFFICE: 'пункт выдачи', Shipment.MODE_POSTAMAT: 'постамат'}
 
 IN_WORK = OpenApiResponse(ErrorDetailSerializer, description='The order is no longer new, or wasn\'t placed from the '
                                                              'cart: only managers change it')
@@ -117,17 +116,12 @@ def ask_cdek(call, *args):
         raise CdekUnavailable() from error
 
 
-def clipped(value, field):
-    """ The value as long as the shipment's field takes: CDEK allows longer names and addresses """
-    return value[:Shipment._meta.get_field(field).max_length]
-
-
 def cdek_destination(account, choice):
     """ The draft's destination and the order's delivery_info for the buyer's CDEK choice, as CDEK gives them """
     errors = {name: [CDEK_NEEDED] for name in ('mode', 'city_code') if not choice.get(name)}
     if choice.get('mode') == Shipment.MODE_DOOR and choice.get('point_code'):
         errors['point_code'] = ['До двери пункт выдачи не выбирают']
-    elif choice.get('mode') in POINT_KINDS and not choice.get('point_code'):
+    elif choice.get('mode') == Shipment.MODE_OFFICE and not choice.get('point_code'):
         errors['point_code'] = [CDEK_NEEDED]
     if errors:
         raise ValidationError(errors)
@@ -135,21 +129,11 @@ def cdek_destination(account, choice):
         city = ask_cdek(places.city, account, choice['city_code'])
         if city is None:
             raise ValidationError({'city_code': [CITY_UNKNOWN]})
-        destination = {'mode': Shipment.MODE_DOOR, 'point_code': '', 'point_address': '', 'city_code': city['code'],
-                       'city': clipped(city['name'], 'city')}
-        return destination, f'СДЭК до двери, {city["name"]}'
+        return places.door_destination(city)
     point = ask_cdek(places.point, account, choice['point_code'])
     if point is None or point['mode'] != choice['mode']:
         raise ValidationError({'point_code': [POINT_GONE]})
-    address = ', '.join(filter(None, (point['city'], point['address'])))
-    destination = {'mode': point['mode'], 'point_code': point['code'], 'point_address': clipped(address, 'point_address'),
-                   'city_code': point['city_code'], 'city': clipped(point['city'], 'city')}
-    return destination, f'СДЭК, {POINT_KINDS[point["mode"]]} {point["code"]}: {address}'
-
-
-def active_shipment(order):
-    """ The locked order's shipment that isn't cancelled, locked too """
-    return Shipment.objects.select_for_update().filter(order=order).exclude(state=Shipment.STATE_CANCELLED).first()
+    return places.point_destination(point)
 
 
 def missing_details(order):
@@ -229,7 +213,7 @@ class CheckoutMixin:
     @extend_schema(
         methods=['PUT'],
         description='Chooses the delivery of the order: one of GET delivery/, with the store of pickup, or where CDEK '
-                    'brings it (a pickup point or parcel locker of delivery/cdek/points/, or the door of the order\'s '
+                    'brings it (a pickup point of delivery/cdek/points/, or the door of the order\'s '
                     'address in a city of delivery/cdek/cities/, which becomes the order\'s city). The change goes '
                     'into the order\'s history.',
         request=DeliveryChoiceSerializer,
@@ -284,8 +268,8 @@ class CheckoutMixin:
                 Shipment.objects.create(order=order, account=account, origin=Shipment.ORIGIN_BUYER,
                                         state=Shipment.STATE_DRAFT, **destination)
             else:
-                for field, value in {'account': account, 'origin': Shipment.ORIGIN_BUYER, **destination}.items():
-                    setattr(current, field, value)
+                current.account, current.origin = account, Shipment.ORIGIN_BUYER
+                current.set_destination(destination)
                 current.save()
         return self.order_response(order.pk)
 
@@ -304,10 +288,11 @@ class CheckoutMixin:
         return Response(CdekCitySerializer(ask_cdek(places.cities, account, query), many=True).data)
 
     @extend_schema(
-        description='The CDEK pickup points or parcel lockers of the city where the buyer can take the order.',
+        description='The CDEK pickup points of the city where the buyer can take the order.',
         parameters=[
             OpenApiParameter('city', int, required=True, description='CDEK\'s code of the city, see delivery/cdek/cities/'),
-            OpenApiParameter('mode', str, required=True, enum=[Shipment.MODE_OFFICE, Shipment.MODE_POSTAMAT]),
+            OpenApiParameter('mode', str, required=False, enum=[Shipment.MODE_OFFICE], default=Shipment.MODE_OFFICE,
+                             description='Pickup points only: the shops don\'t send orders to parcel lockers'),
         ],
         responses={200: CdekPointSerializer(many=True), 400: query_errors('CdekPointsQueryError', 'city', 'mode'),
                    403: FORBIDDEN, 404: NOT_FOUND,
@@ -351,4 +336,4 @@ class CheckoutMixin:
 
 class PointsQuerySerializer(serializers.Serializer):
     city = serializers.IntegerField(min_value=1, max_value=2 ** 31 - 1)
-    mode = serializers.ChoiceField((Shipment.MODE_OFFICE, Shipment.MODE_POSTAMAT))
+    mode = serializers.ChoiceField((Shipment.MODE_OFFICE,), default=Shipment.MODE_OFFICE)

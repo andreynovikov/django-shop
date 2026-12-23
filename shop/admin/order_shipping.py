@@ -11,7 +11,13 @@ from django.utils.safestring import mark_safe
 
 import barcode
 
+from integrations.cdek.client import ships_by_cdek
 from shop.models import Order, Act, ActOrder
+
+
+def uses_boxes(order):
+    """ Whether the order's page asks what boxes the order is packed in: some marketplaces take them, and so does CDEK """
+    return bool(order.integration_id and order.integration.uses_boxes) or ships_by_cdek(order)
 
 
 def measure_boxes(packed):

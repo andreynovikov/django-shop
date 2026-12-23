@@ -256,6 +256,11 @@
     {% url opts|admin_urlname:'discount' original.pk|admin_urlquote as discount_url %}
     <li><a href="{{ discount_url }}?_popup=1" class="related-widget-wrapper-link" data-popup="yes">
             <span>{% trans "Скидка" %}</span></a></li>
+    {% if original.seller.cdek_account.enabled %}
+    {% url opts|admin_urlname:'cdek' original.pk|admin_urlquote as cdek_url %}
+    <li><a href="{{ cdek_url }}?_popup=1" class="related-widget-wrapper-link" data-popup="yes">
+            <span>СДЭК</span></a></li>
+    {% endif %}
     {% endif %}
     {% endif %}
     {{ block.super }}

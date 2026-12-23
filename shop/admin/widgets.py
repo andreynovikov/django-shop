@@ -12,6 +12,8 @@ from django.utils.safestring import mark_safe
 from django.utils.encoding import force_str
 from django.utils.html import conditional_escape, format_html, format_html_join
 
+from .order_shipping import uses_boxes
+
 SHOP_INFO = getattr(settings, 'SHOP_INFO', {})
 
 
@@ -136,7 +138,7 @@ class OrderItemProductLink(Widget):
 
     def render(self, name, value, attrs=None, renderer=None):
         final_attrs = self.build_attrs(attrs, extra_attrs={'name': name, 'value': value, 'type': 'hidden'})
-        if self.object.order.integration and self.object.order.integration.uses_boxes:
+        if uses_boxes(self.object.order):
             dimensions = format_html(
                 "<br/>{} кг {}&times;{}&times;{} см",
                 self.num(self.object.product.prom_weight), self.num(self.object.product.length), self.num(self.object.product.width),

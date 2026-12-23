@@ -10,7 +10,7 @@ from kombu.exceptions import OperationalError
 
 from shop.models import CdekAccount, Shipment
 
-from .tasks import WEBHOOK_TYPE, parse_uuid, sync_shipment
+from .tasks import READ_STATES, WEBHOOK_TYPE, parse_uuid, sync_shipment
 
 logger = logging.getLogger('cdek')
 
@@ -38,7 +38,7 @@ def webhook(request):
     uuid = parse_uuid(data.get('uuid'))
     if uuid is None:
         return HttpResponseBadRequest()
-    shipment_id = (Shipment.objects.filter(account=account, uuid=uuid, state=Shipment.STATE_REGISTERED)
+    shipment_id = (Shipment.objects.filter(account=account, uuid=uuid, state__in=READ_STATES)
                    .values_list('pk', flat=True).first())
     if shipment_id is not None:
         try:

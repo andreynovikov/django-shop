@@ -15,7 +15,7 @@ from django.contrib.admin.sites import site as admin_site
 from django.contrib.sessions.backends.db import SessionStore
 from django.contrib.sites.models import Site
 from django.core.cache import cache
-from django.test import Client, RequestFactory, TestCase
+from django.test import Client, RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.formats import date_format
@@ -194,7 +194,7 @@ class ClientTests(CdekTestCase):
 
 class TrackingTests(CdekTestCase):
     def sync(self, shipment, *statuses, number=NUMBER):
-        return tracking.sync(shipment.pk, cdek_order(shipment.uuid, number, *statuses))
+        return tracking.sync(shipment.pk, reply(cdek_order(shipment.uuid, number, *statuses)))
 
     def test_statuses_move_the_order_forward_and_give_its_dates(self):
         order = self.order()
@@ -276,15 +276,23 @@ class TrackingTests(CdekTestCase):
         order.refresh_from_db()
         self.assertEqual((order.status, order.owner, order.lock_token), (Order.STATUS_SENT, None, None))
 
-    def test_removed_and_invalid_cdek_orders_end_the_shipment(self):
-        for code, state in (('REMOVED', Shipment.STATE_CANCELLED), ('INVALID', Shipment.STATE_FAILED)):
-            with self.subTest(code=code):
-                order = self.order()
-                shipment = self.shipment(order, uuid=uuid4())
-                self.assertFalse(self.sync(shipment, status(code, 20), status('CREATED', 19)))
-                shipment.refresh_from_db()
-                order.refresh_from_db()
-                self.assertEqual((shipment.state, shipment.status, order.status), (state, code, Order.STATUS_COLLECTED))
+    def test_an_invalid_cdek_order_ends_the_shipment(self):
+        order = self.order()
+        shipment = self.shipment(order)
+        self.assertFalse(self.sync(shipment, status('INVALID', 20), status('CREATED', 19)))
+        shipment.refresh_from_db()
+        order.refresh_from_db()
+        self.assertEqual((shipment.state, shipment.status, order.status), (Shipment.STATE_FAILED, 'INVALID', Order.STATUS_COLLECTED))
+
+    def test_a_cdek_order_deleted_in_cdeks_own_account_takes_its_number_away(self):
+        order = self.order(alert='Позвонить')
+        shipment = self.shipment(order)
+        self.assertTrue(self.sync(shipment, status('REMOVED', 20), status('CREATED', 19)))
+        shipment.refresh_from_db()
+        order.refresh_from_db()
+        self.assertEqual((shipment.state, shipment.status), (Shipment.STATE_CANCELLED, 'REMOVED'))
+        self.assertEqual((order.status, order.delivery_tracking_number, order.alert),
+                         (Order.STATUS_COLLECTED, '', f'СДЭК: заказ {NUMBER} удалён\nПозвонить'))
 
     def test_of_statuses_set_in_the_same_second_the_one_cdek_lists_first_is_the_latest(self):
         order = self.order(status=Order.STATUS_SENT)
@@ -785,6 +793,7 @@ class SubscriptionTests(CdekTestCase):
         self.assertEqual((check.failures, check.error.splitlines()[0]), (1, 'HTTP 401: invalid_client'))
 
 
+@override_settings(ROOT_URLCONF='tests.test_order_admin')  # the admin's URLs
 class AdminTests(CdekTestCase):
     def setUp(self):
         super().setUp()
@@ -805,14 +814,17 @@ class AdminTests(CdekTestCase):
         self.assertEqual(self.admin.cdek_status(order), 'не отслеживается')
 
         shipment = self.shipment(order)
-        self.assertEqual(self.admin.cdek_status(order), 'зарегистрирован')
-        tracking.sync(shipment.pk, cdek_order(FIRST, NUMBER, status('RECEIVED_AT_SHIPMENT_WAREHOUSE', 20)))
+        self.assertTrue(self.admin.cdek_status(order).startswith('зарегистрирован <a '))
+        tracking.sync(shipment.pk, reply(cdek_order(FIRST, NUMBER, status('RECEIVED_AT_SHIPMENT_WAREHOUSE', 20))))
         shipment.refresh_from_db()
         moment_shown = date_format(timezone.localtime(shipment.status_at), 'SHORT_DATETIME_FORMAT')
-        self.assertEqual(self.admin.cdek_status(order), f'Принят на склад отправителя, {moment_shown}')
+        self.assertTrue(self.admin.cdek_status(order).startswith(f'Принят на склад отправителя, {moment_shown} <a '))
+        for form in ('waybill', 'label'):
+            self.assertIn(reverse('admin:shop_order_cdek_print', args=[order.pk, form]), self.admin.cdek_status(order))
 
-        Shipment.objects.filter(pk=shipment.pk).update(state=Shipment.STATE_FAILED)
-        self.assertEqual(self.admin.cdek_status(order), '<span class="sw-c" style="--c: red">ошибка</span>')
+        Shipment.objects.filter(pk=shipment.pk).update(state=Shipment.STATE_FAILED, errors='Нет <пункта>')
+        self.assertEqual(self.admin.cdek_status(order), '<span class="sw-c" style="--c: red">ошибка</span>'
+                                                        '<br/><span style="color: var(--error-fg)">Нет &lt;пункта&gt;</span>')
 
     def test_only_a_sellers_page_has_its_cdek_account(self):
         contractors = admin_site._registry[Contractor]

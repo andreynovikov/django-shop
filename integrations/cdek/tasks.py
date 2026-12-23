@@ -21,8 +21,11 @@ from shop.health import monitor
 from shop.models import CdekAccount, Order, Shipment, ShopUser
 from shop.tasks.workflow import change_locked_order, with_alert, write_order
 
-from .client import CdekError, reply_errors, request
-from .tracking import BY, FINAL, sync
+from .client import CdekError, ShippingError, reply_errors, request, seller_account
+from .registration import (
+    ALERT, UNPAID, active_shipment, alert_shipping, awaits_registration, payload, problems, queue_registration, shipping_alert, unanswered,
+)
+from .tracking import BY, FINAL, refusal, registration_changes, settle, statuses, sync
 
 logger = logging.getLogger('cdek')
 
@@ -34,6 +37,12 @@ KEYS_REFUSED = (401, 403)
 # How long a registered shipment is polled at most, so that one CDEK never finishes doesn't stay polled; CDEK keeps
 # its orders for a year
 POLLED_FOR = timedelta(days=120)
+# The states of the shipments whose CDEK order is read
+READ_STATES = (Shipment.STATE_PENDING, Shipment.STATE_REGISTERED, Shipment.STATE_CANCELLING)
+# How long after our request a shipment that CDEK is creating or deleting is read, one reading after another, in seconds
+FOLLOWED_AFTER = (5, 10, 15, 30, 60, 120, 300, 600, 600, 600, 1200, 1200)
+# How long CDEK may not know an order that it has just taken
+NEW_ORDER = timedelta(minutes=10)
 # CDEK's order numbers are digits, an int64 in its API; ours have 10 or 11
 CDEK_NUMBER = re.compile(r'[0-9]{1,18}')
 
@@ -58,20 +67,46 @@ def entity_of(reply, missing='СДЭК не вернул заказ'):
 
 
 def read_shipment(shipment):
-    """ The shipment's CDEK order, or None when CDEK no longer has it, which fails the shipment """
+    """
+    CDEK's reply with the shipment's CDEK order, or None when CDEK has no such order, which fails the shipment, or ends
+    one that is cancelling, as CDEK's word that it is deleted does
+    """
     try:
-        return entity_of(request(shipment.account, 'GET', f'/v2/orders/{shipment.uuid}'))
+        reply = request(shipment.account, 'GET', f'/v2/orders/{shipment.uuid}')
+        entity_of(reply)
+        return reply
     except CdekError as error:
         if not error.not_found:
             raise
+    if shipment.state == Shipment.STATE_PENDING and timezone.now() - shipment.updated < NEW_ORDER:
+        return None
     logger.warning('CDEK has no order %s of shipment %s', shipment.uuid, shipment.pk)
-    Shipment.objects.filter(pk=shipment.pk, state=Shipment.STATE_REGISTERED).update(state=Shipment.STATE_FAILED)
+    with transaction.atomic():
+        order, current = locked_shipment(shipment.pk)
+        if current is None or (current.state, current.uuid) != (shipment.state, shipment.uuid):
+            return None
+        if current.state == Shipment.STATE_CANCELLING:
+            settle(order, current, Shipment.STATE_CANCELLED,
+                   registration_changes(order, current, Shipment.STATE_CANCELLED, order.alert))
+            return None
+        current.state, current.errors = Shipment.STATE_FAILED, 'СДЭК не знает этого заказа'
+        current.save()
+        if shipment.state == Shipment.STATE_PENDING:
+            alert_shipping(order.pk)
     return None
+
+
+def locked_shipment(shipment_id):
+    """ (the order, the shipment), locked in the transaction, the order first, as every writer of both locks them """
+    order_id = Shipment.objects.filter(pk=shipment_id).values_list('order_id', flat=True).first()
+    order = order_lock.locked_order(order_id) if order_id is not None else None
+    shipment = Shipment.objects.select_for_update(of=('self',)).select_related('account').filter(pk=shipment_id).first()
+    return order, shipment if order is not None else None
 
 
 def polled():
     """ The shipments that CDEK may still change """
-    return (Shipment.objects.filter(state=Shipment.STATE_REGISTERED, account__enabled=True, uuid__isnull=False,
+    return (Shipment.objects.filter(state__in=READ_STATES, account__enabled=True, uuid__isnull=False,
                                     created__gte=timezone.now() - POLLED_FOR)
             .exclude(status__in=FINAL).select_related('account').order_by('pk'))
 
@@ -83,8 +118,31 @@ def sync_shipment(self, shipment_id):
     if shipment is None:
         return False
     with monitor(None, self.name):
-        entity = read_shipment(shipment)
-    return sync(shipment.pk, entity) if entity is not None else False
+        reply = read_shipment(shipment)
+    return sync(shipment.pk, reply) if reply is not None else False
+
+
+@shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, retry_backoff=30, retry_backoff_max=600, max_retries=len(FOLLOWED_AFTER) - 1)
+def follow_shipment(self, shipment_id):
+    """
+    Reads the CDEK order that we asked CDEK to create or to delete, again and again (FOLLOWED_AFTER) until CDEK has
+    done or refused it and the order has taken it; then sync_open_shipments() goes on. Queue it with follow().
+    """
+    shipment = polled().filter(pk=shipment_id).first()
+    if shipment is None:
+        return None
+    with monitor(None, sync_shipment.name):
+        reply = read_shipment(shipment)
+    waits = reply is not None and sync(shipment.pk, reply) is None
+    state = Shipment.objects.values_list('state', flat=True).get(pk=shipment_id)
+    if (waits or state in (Shipment.STATE_PENDING, Shipment.STATE_CANCELLING)) and self.request.retries < self.max_retries:
+        raise self.retry(countdown=FOLLOWED_AFTER[self.request.retries + 1])
+    return state
+
+
+def follow(shipment):
+    """ Queues follow_shipment() once the transaction commits """
+    follow_shipment.apply_async_on_commit((shipment.pk,), countdown=FOLLOWED_AFTER[0])
 
 
 @shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, retry_backoff=300, retry_jitter=False, max_retries=3)
@@ -92,8 +150,16 @@ def sync_open_shipments(self):
     """
     Run by beat: reads the CDEK order of each shipment on its way, in case a post of its status was lost. CDEK's
     refusal of a shipment, or of an account's keys, holds up none of the others: the first is raised once they are
-    read, as the run's failure.
+    read, as the run's failure. The managers get an alert of a registration that has no answer for too long
+    (registration.unanswered()); one that never reached CDEK is queued again, as its task has given up or was lost.
     """
+    for shipment in Shipment.objects.filter(state=Shipment.STATE_PENDING, account__enabled=True).select_related('order'):
+        if not unanswered(shipment):
+            continue
+        if shipment.uuid is None:
+            register_shipment.delay(shipment.pk)
+        if ALERT not in shipment.order.alert:
+            update_shipping_alert.delay(shipment.order_id)
     synced = 0
     refused = []
     refused_accounts = set()
@@ -102,13 +168,13 @@ def sync_open_shipments(self):
             if shipment.account_id in refused_accounts:
                 continue
             try:
-                entity = read_shipment(shipment)
+                reply = read_shipment(shipment)
             except CdekError as error:
                 refused.append(error)
                 if error.status in KEYS_REFUSED:
                     refused_accounts.add(shipment.account_id)
                 continue
-            if entity is not None and sync(shipment.pk, entity):
+            if reply is not None and sync(shipment.pk, reply):
                 synced += 1
         if refused:
             raise refused[0]
@@ -189,12 +255,6 @@ def tracked_number(order):
     return order.delivery_tracking_number.strip() if order.delivery == Order.DELIVERY_CDEK else ''
 
 
-def seller_account(order):
-    """ The enabled CDEK account of the order's seller, or None """
-    account = getattr(order.seller, 'cdek_account', None) if order.seller_id else None
-    return account if account is not None and account.enabled else None
-
-
 def account_id(account):
     return account.pk if account is not None else None
 
@@ -215,7 +275,7 @@ def locked_order(order_id, number, account):
 
 def registered_otherwise(shipment):
     """ Whether the order's shipment is a CDEK order that wasn't attached: one registered through the API """
-    return shipment is not None and shipment.origin != Shipment.ORIGIN_ATTACHED and shipment.state != Shipment.STATE_DRAFT
+    return shipment is not None and shipment.origin != Shipment.ORIGIN_ATTACHED and shipment.state not in Shipment.EDITABLE
 
 
 def cancel_stale(order, number='', account=None):
@@ -251,7 +311,8 @@ def attach_shipment(self, order_id):
     or seller, is cancelled, and the new one's statuses move the order on. A number that isn't one of CDEK's, that CDEK
     doesn't know or that another order has raises an alert, while CDEK's other refusals, such as of the account's keys,
     are the exchange's failure. An order without such a number, or whose seller has no account, is no longer tracked.
-    The buyer's draft (Shipment.STATE_DRAFT) becomes the attached shipment, keeping where the buyer chose to receive it.
+    A draft (Shipment.STATE_DRAFT), or a shipment that CDEK refused, becomes the attached one, keeping where the buyer
+    chose to receive it.
     """
     order = Order.objects.select_related('seller__cdek_account').filter(pk=order_id).first()
     if order is None:
@@ -272,14 +333,14 @@ def attach_shipment(self, order_id):
 
     with monitor(None, self.name):
         try:
-            entity = entity_of(request(account, 'GET', '/v2/orders', query={'cdek_number': number}))
+            reply = request(account, 'GET', '/v2/orders', query={'cdek_number': number})
+            uuid = parse_uuid(entity_of(reply)['uuid'])
         except CdekError as error:
             if not error.not_found:
                 raise
             # a number CDEK doesn't know is the order's problem, not the exchange's
             logger.info('CDEK has no order %s of order %s: %s', number, order.pk, error)
             return not_found(order_id, number, account, f'СДЭК: заказ {number} не найден')
-    uuid = parse_uuid(entity['uuid'])
 
     with transaction.atomic():
         # Saves of the order queue an attachment each, which wait for each other here
@@ -298,12 +359,117 @@ def attach_shipment(self, order_id):
             return 'taken'
         attached = {'account': account, 'origin': Shipment.ORIGIN_ATTACHED, 'state': Shipment.STATE_REGISTERED,
                     'uuid': uuid, 'cdek_number': number}
-        if current is not None and current.state == Shipment.STATE_DRAFT:
+        if current is not None and current.origin != Shipment.ORIGIN_ATTACHED:  # a draft or a failed one
+            current.forget_order()
             for field, value in attached.items():
                 setattr(current, field, value)
             current.save()
             shipment = current
         else:
             shipment = Shipment.objects.create(order=order, **attached)
-    sync(shipment.pk, entity)
+    sync(shipment.pk, reply)
     return 'attached'
+
+
+def existing_order(account, number):
+    """
+    The uuid of the CDEK order that our order's number has already, or None: of one whose creation CDEK took while its
+    answer to us was lost, or of one that staff created in CDEK's own account
+    """
+    try:
+        reply = request(account, 'GET', '/v2/orders', query={'im_number': number})
+        entity = entity_of(reply)
+    except CdekError as error:
+        if error.not_found:
+            return None
+        raise
+    history = statuses(entity)
+    if (history and history[-1][0] in FINAL) or refusal(reply, 'CREATE') is not None:
+        return None  # the number is free again
+    return parse_uuid(entity['uuid'])
+
+
+def fail(shipment, errors):
+    """ Ends the registration of the shipment, locked with its order, with an alert for the managers """
+    logger.warning('Shipment %s of order %s was not registered: %s', shipment.pk, shipment.order_id, errors)
+    shipment.state = Shipment.STATE_FAILED
+    shipment.errors = errors
+    shipment.save()
+    alert_shipping(shipment.order_id)
+    return 'failed'
+
+
+@shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, retry_backoff=30, retry_backoff_max=600, max_retries=6)
+def register_shipment(self, shipment_id):
+    """
+    Creates the CDEK order of a pending shipment (registration.queue_registration()), or takes the one that the order's
+    number has already, so that a repeated run makes no other; follow_shipment() learns what CDEK makes of it. What
+    keeps the order from shipping, on our side or by CDEK's answer, fails the shipment. While CDEK doesn't answer or
+    refuses the account's keys the shipment stays pending, and sync_open_shipments() queues it again.
+    """
+    with transaction.atomic():
+        order, shipment = locked_shipment(shipment_id)
+        if shipment is None or shipment.state != Shipment.STATE_PENDING or shipment.uuid is not None:
+            return None
+        try:
+            found = problems(order, shipment)
+            if found:
+                raise ShippingError('; '.join(found))
+            fields = payload(order, shipment)
+        except ShippingError as error:
+            return fail(shipment, str(error))
+    account = shipment.account
+    uuid = refused = None
+    with monitor(None, self.name):
+        try:
+            uuid = existing_order(account, fields['number'])
+            if uuid is None:
+                uuid = parse_uuid(entity_of(request(account, 'POST', '/v2/orders', data=fields))['uuid'])
+        except CdekError as error:
+            if error.status in KEYS_REFUSED:
+                raise
+            refused = str(error)  # the order's problem, not the exchange's
+    with transaction.atomic():
+        order, shipment = locked_shipment(shipment_id)
+        if shipment is None or shipment.state != Shipment.STATE_PENDING or shipment.uuid is not None:
+            return None
+        if refused is not None:
+            return fail(shipment, refused)
+        other = Shipment.objects.filter(uuid=uuid).exclude(state=Shipment.STATE_CANCELLED).first()
+        if other is not None:
+            return fail(shipment, f'заказ СДЭК с номером {order.pk} указан в заказе {other.order_id}')
+        shipment.uuid, shipment.status_at = uuid, timezone.now()
+        shipment.save()
+        follow(shipment)
+    return 'created'
+
+
+@shared_task(bind=True, autoretry_for=(DatabaseError,), max_retries=6, retry_backoff=30, retry_jitter=False)
+def register_collected(self, order_id):
+    """
+    Queues the registration of the draft of a collected order, once it is paid unless it is paid on delivery. The
+    managers get an alert of anything else that keeps it from being registered, and an alert whose reason is gone goes,
+    whatever the order's status. An order with a CDEK number, or whose shipment CDEK has or has refused, is left to
+    staff, and so is that of a seller without an account or of a marketplace.
+    """
+    with transaction.atomic():
+        order = order_lock.locked_order(order_id)
+        if order is None:
+            return None
+        shipment = active_shipment(order)
+        found = None
+        if (order.status == Order.STATUS_COLLECTED and awaits_registration(order)
+                and (shipment is None or shipment.state == Shipment.STATE_DRAFT)):
+            found = problems(order, shipment)
+            if not found:
+                queue_registration(shipment)
+        if ALERT in order.alert or (found and found != [UNPAID]):
+            alert_shipping(order.pk)
+        return None if found is None else '; '.join(found) or 'queued'
+
+
+@shared_task(bind=True, autoretry_for=(DatabaseError,), max_retries=12, retry_backoff=300, retry_jitter=False)
+def update_shipping_alert(self, order_id):
+    """ Writes the order's alert as registration.shipping_alert() has it when the order is free, as alert_order() does """
+    return change_locked_order(
+        self, order_id, lambda order: write_order(order, {'alert': shipping_alert(order)}, {}, ShopUser.objects.system_user(), BY))

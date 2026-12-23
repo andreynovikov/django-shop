@@ -121,6 +121,26 @@ def release(order_id, token):
         Order.objects.filter(pk=order_id, lock_token=token).update(**UNLOCKED)
 
 
+def popup_refusal(order, user):
+    """ Why a popup that the user opened can't write the order: another staff member's page holds the lock, or None """
+    holder = order.lock_holder
+    return lost_message(order, user) if holder is not None and holder.pk != user.pk else None
+
+
+def yield_to_popup(order, user):
+    """
+    Lets a popup that the user opened from the order's page write the order, locked in the current transaction: their
+    page gives the lock up without a notice, as the popup reloads it once it has written. Returns popup_refusal().
+    """
+    refused = popup_refusal(order, user)
+    if refused:
+        return refused
+    Order.objects.filter(pk=order.pk).update(**UNLOCKED)
+    for field, value in UNLOCKED.items():
+        setattr(order, field, value)
+    return None
+
+
 def force_release(order_id, user):
     """ The user releases the lock whoever holds it, and the page that held it learns who did """
     with transaction.atomic():

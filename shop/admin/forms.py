@@ -9,6 +9,7 @@ from django.conf import settings
 from django.contrib.admin.widgets import FilteredSelectMultiple
 from django.contrib.sites.models import Site
 from django.db.models import Q
+from django.views.decorators.debug import sensitive_variables
 
 from mptt.forms import TreeNodeMultipleChoiceField
 from import_export.forms import ImportForm, ConfirmImportForm, ExportForm
@@ -16,9 +17,12 @@ from model_field_list import ModelFieldListFormField
 
 from filemanager.widgets import HTMLTextarea
 
+from integrations.cdek import places
+from integrations.cdek.client import CdekError, ships_by_cdek
 from sewingworld.widgets import AutosizedTextarea, JsonAutosizedTextarea
 
-from shop.models import Category, Supplier, Product, ProductSearchData, ProductSet, Order, OrderItem, Box, ActOrder, Integration, Contractor
+from shop.models import Category, Supplier, Product, ProductSearchData, ProductSet, Order, OrderItem, Box, ActOrder, Integration, Contractor, \
+    CdekAccount
 from shop.search import set_keywords
 from shop.tasks.stocks import import1c
 from shop.tidy import tidy_html5
@@ -424,6 +428,31 @@ class ChangedFieldsInlineFormSet(forms.BaseInlineFormSet):
         return obj
 
 
+class OrderItemInlineFormSet(ChangedFieldsInlineFormSet):
+    def add_fields(self, form, index):
+        super().add_fields(form, index)
+        if 'box' in form.fields:  # of a new row too
+            form.fields['box'].queryset = Box.objects.filter(order=self.instance)
+
+
+def boxes_required(data, order):
+    """
+    Whether the order's page, whose data staff post, must say what boxes the order is packed in: once it is collected,
+    unless they have registered it with CDEK themselves and typed its number
+    """
+    if int(data.get('status', '0')) != Order.STATUS_COLLECTED:
+        return False
+    if order.integration_id and order.integration.uses_boxes:
+        return True
+    return data.get('delivery') == str(Order.DELIVERY_CDEK) and not data.get('delivery_tracking_number', '').strip()
+
+
+def single_box(data):
+    """ Whether the posted page leaves the order one box, which then holds all of its items """
+    boxes = [match[1] for match in map(re.compile(r'boxes-(\d+)-id').fullmatch, data) if match]
+    return sum(f'boxes-{index}-DELETE' not in data for index in boxes) == 1
+
+
 class OrderItemInlineAdminForm(ChangedFieldsFormMixin, forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -437,9 +466,6 @@ class OrderItemInlineAdminForm(ChangedFieldsFormMixin, forms.ModelForm):
             self.fields['val_discount'].widget = DisablePluralText(self.instance, attrs={'style': 'width: 4em'})
         if 'quantity' in self.fields:
             self.fields['quantity'].widget = DisablePluralText(self.instance, attrs={'style': 'width: 3em'})
-        if 'box' in self.fields:
-            if self.instance.pk:
-                self.fields['box'].queryset = Box.objects.filter(order=self.instance.order)
         self.fields['total'].widget = OrderItemTotalText(self.instance, attrs={'style': 'width: 6em'})
 
     def save(self, commit=True):
@@ -450,8 +476,8 @@ class OrderItemInlineAdminForm(ChangedFieldsFormMixin, forms.ModelForm):
 
     def clean_box(self):
         box = self.cleaned_data.get('box', None)
-        status = int(self.data.get('status', '0'))
-        if status == Order.STATUS_COLLECTED and not box:
+        order = self.instance.order
+        if not box and boxes_required(self.data, order) and not (ships_by_cdek(order) and single_box(self.data)):
             raise forms.ValidationError("Не выбрана коробка")
         return box
 
@@ -470,8 +496,7 @@ class BoxInlineAdminForm(forms.ModelForm):
 
     def clean_field(self, field):
         value = self.cleaned_data.get(field, None)
-        status = int(self.data.get('status', '0'))
-        if status == Order.STATUS_COLLECTED and not value:
+        if not value and boxes_required(self.data, self.instance.order):
             raise forms.ValidationError("Отсутствует {}".format(self.fields[field].label.split(',')[0].lower()))
         return value
 
@@ -565,6 +590,45 @@ class OrderAdminForm(ChangedFieldsFormMixin, forms.ModelForm):
         css = {
             'all': ('css/time-shortcuts.css',)
         }
+
+
+def check_reception_point(account, code):
+    """
+    Raises ValidationError when CDEK, asked through the account, takes no parcels in at the point of the code. While
+    CDEK doesn't answer, or refuses the account's keys, the code is taken as it is.
+    """
+    try:
+        city = places.reception_city(account, code)
+    except (CdekError, OSError, ValueError):  # ValueError: a reply that isn't JSON
+        return
+    if city is None:
+        raise forms.ValidationError('СДЭК не принимает посылки в пункте с таким кодом')
+
+
+class CdekAccountAdminForm(forms.ModelForm):
+    def clean_shipment_point(self):
+        return self.cleaned_data['shipment_point'].strip().upper()
+
+    @sensitive_variables()
+    def clean(self):
+        data = super().clean()
+        if data.get('shipment_point') and data.get('client_id') and data.get('client_secret') and self.has_changed():
+            account = CdekAccount(pk=self.instance.pk, test=data.get('test', False), client_id=data['client_id'],
+                                  client_secret=data['client_secret'])
+            try:
+                check_reception_point(account, data['shipment_point'])
+            except forms.ValidationError as error:
+                self.add_error('shipment_point', error)
+        return data
+
+
+class SupplierAdminForm(forms.ModelForm):
+    def clean_cdek_point(self):
+        code = self.cleaned_data['cdek_point'].strip().upper()
+        account = CdekAccount.objects.filter(enabled=True).order_by('pk').first() if code and 'cdek_point' in self.changed_data else None
+        if account is not None:
+            check_reception_point(account, code)
+        return code
 
 
 class ActOrderInlineAdminForm(forms.ModelForm):

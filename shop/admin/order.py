@@ -27,18 +27,19 @@ from django.utils.text import smart_split, unescape_string_literal
 from daterangefilter.filters import FutureDateRangeFilter, PastDateRangeFilter
 from more_admin_filters import ChoicesDropdownFilter, RelatedDropdownFilter
 
-from integrations.cdek.tracking import status_name
+from integrations.cdek.client import ships_by_cdek
 from shop import order_lock
-from shop.models import ShopUserManager, ShopUser, Supplier, Order, OrderItem, Box, PosTerminal, Integration, Shipment
+from shop.models import ShopUserManager, ShopUser, Supplier, Order, OrderItem, Box, PosTerminal, Integration
 from shop.tasks.user_interaction import send_message
 
 from .forms import WarrantyCardPrintForm, OrderAdminForm, OrderCombineForm, \
     OrderDiscountForm, SendSmsForm, SelectSupplierForm, \
-    OrderItemInlineAdminForm, BoxInlineAdminForm, ChangedFieldsInlineFormSet
+    OrderItemInlineAdminForm, BoxInlineAdminForm, OrderItemInlineFormSet
+from .order_cdek import CdekOrderMixin
 from .order_editing import apply_discount, combine_orders, confirm_buyer_email
 from .order_filters import OrderStatusListFilter, OrderDeliveryListFilter, BooleanDropdownFilter, OrderOwnerFilter, \
     OrderIntegrationFilter
-from .order_shipping import measure_boxes, fill_box, ym_order_labels, act_problems, make_act, missing_1c_data
+from .order_shipping import measure_boxes, fill_box, uses_boxes, ym_order_labels, act_problems, make_act, missing_1c_data
 from .order_supply import OWN_WAREHOUSE, DEFAULT_SUPPLIER, order_products, allocate_stock, stock_workbook, \
     products_workbook
 from .views import action_selection, check_permission, join_html, permitted_object, product_stock_view
@@ -98,7 +99,7 @@ class OrderItemInline(admin.TabularInline):
 
     model = OrderItem
     form = OrderItemInlineAdminForm
-    formset = ChangedFieldsInlineFormSet
+    formset = OrderItemInlineFormSet
     extra = 0
     autocomplete_fields = ('product',)
     readonly_fields = ['product_codes', 'product_stock', 'item_cost']
@@ -109,7 +110,7 @@ class OrderItemInline(admin.TabularInline):
             fields.extend(['val_discount', 'quantity', 'total', 'product_stock'])
         else:
             fields.extend(['product_price', 'pct_discount', 'val_discount', 'item_cost', 'quantity', 'total', 'product_stock'])
-        if obj and obj.integration and obj.integration.uses_boxes:
+        if obj and uses_boxes(obj):
             fields.append('box')
         return fields
 
@@ -143,7 +144,7 @@ class BoxInline(admin.TabularInline):
 
 
 @admin.register(Order)
-class OrderAdmin(admin.ModelAdmin):
+class OrderAdmin(CdekOrderMixin, admin.ModelAdmin):
     @admin.display(description='заказ', ordering='id')
     def order_name(self, obj):
         # Highlighted while it needs hurrying, not once it is complete or canceled
@@ -277,20 +278,6 @@ class OrderAdmin(admin.ModelAdmin):
         else:
             return ''
 
-    @admin.display(description='статус в СДЭК')
-    def cdek_status(self, obj):
-        """ CDEK's latest status of the order's shipment, which tracking moves the order on by (integrations/cdek) """
-        shipment = obj.shipments.exclude(state=Shipment.STATE_CANCELLED).first() if obj and obj.pk else None
-        if shipment is None:
-            return 'не отслеживается'
-        if shipment.state == Shipment.STATE_DRAFT:  # the buyer's choice at checkout, see delivery_info
-            return format_html('{}: {}', shipment.get_state_display(), shipment.get_mode_display())
-        if shipment.state == Shipment.STATE_FAILED:
-            return format_html('<span class="sw-c" style="--c: red">{}</span>', shipment.get_state_display())
-        if not shipment.status:
-            return shipment.get_state_display()
-        return format_html('{}, {}', status_name(shipment.status), date_format(timezone.localtime(shipment.status_at), 'SHORT_DATETIME_FORMAT'))
-
     @admin.display(description='касса')
     def pos_status(self, obj):
         if obj.hidden_tracking_number:
@@ -323,7 +310,7 @@ class OrderAdmin(admin.ModelAdmin):
         DecimalField: {'widget': forms.TextInput(attrs={'style': 'width: 6em'})},
     }
     actions = ['order_product_list_action', 'order_1c_action', 'order_stock_action',
-               'order_products_action', 'order_ym_action', 'ym_labels', 'order_act_action']
+               'order_products_action', 'order_ym_action', 'ym_labels', 'cdek_waybills_action', 'cdek_labels_action', 'order_act_action']
     save_as = True
     save_on_top = True
     list_per_page = 50
@@ -396,8 +383,7 @@ class OrderAdmin(admin.ModelAdmin):
 
     def get_formsets_with_inlines(self, request, obj=None):
         for inline in self.get_inline_instances(request, obj):
-            # Box forms only for integrations that use boxes
-            if not inline.model == Box or (obj and obj.integration and obj.integration.uses_boxes):
+            if not inline.model == Box or (obj and uses_boxes(obj)):
                 yield inline.get_formset(request, obj), inline
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
@@ -549,6 +535,9 @@ class OrderAdmin(admin.ModelAdmin):
 
     def save_related(self, request, form, formsets, change):
         super().save_related(request, form, formsets, change)
+        if ships_by_cdek(form.instance):
+            self.save_cdek_boxes(form.instance, formsets)
+            return
         # Boxes of marketplace orders: the weight, and the dimensions of a box with one item, are taken from what is
         # packed in them where staff left zero
         if not (form.instance.integration and form.instance.integration.uses_api):
@@ -575,6 +564,7 @@ class OrderAdmin(admin.ModelAdmin):
             path('<int:order_id>/item/<int:item_id>/print_warranty_card/', self.admin_site.admin_view(self.print_warranty_card), name='print-warranty-card'),
             path('<int:id>/combine/', self.admin_site.admin_view(self.combine_form), name='shop_order_combine'),
             path('<int:id>/discount/', self.admin_site.admin_view(self.discount_form), name='shop_order_discount'),
+            *self.cdek_urls(),
             path('<int:arg>/ym_labels/', self.admin_site.admin_view(self.ym_labels), name='shop_order_ym_labels'),
             path('<int:id>/lock/', self.admin_site.admin_view(self.lock), name='shop_order_lock'),
             path('<int:id>/unlock/', self.admin_site.admin_view(self.unlock), name='shop_order_unlock'),
