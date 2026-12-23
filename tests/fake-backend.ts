@@ -62,12 +62,11 @@ const QUERY_TOO_SHORT = 'Введите хотя бы две буквы назв
 const POSTCODE_INVALID = 'Индекс состоит из 6 цифр'
 // the ways of delivery that bring the order to the buyer's address: courier, transport company, Russian Post
 const TO_ADDRESS = [1, 4, 8]
-const POINT_KINDS: Record<string, string> = { office: 'пункт выдачи', postamat: 'постамат' }
 
 // The checkout's options of a site without pickup stores, as the migration seeds them
 export const DEFAULT_DELIVERY_OPTIONS: DeliveryOption[] = [
   { delivery: 1, title: 'Курьер', description: 'Стоимость и время доставки согласует менеджер', stores: [], cdek: false },
-  { delivery: DELIVERY_CDEK, title: 'СДЭК', description: 'В пункт выдачи, постамат или до двери, стоимость сообщит менеджер', stores: [], cdek: true },
+  { delivery: DELIVERY_CDEK, title: 'СДЭК', description: 'В пункт выдачи или до двери, стоимость сообщит менеджер', stores: [], cdek: true },
   { delivery: 8, title: 'Почта России', description: 'Стоимость доставки сообщит менеджер', stores: [], cdek: false },
 ]
 
@@ -76,15 +75,14 @@ export const CDEK_CITIES: CdekCity[] = [
   { code: 44, name: 'Москва, Россия' },
 ]
 
-const cdekPoint = (code: string, mode: CdekPoint['mode'], address: string, latitude: number): CdekPoint => ({
-  code, mode, name: `Калуга, ${address}`, city_code: 438, city: 'Калуга', postal_code: '248000', address,
+const cdekPoint = (code: string, address: string, latitude: number): CdekPoint => ({
+  code, mode: 'office', name: `Калуга, ${address}`, city_code: 438, city: 'Калуга', postal_code: '248000', address,
   work_time: 'Пн-Пт 10:00-20:00, Сб-Вс 10:00-16:00', note: '', latitude, longitude: 36.26,
 })
 
 export const CDEK_POINTS: CdekPoint[] = [
-  cdekPoint('KLG1', 'office', 'ул. Глаголева, 2А', 54.51),
-  cdekPoint('KLG2', 'office', 'ул. Кирова, 1', 54.52),
-  cdekPoint('KLG5', 'postamat', 'ул. Ленина, 10', 54.53),
+  cdekPoint('KLG1', 'ул. Глаголева, 2А', 54.51),
+  cdekPoint('KLG2', 'ул. Кирова, 1', 54.52),
 ]
 
 const STATUS_TEXTS: Record<number, string> = {
@@ -1258,10 +1256,9 @@ export class FakeBackend {
     }
     if (path === 'delivery/cdek/points' && method === 'GET') {
       const city = Number(query.get('city'))
-      const mode = query.get('mode')
-      if (!city || (mode !== 'office' && mode !== 'postamat'))
+      if (!city || (query.get('mode') ?? 'office') !== 'office')
         return { status: 400, body: { detail: 'Неверное значение' } }
-      return ok(this.cdekPlaces.points.filter(point => point.city_code === city && point.mode === mode))
+      return ok(this.cdekPlaces.points.filter(point => point.city_code === city))
     }
     return undefined
   }
@@ -1282,7 +1279,9 @@ export class FakeBackend {
       for (const name of ['mode', 'city_code'] as const)
         if (!choice[name])
           errors[name] = [CDEK_NEEDED]
-      if (choice.mode !== 'door' && choice.mode && !choice.point_code)
+      if (choice.mode && choice.mode !== 'office' && choice.mode !== 'door')
+        errors.mode = [`Значения ${choice.mode} нет среди допустимых вариантов.`]
+      if (choice.mode === 'office' && !choice.point_code)
         errors.point_code = [CDEK_NEEDED]
       if (Object.keys(errors).length > 0)
         return { status: 400, body: errors }
@@ -1297,11 +1296,11 @@ export class FakeBackend {
         })
       } else {
         const point = this.cdekPlaces.points.find(point => point.code === choice.point_code)
-        if (point === undefined || point.mode !== choice.mode)
+        if (point === undefined)
           return { status: 400, body: { point_code: [POINT_GONE] } }
         const address = `${point.city}, ${point.address}`
         Object.assign(fields, {
-          delivery_info: `СДЭК, ${POINT_KINDS[point.mode]} ${point.code}: ${address}`,
+          delivery_info: `СДЭК, пункт выдачи ${point.code}: ${address}`,
           shipment: { mode: point.mode, point_code: point.code, point_address: address, city_code: point.city_code, city: point.city, cdek_number: '' },
         })
       }

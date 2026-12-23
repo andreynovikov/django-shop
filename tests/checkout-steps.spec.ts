@@ -75,7 +75,7 @@ test('CDEK to the door needs the address', async ({ page, request, backend }) =>
   expect(backend.lastOrder()).toMatchObject({ delivery: 12, in_checkout: false, shipment: { mode: 'door', city_code: 438 } })
 })
 
-test('a parcel locker list and the steps that link back', async ({ page, request, backend }) => {
+test('a CDEK pickup point and the steps that link back', async ({ page, request, backend }) => {
   const order = await inCheckout(backend, request, { delivery: 1, address: 'ул. Ленина, 5' })
 
   await gotoHydrated(page, path('review', order.id))
@@ -87,11 +87,33 @@ test('a parcel locker list and the steps that link back', async ({ page, request
 
   await page.getByRole('radio', { name: 'СДЭК' }).check()
   await page.getByRole('button', { name: 'Калуга, Калужская обл., Россия' }).click()
-  await page.getByRole('radio', { name: 'Постамат' }).check()
-  await expect(page.getByRole('radiogroup', { name: 'Постаматы' }).getByRole('radio')).toHaveCount(1)
-  await page.getByRole('radio', { name: /ул\. Ленина, 10/ }).check()
+  await expect(page.getByRole('radiogroup', { name: 'Куда доставить' }).getByRole('radio')).toHaveCount(2)
+  await expect(page.getByRole('radiogroup', { name: 'Пункты выдачи' }).getByRole('radio')).toHaveCount(2)
+  await page.getByRole('radio', { name: /ул\. Глаголева, 2А/ }).check()
   await page.getByRole('button', { name: 'Проверить заказ' }).click()
+  await expect(page.getByText('Пункт выдачи: Калуга, ул. Глаголева, 2А')).toBeVisible()
+})
+
+test('a parcel locker chosen earlier is shown, and changed to a pickup point', async ({ page, request, backend }) => {
+  const order = await inCheckout(backend, request, {
+    delivery: 12, address: '', delivery_info: 'СДЭК, постамат KLG5: Калуга, ул. Ленина, 10',
+    shipment: { mode: 'postamat', point_code: 'KLG5', point_address: 'Калуга, ул. Ленина, 10', city_code: 438, city: 'Калуга', cdek_number: '' },
+  })
+
+  await gotoHydrated(page, path('review', order.id))
   await expect(page.getByText('Постамат: Калуга, ул. Ленина, 10')).toBeVisible()
+  await page.getByRole('navigation', { name: 'Этапы оформления заказа' }).getByRole('link', { name: /Доставка/ }).click()
+
+  await expect(page.getByRole('radio', { name: 'СДЭК' })).toBeChecked()
+  await expect(page.getByRole('radio', { name: 'Пункт выдачи' })).toBeChecked()
+  await expect(page.getByRole('radio', { name: 'Постамат' })).toHaveCount(0)
+  // the locker isn't one of the pickup points
+  await page.getByRole('button', { name: 'Проверить заказ' }).click()
+  await expect(page).toHaveURL(new RegExp(`/checkout/shipping/\\?order=${order.id}$`))
+  await page.getByRole('radio', { name: /ул\. Кирова, 1/ }).check()
+  await page.getByRole('button', { name: 'Проверить заказ' }).click()
+  await expect(page.getByText('Пункт выдачи: Калуга, ул. Кирова, 1')).toBeVisible()
+  expect(backend.lastOrder()?.shipment).toMatchObject({ mode: 'office', point_code: 'KLG2' })
 })
 
 test('a completed order shows the end of the checkout, an unfinished one is linked from the orders', async ({ page, request, backend }) => {
