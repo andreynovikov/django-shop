@@ -443,8 +443,10 @@ export interface Order {
   checkout_completed: string | null
 }
 
-// Where CDEK brings the order: a pickup point or parcel locker by its code, or the door of the order's address
+// Where CDEK brings the order: a pickup point or parcel locker by its code, or the door of the order's address. Buyers
+// choose a parcel locker no more, but orders placed earlier may have one.
 export type CdekMode = 'office' | 'postamat' | 'door'
+export type CdekChoiceMode = Exclude<CdekMode, 'postamat'>
 
 // The buyer's CDEK choice at checkout, or the CDEK order that staff attached
 export interface OrderShipment {
@@ -462,14 +464,14 @@ export interface DeliveryOption {
   title: string
   description?: string
   stores: StoreInfo[] // where the order can be picked up, of pickup (delivery 3)
-  cdek: boolean // the buyer chooses a CDEK point, parcel locker or the door
+  cdek: boolean // the buyer chooses a CDEK pickup point or the door
 }
 
 // The buyer's choice of the delivery: one of the options, with the store of pickup or where CDEK brings the order
 export interface DeliveryChoice {
   delivery: number
   store?: number
-  mode?: CdekMode
+  mode?: CdekChoiceMode
   city_code?: number
   point_code?: string
 }
@@ -481,7 +483,7 @@ export interface CdekCity {
 
 export interface CdekPoint {
   code: string
-  mode: Exclude<CdekMode, 'door'>
+  mode: 'office'
   name: string
   city_code: number
   city: string

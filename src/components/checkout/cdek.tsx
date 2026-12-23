@@ -13,24 +13,23 @@ import { Loading } from '@/components/loading'
 import { useDebounce } from '@/lib/debounce'
 import { FieldErrors } from '@/lib/errors'
 import { orderKeys, loadCdekCities, loadCdekPoints } from '@/lib/queries'
-import { CdekCity, CdekMode, CdekPoint, Order } from '@/lib/types'
+import { CdekChoiceMode, CdekCity, CdekPoint, Order } from '@/lib/types'
 
 import { checkoutPath } from './order'
 
-// Where CDEK brings the order: the city, by CDEK's code, and a pickup point or parcel locker, or the door
+// Where CDEK brings the order: the city, by CDEK's code, and a pickup point, or the door
 export interface CdekState {
   city: CdekCity | null
-  mode: CdekMode
+  mode: CdekChoiceMode
   point: string
 }
 
 // A map of the points that a storefront with maps passes to the shipping step: clicking a point chooses it
 export type CdekPointsMap = ComponentType<{ points: CdekPoint[], selected: string, onSelect: (code: string) => void }>
 
-const MODES: { mode: CdekMode, label: string, none: string }[] = [
-  { mode: 'office', label: 'Пункт выдачи', none: 'В этом городе нет пунктов выдачи СДЭК, выберите постамат или доставку до двери' },
-  { mode: 'postamat', label: 'Постамат', none: 'В этом городе нет постаматов СДЭК, выберите пункт выдачи или доставку до двери' },
-  { mode: 'door', label: 'До двери', none: '' },
+const MODES: { mode: CdekChoiceMode, label: string }[] = [
+  { mode: 'office', label: 'Пункт выдачи' },
+  { mode: 'door', label: 'До двери' },
 ]
 
 // Above this many points, a field narrows the list down by the address or name
@@ -38,9 +37,12 @@ const POINTS_TO_FILTER = 6
 
 export function initialCdekState(order: Order): CdekState {
   const shipment = order.shipment
-  if (shipment && shipment.mode && shipment.city_code)
-    return { city: { code: shipment.city_code, name: shipment.city }, mode: shipment.mode, point: shipment.point_code }
-  return { city: null, mode: 'office', point: '' }
+  if (!shipment || !shipment.mode || !shipment.city_code)
+    return { city: null, mode: 'office', point: '' }
+  const city = { code: shipment.city_code, name: shipment.city }
+  if (shipment.mode === 'postamat') // chosen when the shop offered parcel lockers
+    return { city, mode: 'office', point: '' }
+  return { city, mode: shipment.mode, point: shipment.point_code }
 }
 
 function Feedback({ messages }: { messages?: string[] }) {
@@ -86,17 +88,18 @@ function CitySearch({ order, onChoose }: { order: Order, onChoose: (city: CdekCi
   )
 }
 
-function PointList({ order, value, onChange, map: Map }: {
+function PointList({ order, city, value, onChange, map: Map }: {
   order: Order,
-  value: CdekState & { city: CdekCity, mode: Exclude<CdekMode, 'door'> },
+  city: CdekCity,
+  value: string,
   onChange: (point: string) => void,
   map?: CdekPointsMap,
 }) {
   const [filter, setFilter] = useState('')
 
   const { data: points, error, refetch } = useQuery({
-    queryKey: orderKeys.cdekPoints(order.id, value.city.code, value.mode),
-    queryFn: () => loadCdekPoints(order.id, value.city.code, value.mode),
+    queryKey: orderKeys.cdekPoints(order.id, city.code),
+    queryFn: () => loadCdekPoints(order.id, city.code),
     staleTime: 10 * 60 * 1000,
   })
 
@@ -104,22 +107,22 @@ function PointList({ order, value, onChange, map: Map }: {
     const words = filter.toLowerCase().split(/\s+/).filter(Boolean)
     return (points ?? []).filter(point => {
       const text = `${point.name} ${point.address} ${point.code}`.toLowerCase()
-      return point.code === value.point || words.every(word => text.includes(word))
+      return point.code === value || words.every(word => text.includes(word))
     })
-  }, [points, filter, value.point])
+  }, [points, filter, value])
 
   if (error)
     return <LoadError error={error} retry={() => refetch()} />
   if (points === undefined)
     return <Loading className="my-4 text-center" />
   if (points.length === 0)
-    return <Alert variant="info" className="text-sm">{MODES.find(mode => mode.mode === value.mode)?.none}</Alert>
+    return <Alert variant="info" className="text-sm">В этом городе нет пунктов выдачи СДЭК, выберите доставку до двери</Alert>
 
   return (
     <>
       {Map && (
         <div className="relative mb-3 h-72 overflow-hidden rounded-lg">
-          <Map points={shown} selected={value.point} onSelect={onChange} />
+          <Map points={shown} selected={value} onSelect={onChange} />
         </div>
       )}
       {points.length > POINTS_TO_FILTER && (
@@ -129,13 +132,13 @@ function PointList({ order, value, onChange, map: Map }: {
             placeholder="Улица или название" onChange={(e) => setFilter(e.target.value)} />
         </div>
       )}
-      <div role="radiogroup" aria-label={value.mode === 'office' ? 'Пункты выдачи' : 'Постаматы'}
+      <div role="radiogroup" aria-label="Пункты выдачи"
         className="max-h-96 overflow-y-auto rounded-md border border-gray-300">
         {shown.map(point => (
-          <label key={point.code} className={`block cursor-pointer border-b border-gray-300 px-4 py-3 text-sm last:border-b-0 ${point.code === value.point ? 'bg-black/5' : 'hover:bg-black/[.03]'}`}>
+          <label key={point.code} className={`block cursor-pointer border-b border-gray-300 px-4 py-3 text-sm last:border-b-0 ${point.code === value ? 'bg-black/5' : 'hover:bg-black/[.03]'}`}>
             <span className={checkClass()}>
               <input type="radio" name="cdek-point" className={checkInputClass()} value={point.code}
-                checked={point.code === value.point} onChange={() => onChange(point.code)} />
+                checked={point.code === value} onChange={() => onChange(point.code)} />
               <span className="font-medium">{point.address || point.name}</span>
               <span className="block text-muted">{point.name}{point.work_time && <>, {point.work_time}</>}</span>
               {point.note && <span className="block text-xs text-muted">{point.note}</span>}
@@ -148,8 +151,8 @@ function PointList({ order, value, onChange, map: Map }: {
   )
 }
 
-// CDEK's part of the shipping step: the city, then a pickup point, a parcel locker or the door. No price and no time
-// of delivery: the managers agree on them.
+// CDEK's part of the shipping step: the city, then a pickup point or the door. No price and no time of delivery: the
+// managers agree on them.
 export function CdekChoice({ order, value, onChange, errors, map }: {
   order: Order,
   value: CdekState,
@@ -203,7 +206,7 @@ export function CdekChoice({ order, value, onChange, errors, map }: {
               </Alert>
             )
           ) : (
-            <PointList order={order} value={{ ...value, city: value.city, mode: value.mode }} map={map}
+            <PointList order={order} city={value.city} value={value.point} map={map}
               onChange={(point) => onChange({ ...value, point })} />
           )}
           <Feedback messages={errors.point_code} />
