@@ -58,6 +58,7 @@ WRONG_START = 6
 SHORT, COMMON = 5, 20  # words up to SHORT letters are close to many, so they are corrected only to those of COMMON products
 SIMILAR = 0.15  # trigram similarity of the words compared letter by letter
 CORRECTIONS = 3  # the closest words tried
+COMPLETIONS = 20  # words that the last one of an unfinished query may become, the most common
 MIN_OTHER_LAYOUT = 4  # letters and digits typed in the wrong layout: fewer make some sense in either
 SHORT_NUMBER = 4  # digits of a number that finds colors and sizes as well: alone it isn't enough for a closest product
 # A word that the catalog has is right, though this storefront sells nothing by it, unless another is that many times
@@ -196,22 +197,40 @@ class Segment:
         return sorted({stem for stems in self.alternatives for stem in stems})
 
 
-def segments_of(words):
-    """ The words that mean something to the search, each with its synonyms, the longest phrases first """
-    stems = stems_of(words)
+def completions(words):
+    """ What the last word may become while the customer is typing: the words of the catalog that begin so, the most common first """
+    # 'за' may become 'зажим', but in 'лапка для' the next word is to come
+    if not words or not words[-1].isalpha() or len(words) > 1 and words[-1] in PREPOSITIONS:
+        return []
+    return list(SearchWord.objects.filter(word__startswith=words[-1]).exclude(word=words[-1]).order_by('-products', 'word')
+                .values_list('word', flat=True)[:COMPLETIONS])
+
+
+def segments_of(words, typing=False):
+    """
+    The words that mean something to the search, each with its synonyms, the longest phrases first. While the customer is
+    typing, the last word may be any that begins so.
+    """
+    endings = completions(words) if typing else []
+    stems = stems_of([*words, *endings])
     synonyms = load_synonyms()
     longest = max(map(len, synonyms), default=1)
+    endings = [found for ending in endings if stems[ending] for found in (stems[ending], *synonyms.get(stems[ending], ()))]
+    last = words[-1] if endings else None
     preposition = next((index for index, word in enumerate(words) if index and word in PREPOSITIONS), len(words))
-    named = sum(bool(stems[word]) for word in words[:preposition])
-    words = [word for word in words if stems[word]]
+    named = sum(bool(stems[word]) or word == last for word in words[:preposition])
+    words = [word for word in words if stems[word] or word == last]
     segments = []
     start = 0
     while start < len(words):
         for length in range(min(longest, len(words) - start), 0, -1):
             taken = words[start:start + length]
             typed = tuple(stem for word in taken for stem in stems[word])
-            if length == 1 or typed in synonyms:
-                segments.append(Segment(taken, [typed, *synonyms.get(typed, ())], names_thing=start < named))
+            if length == 1 or typed in synonyms and all(stems[word] for word in taken):
+                alternatives = [typed, *synonyms.get(typed, ())] if typed else []
+                if taken == [last]:
+                    alternatives += endings
+                segments.append(Segment(taken, alternatives, names_thing=start < named))
                 start += length
                 break
     return segments
@@ -251,16 +270,18 @@ class Search:
     """
     A customer's query looked up in the given products: those the storefront lists, whatever filters are picked, so that
     picking one doesn't change what the words mean. `query` is what finds the products, None when nothing does.
+    `typing` is for suggestions, when the customer may not have finished the last word.
     """
-    def __init__(self, text, products):
+    def __init__(self, text, products, typing=False):
         self.products = products.order_by()
+        self.typing = typing
         self.correction = None  # the query as it was understood, when some words were corrected
         self.partial = False  # no product is just what the query says, those found are the closest
         self.query = self.ranked_by = None
         self.thing = []  # what the query names, without brands, models and what it is for: segments
 
         words = query_words(text)
-        segments = segments_of(words)
+        segments = segments_of(words, typing)
         if not segments or self.find(segments):
             return
         known = self.known(segments)
@@ -271,7 +292,7 @@ class Search:
             known = segments
         words = self.correct(words, segments, known)
         if words is not None:
-            segments = segments_of(words)
+            segments = segments_of(words, typing)
             if self.find(segments):
                 return
             known = self.known(segments)
@@ -345,7 +366,7 @@ class Search:
             if typed == text or sum(char.isalnum() for char in typed) < MIN_OTHER_LAYOUT:
                 continue
             words = query_words(typed)
-            segments = segments_of(words)
+            segments = segments_of(words, self.typing)
             if segments and all(map(self.is_known, segments)):
                 self.correction = ' '.join(words)
                 return words, segments

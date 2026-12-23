@@ -20,7 +20,7 @@ from celery import shared_task
 from celery.exceptions import Retry
 
 from sewingworld.notifications import notify_user
-from shop import order_lock, search
+from shop import order_lock, search, search_queries
 from shop.models import ShopUser, Product, Basket, Order
 from shop.revalidation import revalidate_products
 
@@ -227,9 +227,13 @@ def post_update_product(product_id, origin):
 
 @shared_task(name='shop.tasks.update_search_index')
 def update_search_index():
-    """ The product search's index, orders and words, each night: what no save of a product tells of, see shop/search.py """
+    """
+    The product search's index, orders and words, each night: what no save of a product tells of, see shop/search.py.
+    And what customers searched for, see shop/search_queries.py.
+    """
     changed = search.update_index()
     search.update_words()
+    search_queries.save_queries()
     return changed
 
 

@@ -301,6 +301,19 @@ class ProductListSerializer(DynamicFieldsModelSerializer):
         return None
 
 
+class ProductSuggestionSerializer(ProductListSerializer):
+    class Meta(ProductListSerializer.Meta):
+        fields = ('id', 'code', 'title', 'image', 'cost')
+
+
+class SuggestionsSerializer(serializers.Serializer):
+    # For the API schema of the suggestions, see ProductViewSet.suggestions()
+    correction = serializers.CharField(required=False, help_text='The text as it was understood, when it has typing errors')
+    partial = serializers.BooleanField(required=False, help_text='Set when no product is just what the text says: the closest are suggested')
+    queries = serializers.ListField(child=serializers.CharField(), help_text='Popular queries that have the words typed')
+    products = ProductSuggestionSerializer(many=True)
+
+
 class ProductSerializer(NonNullModelSerializer):
     image = SizedImageField('image_width', 'image_height', read_only=True)
     big_image = SizedImageField('big_image_width', 'big_image_height', read_only=True)

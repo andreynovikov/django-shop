@@ -1,10 +1,11 @@
 from django.contrib.postgres.fields import ArrayField
+from django.contrib.sites.models import Site
 from django.db import models
 
 from .product import Product
 
 __all__ = [
-    'ProductSearchData', 'SearchSynonym', 'SearchWord'
+    'ProductSearchData', 'SearchQueryStat', 'SearchSynonym', 'SearchWord'
 ]
 
 
@@ -62,3 +63,24 @@ class SearchWord(models.Model):
 
     def __str__(self):
         return self.word
+
+
+class SearchQueryStat(models.Model):
+    """ What customers search for on a site, without who they are. Counted by shop/search_queries.py. """
+    site = models.ForeignKey(Site, verbose_name='сайт', related_name='+', on_delete=models.CASCADE)
+    query = models.CharField('запрос', max_length=100)
+    count = models.PositiveIntegerField('сколько раз искали', default=0)
+    days = models.PositiveIntegerField('в какое число дней', default=0)
+    last_day = models.DateField('последний раз')
+    # as the last customer saw it
+    products = models.PositiveIntegerField('найдено товаров', default=0)
+    partial = models.BooleanField('только похожие', default=False, help_text='Точно подходящих товаров нет, показаны самые близкие')
+
+    class Meta:
+        verbose_name = 'поисковый запрос'
+        verbose_name_plural = 'поисковые запросы'
+        ordering = ['-count', 'query']
+        constraints = [models.UniqueConstraint(fields=['site', 'query'], name='shop_searchquerystat_site_query')]
+
+    def __str__(self):
+        return self.query
