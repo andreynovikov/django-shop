@@ -12,8 +12,9 @@ mentions a lamp doesn't make the machine one. What it is for, brands and models 
 product, the search goes on until something is found:
 1. a query typed in the other keyboard layout is read in the right one ('l;fyjvt' is 'джаноме');
 2. words that no product has are corrected to the closest ones of the catalog (SearchWord), see Search.correction;
-3. the closest products do, see Search.partial: the thing that the query names for something else, then those whose
-   description has the words, then those with some of the words, the more the better.
+3. the closest products do, see Search.partial: the thing that the query names, for something else; then those with a
+   part of its name ('шнур' for 'атласный шнур'); then those that only mention the words. In each case the more words,
+   the better.
 
 The best matches come first: by how well the texts match, by orders of the last year (by their value when the query is only a
 brand or a model, whose machines matter more than the needles), with products of the very type asked for ahead of their
