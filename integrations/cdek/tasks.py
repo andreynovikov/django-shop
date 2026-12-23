@@ -434,7 +434,7 @@ def register_shipment(self, shipment_id):
         other = Shipment.objects.filter(uuid=uuid).exclude(state=Shipment.STATE_CANCELLED).first()
         if other is not None:
             return fail(shipment, f'заказ СДЭК с номером {order.pk} указан в заказе {other.order_id}')
-        shipment.uuid = uuid
+        shipment.uuid, shipment.status_at = uuid, timezone.now()
         shipment.save()
         follow(shipment)
     return 'created'

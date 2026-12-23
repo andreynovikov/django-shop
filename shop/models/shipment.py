@@ -95,8 +95,8 @@ class Shipment(models.Model):
     state = models.CharField('состояние', max_length=20, choices=STATE_CHOICES, default=STATE_REGISTERED)
     uuid = models.UUIDField('идентификатор в СДЭК', null=True, blank=True)
     cdek_number = models.CharField('номер СДЭК', max_length=30, blank=True, db_index=True)
-    # CDEK's code of the order's latest status, such as ACCEPTED_AT_PICK_UP_POINT, and when it was set; the order has
-    # been changed by it, see integrations.cdek.tracking
+    # CDEK's code of the order's latest status, such as ACCEPTED_AT_PICK_UP_POINT, and when it was set, or, before CDEK
+    # has told any, when it took the order; the order has been changed by it, see integrations.cdek.tracking
     status = models.CharField('статус в СДЭК', max_length=50, blank=True)
     status_at = models.DateTimeField('время статуса', null=True, blank=True)
     # Where it goes: a point by its code, with its address as CDEK gave it when chosen, or the door of the order's

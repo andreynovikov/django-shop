@@ -19,10 +19,10 @@ from django.utils.html import format_html
 from integrations.cdek import places
 from integrations.cdek.client import CdekError, ShippingError, request as ask_cdek, seller_account
 from integrations.cdek.packages import GRAMS, pack, packed
-from integrations.cdek.pricing import suggested_price
+from integrations.cdek.pricing import paid_on_delivery, suggested_price
 from integrations.cdek.printing import FORMS, print_form
 from integrations.cdek.quotes import Quote, quotes
-from integrations.cdek.registration import active_shipment, paid_on_delivery, problems, queue_registration, shipping_alert
+from integrations.cdek.registration import active_shipment, problems, queue_registration, shipping_alert
 from integrations.cdek.tasks import follow, register_collected
 from integrations.cdek.tracking import NOT_SHIPPED, status_name
 from shop import order_lock
@@ -35,6 +35,7 @@ from .views import join_html, permitted_object
 logger = logging.getLogger('cdek')
 
 NO_ACCOUNT = 'У продавца заказа нет аккаунта СДЭК'
+ORDER_DELETED = 'Заказ удалён'
 CDEK_FAILURES = (CdekError, ShippingError, OSError, ValueError)  # ValueError: a reply that isn't JSON
 
 
@@ -131,7 +132,7 @@ def failure(error):
 def writable_order(order_id, user):
     """ The order, locked in the transaction for a popup of the user's, or ShippingError while another edits it """
     order = order_lock.locked_order(order_id)
-    refused = order_lock.yield_to_popup(order, user) if order is not None else 'Заказ удалён'
+    refused = order_lock.yield_to_popup(order, user) if order is not None else ORDER_DELETED
     if refused:
         raise ShippingError(refused)
     return order
@@ -177,22 +178,30 @@ def cancellable(shipment):
 
 
 def cancel_shipment(order_id, user, shipment):
-    """ Asks CDEK to delete the shipment's order, and takes its number off our order; tasks.follow_shipment() learns the answer """
+    """
+    Asks CDEK to delete the shipment's order, and takes its number off our order; tasks.follow_shipment() learns the
+    answer. The user's page keeps the order until CDEK has agreed, as it stays open when CDEK refuses.
+    """
     with transaction.atomic():
-        writable_order(order_id, user)  # refused before CDEK is asked rather than after
+        order = order_lock.locked_order(order_id)
+        refused = order_lock.popup_refusal(order, user) if order is not None else ORDER_DELETED
+    if refused:
+        raise ShippingError(refused)
     ask_cdek(shipment.account, 'DELETE', f'/v2/orders/{shipment.uuid}')
     with transaction.atomic():
-        order = writable_order(order_id, user)
-        current = active_shipment(order)
+        order = order_lock.locked_order(order_id)
+        current = active_shipment(order) if order is not None else None
         if current is None or current.pk != shipment.pk:
             return  # CDEK's post of its deletion came first
         current.state, current.errors = Shipment.STATE_CANCELLING, ''
         current.save()
+        follow(current)
+        if order_lock.yield_to_popup(order, user):
+            return  # another has opened the order meanwhile: tracking takes the number off once it is free
         fields = {'alert': shipping_alert(order)}  # no longer of a registration that CDEK left without an answer
         if current.cdek_number and order.delivery_tracking_number == current.cdek_number:
             fields['delivery_tracking_number'] = ''
         write_order(order, fields, {}, user, f'пользователем {user}')
-        follow(current)
 
 
 class CdekOrderMixin:

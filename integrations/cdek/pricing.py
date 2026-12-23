@@ -32,9 +32,14 @@ def rounded(price):
     return (price / STEP).to_integral_value(rounding=ROUND_CEILING) * STEP
 
 
+def paid_on_delivery(order):
+    """ Whether CDEK collects the order's price from the buyer """
+    return order.payment == Order.PAYMENT_COD and not order.paid
+
+
 def ships_free(order):
     """ Whether a product of the order has free delivery, which makes the whole order's free """
-    return OrderItem.objects.filter(order=order, product__sales_actions__slug=FREE_DELIVERY,
+    return OrderItem.objects.filter(order=order, quantity__gt=0, product__sales_actions__slug=FREE_DELIVERY,
                                     product__sales_actions__active=True).exists()
 
 
@@ -43,7 +48,7 @@ def suggested_price(order, quote):
     Which of the prices of a quote, or of the shipment that keeps it, the order's payment takes, or None while the
     payment isn't agreed and they differ
     """
-    if order.payment == Order.PAYMENT_COD:
+    if paid_on_delivery(order):
         return quote.price_cod
     if order.payment == Order.PAYMENT_UNKNOWN and not order.paid and quote.price_prepaid != quote.price_cod:
         return None

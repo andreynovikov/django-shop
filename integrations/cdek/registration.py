@@ -25,7 +25,7 @@ from shop.tasks.workflow import with_alert
 
 from .client import ShippingError, seller_account
 from .packages import cdek_packages, packed
-from .pricing import suggested_price
+from .pricing import paid_on_delivery, suggested_price
 from .quotes import ONLINE_STORE, shipment_point
 
 # Begins the managers' alert on an order that waits for them to ship by CDEK
@@ -41,11 +41,6 @@ VAT_RATES = {
     Contractor.VAT_RATE_10: 10, Contractor.VAT_RATE_22: 22,
 }
 RUSSIAN_PHONE = re.compile(r'\+7\d{10}')
-
-
-def paid_on_delivery(order):
-    """ Whether CDEK collects the order's price from the buyer """
-    return order.payment == Order.PAYMENT_COD and not order.paid
 
 
 def ready(order):
@@ -147,8 +142,8 @@ def queue_registration(shipment):
 
 def unanswered(shipment):
     """
-    Whether the registration of the shipment waits too long: for CDEK to take our request, or, since the status that
-    the CDEK order got then, to check it. Every reading of a CDEK order saves its shipment, so `updated` tells only the
+    Whether the registration of the shipment waits too long: for CDEK to take our request, or, since it did
+    (status_at), to check the order. Every reading of a CDEK order saves its shipment, so `updated` tells only the
     first.
     """
     since = shipment.updated if shipment.uuid is None else shipment.status_at

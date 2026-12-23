@@ -153,6 +153,7 @@ class PricingTests(ShippingTestCase):
         self.assertEqual(pricing.buyer_prices(order, Decimal(700), KALUGA_REGION), (0, 0))  # however it is paid
         self.assertEqual(pricing.buyer_prices(order, Decimal(700), FAR), (0, 320))  # 3 % of 10435 is 313.05
         self.assertEqual(pricing.buyer_prices(self.order((self.thread, 1, 145)), Decimal(700), FAR), (700, 700))
+        self.assertEqual(pricing.buyer_prices(self.order((self.machine, 0, 10000), (self.thread, 1, 145)), Decimal(700), FAR), (700, 700))
 
     def test_an_ended_action_frees_nothing(self):
         self.free_delivery(active=False)
@@ -165,7 +166,7 @@ class PricingTests(ShippingTestCase):
 
     def test_the_price_that_the_payment_takes(self):
         prices = SimpleNamespace(price_prepaid=0, price_cod=320)
-        for fields, price in (({'payment': Order.PAYMENT_COD}, 320), ({'payment': Order.PAYMENT_CARD}, 0),
+        for fields, price in (({'payment': Order.PAYMENT_COD}, 320), ({'payment': Order.PAYMENT_COD, 'paid': True}, 0), ({'payment': Order.PAYMENT_CARD}, 0),
                               ({'payment': Order.PAYMENT_UNKNOWN, 'paid': False}, None), ({'payment': Order.PAYMENT_UNKNOWN, 'paid': True}, 0)):
             with self.subTest(fields):
                 self.assertEqual(pricing.suggested_price(Order(**fields), prices), price)
@@ -363,7 +364,7 @@ class PayloadTests(ShippingTestCase):
             ({}, DOOR, ['не указан адрес']),
             ({}, {'tariff_code': None}, ['не выбран тариф']),
             ({'delivery_price': 320}, {'price_prepaid': 0, 'price_cod': 320}, ['стоимость доставки рассчитана для другой оплаты, должна быть 0 руб.']),
-            ({'delivery_price': 0, 'payment': Order.PAYMENT_COD}, {'price_prepaid': 0, 'price_cod': 320},
+            ({'delivery_price': 0, 'payment': Order.PAYMENT_COD, 'paid': False}, {'price_prepaid': 0, 'price_cod': 320},
              ['стоимость доставки рассчитана для другой оплаты, должна быть 320 руб.']),
             ({'delivery_price': 100}, {'price_prepaid': 0, 'price_cod': 320}, []),  # the manager's own
         ):
@@ -411,7 +412,9 @@ class RegistrationTests(ShippingTestCase):
         self.cdek.expect(SPEC, ORDERS, 'POST', accepted(), body=registration.payload(order, shipment), status=202)
         with self.assertLogs('cdek', 'WARNING'):  # of the number that CDEK doesn't know
             self.assertEqual(self.register(shipment), 'created')
-        self.assertEqual((shipment.state, shipment.uuid), (Shipment.STATE_PENDING, FIRST))
+        self.assertEqual((shipment.state, shipment.uuid, registration.unanswered(shipment)), (Shipment.STATE_PENDING, FIRST, False))
+        with mock.patch.object(registration.timezone, 'now', return_value=timezone.now() + 2 * registration.ANSWER_DUE):
+            self.assertTrue(registration.unanswered(shipment))  # though no status of it could be read
         self.follow.assert_called_once_with((shipment.pk,), countdown=tasks.FOLLOWED_AFTER[0])
         self.assertIsNone(self.register(shipment))  # a repeated run asks for nothing
         self.cdek.assert_consumed()
@@ -692,6 +695,21 @@ class CollectedTests(ShippingTestCase):
                 self.assertEqual((order.alert, shipment.state), (alert, Shipment.STATE_PENDING))
         self.register.assert_not_called()  # CDEK has it
 
+    def test_a_registration_whose_order_cannot_be_read(self):
+        """ CDEK refuses the keys after it has taken the order, or tells no status of it """
+        shipment = self.draft(self.order(), state=Shipment.STATE_PENDING, uuid=FIRST, status_at=timezone.now() - 2 * registration.ANSWER_DUE)
+        for answer, code in ((b'{"requests": []}', 403), (asked(cdek_order(FIRST, NUMBER)), 200)):
+            with self.subTest(code):
+                cache.clear()
+                self.expect_token()
+                self.cdek.expect(SPEC, ORDER, 'GET', answer, path_params={'uuid': FIRST}, status=code)
+                with (mock.patch.object(tasks.update_shipping_alert, 'delay') as delay,
+                      (self.assertRaises(CdekError) if code == 403 else nullcontext()), (self.assertLogs('cdek', 'WARNING') if code == 403 else nullcontext())):
+                    tasks.sync_open_shipments.run()
+                delay.assert_called_once_with(shipment.order_id)
+                shipment.refresh_from_db()
+                self.assertTrue(registration.unanswered(shipment))
+
     def test_a_typed_number_fills_a_failed_shipment(self):
         order = self.order(delivery_tracking_number=NUMBER)
         shipment = self.draft(order, state=Shipment.STATE_FAILED, errors='Нет такого пункта')
@@ -936,13 +954,35 @@ class PopupTests(AdminTestCase):
         self.expect_opening((136, 451), (62, 1000))
         self.assertContains(self.open(order), 'value="136" data-price="460" checked')
 
-    def test_a_refused_cancellation(self):
+    def test_an_order_opened_by_another_while_cdek_deletes_it(self):
+        other = ShopUser.objects.create(phone='+79990000001', name='Другой', is_staff=True)
         order = self.order(delivery_tracking_number=NUMBER)
+        shipment = self.draft(order, state=Shipment.STATE_REGISTERED, uuid=FIRST, cdek_number=NUMBER, status='CREATED')
+        token = uuid4()
+
+        def delete(*args):
+            Order.objects.filter(pk=order.pk).update(owner=other, lock_token=token, locked_until=timezone.now() + timedelta(minutes=5))
+        with mock.patch.object(order_cdek, 'ask_cdek', side_effect=delete) as ask:
+            self.assertContains(self.open(order, {'_cancel': '1'}), 'dismissPopupAndReload')
+            shipment.refresh_from_db()
+            order.refresh_from_db()
+            self.assertEqual((shipment.state, order.delivery_tracking_number, order.lock_token), (Shipment.STATE_CANCELLING, NUMBER, token))
+            self.follow.assert_called_once()  # which takes the number off once the order is free
+            # and one that another has open already isn't asked about
+            Shipment.objects.filter(pk=shipment.pk).update(state=Shipment.STATE_REGISTERED)
+            self.assertContains(self.open(order, {'_cancel': '1'}), 'Заказ редактирует')
+            ask.assert_called_once()
+
+    def test_a_refused_cancellation(self):
+        token = uuid4()
+        order = self.order(delivery_tracking_number=NUMBER, owner=self.staff, lock_token=token, locked_until=timezone.now() + timedelta(minutes=5))
         shipment = self.draft(order, state=Shipment.STATE_REGISTERED, uuid=FIRST, cdek_number=NUMBER, status='CREATED')
         self.expect_token()
         self.cdek.expect(SPEC, ORDER, 'DELETE', refusal('v2_order_forbidden', 'Заказ уже принят'), path_params={'uuid': FIRST}, status=400)
         with self.assertLogs('cdek', 'WARNING'):
             self.assertContains(self.open(order, {'_cancel': '1'}), 'Заказ уже принят')
+        order.refresh_from_db()
+        self.assertEqual(order.lock_token, token)  # the page stays open and can be saved
         shipment.refresh_from_db()
         self.assertEqual(shipment.state, Shipment.STATE_REGISTERED)
 
