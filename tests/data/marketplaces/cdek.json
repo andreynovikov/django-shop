@@ -337,113 +337,6 @@
           }
         }
       },
-      "CalculatorRequestDto": {
-        "properties": {
-          "additional_order_types": {
-            "items": {
-              "format": "int32"
-            },
-            "uniqueItems": true
-          },
-          "currency": {
-            "format": "int32"
-          },
-          "date": {
-            "pattern": "yyyy-MM-dd'T'HH:mm:ssZ"
-          },
-          "delivery_point": {
-            "maxLength": 255
-          },
-          "from_location": {
-            "$ref": "#/components/schemas/CalculatorLocationDto"
-          },
-          "lang": {
-            "maxLength": 3
-          },
-          "packages": {
-            "items": {
-              "$ref": "#/components/schemas/CalcPackageRequestDto"
-            }
-          },
-          "services": {
-            "items": {
-              "$ref": "#/components/schemas/CalcAdditionalServiceDto"
-            }
-          },
-          "shipment_point": {
-            "maxLength": 255
-          },
-          "tariff_code": {
-            "format": "int32"
-          },
-          "to_location": {
-            "$ref": "#/components/schemas/CalculatorLocationDto"
-          },
-          "type": {
-            "format": "int32"
-          }
-        },
-        "required": [
-          "from_location",
-          "packages",
-          "tariff_code",
-          "to_location"
-        ]
-      },
-      "CalculatorResponseDto": {
-        "properties": {
-          "calendar_max": {
-            "format": "int32"
-          },
-          "calendar_min": {
-            "format": "int32"
-          },
-          "currency": {
-            "maxLength": 3
-          },
-          "delivery_date_range": {
-            "$ref": "#/components/schemas/DeliveryDateRangeDto"
-          },
-          "delivery_sum": {
-            "format": "float"
-          },
-          "errors": {
-            "items": {
-              "$ref": "#/components/schemas/ErrorDto2"
-            }
-          },
-          "period_max": {
-            "format": "int32"
-          },
-          "period_min": {
-            "format": "int32"
-          },
-          "services": {
-            "items": {
-              "$ref": "#/components/schemas/CalcResponseAdditionalServiceDto"
-            }
-          },
-          "total_sum": {
-            "format": "float"
-          },
-          "warnings": {
-            "items": {
-              "$ref": "#/components/schemas/WarningDto"
-            }
-          },
-          "weight_calc": {
-            "format": "int32"
-          }
-        },
-        "required": [
-          "currency",
-          "delivery_sum",
-          "period_max",
-          "period_min",
-          "total_sum",
-          "weight_calc"
-        ]
-      },
       "CalculatorTariffListRequestDto": {
         "properties": {
           "additional_order_types": {
@@ -506,6 +399,141 @@
             }
           }
         }
+      },
+      "CalculatorTariffWithServiceResultErrorResponseDto": {
+        "properties": {
+          "additional_code": {},
+          "code": {},
+          "message": {}
+        },
+        "required": [
+          "code",
+          "message"
+        ]
+      },
+      "CalculatorTariffWithServiceResultResponseDto": {
+        "properties": {
+          "calendar_max": {
+            "format": "int32"
+          },
+          "calendar_min": {
+            "format": "int32"
+          },
+          "currency": {},
+          "delivery_date_range": {
+            "$ref": "#/components/schemas/DeliveryDateRangeDto"
+          },
+          "delivery_sum": {
+            "format": "float"
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/CalculatorTariffWithServiceResultErrorResponseDto"
+            }
+          },
+          "period_max": {
+            "format": "int32"
+          },
+          "period_min": {
+            "format": "int32"
+          },
+          "services": {
+            "items": {
+              "$ref": "#/components/schemas/CalcResponseAdditionalServiceDto"
+            }
+          },
+          "total_sum": {
+            "format": "float"
+          },
+          "weight_calc": {
+            "format": "int32"
+          }
+        }
+      },
+      "CalculatorTariffWithServicesListResponseDto": {
+        "properties": {
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/ErrorDto2"
+            }
+          },
+          "tariff_codes": {
+            "items": {
+              "$ref": "#/components/schemas/CalculatorTariffWithServicesResponseDto"
+            }
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/WarningDto"
+            }
+          }
+        },
+        "required": [
+          "tariff_codes"
+        ]
+      },
+      "CalculatorTariffWithServicesRequestDto": {
+        "properties": {
+          "additional_order_types": {
+            "items": {
+              "format": "int32"
+            },
+            "uniqueItems": true
+          },
+          "currency": {
+            "format": "int32"
+          },
+          "date": {
+            "pattern": "yyyy-MM-dd'T'HH:mm:ssZ"
+          },
+          "delivery_point": {
+            "maxLength": 255
+          },
+          "from_location": {
+            "$ref": "#/components/schemas/CalculatorLocationDto"
+          },
+          "lang": {
+            "maxLength": 3
+          },
+          "packages": {
+            "items": {
+              "$ref": "#/components/schemas/CalcPackageRequestDto"
+            }
+          },
+          "services": {
+            "items": {
+              "$ref": "#/components/schemas/CalcAdditionalServiceDto"
+            }
+          },
+          "shipment_point": {
+            "maxLength": 255
+          },
+          "to_location": {
+            "$ref": "#/components/schemas/CalculatorLocationDto"
+          },
+          "type": {
+            "format": "int32"
+          }
+        },
+        "required": [
+          "from_location",
+          "packages",
+          "to_location"
+        ]
+      },
+      "CalculatorTariffWithServicesResponseDto": {
+        "properties": {
+          "result": {
+            "$ref": "#/components/schemas/CalculatorTariffWithServiceResultResponseDto"
+          },
+          "status": {},
+          "tariff_code": {}
+        },
+        "required": [
+          "result",
+          "status",
+          "tariff_code"
+        ]
       },
       "CallsResponseDto": {
         "properties": {
@@ -2655,9 +2683,9 @@
   },
   "openapi": "3.0.1",
   "paths": {
-    "/v2/calculator/tariff": {
+    "/v2/calculator/tariffAndService": {
       "post": {
-        "operationId": "tariff",
+        "operationId": "tariffWithServices",
         "parameters": [
           {
             "explode": false,
@@ -2672,7 +2700,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CalculatorRequestDto"
+                "$ref": "#/components/schemas/CalculatorTariffWithServicesRequestDto"
               }
             }
           },
@@ -2683,7 +2711,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CalculatorResponseDto"
+                  "$ref": "#/components/schemas/CalculatorTariffWithServicesListResponseDto"
                 }
               }
             }

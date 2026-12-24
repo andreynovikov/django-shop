@@ -333,7 +333,10 @@ class CdekOrderMixin:
             if paid_on_delivery(order) and not cod:
                 raise ShippingError('В этом пункте не принимают наложенный платёж, выберите другой')
             if choice['tariff'] is not None:
-                [quote] = quotes(account, order, destination, region_code, choice['tariff'])
+                context['quotes'] = quotes(account, order, destination, region_code)
+                quote = next((quote for quote in context['quotes'] if quote.tariff_code == choice['tariff']), None)
+                if quote is None:
+                    raise ShippingError('СДЭК больше не предлагает этот тариф, выберите другой')
                 price = choice['delivery_price'] if choice['delivery_price'] is not None else suggested_price(order, quote)
                 if price is None:
                     raise ShippingError('Укажите стоимость доставки: она зависит от оплаты, которая ещё уточняется')
@@ -342,8 +345,6 @@ class CdekOrderMixin:
             save_shipment(order.pk, request.user, account, destination, info, quote, price, register='_register' in request.POST)
         except CDEK_FAILURES as error:
             context['error'] = failure(error)
-            if quote is not None:
-                context['quotes'] = [quote]
             return self.cdek_page(request, context)
         if '_register' in request.POST:
             messages.success(request, 'СДЭК регистрирует заказ, это занимает от нескольких секунд до нескольких минут')

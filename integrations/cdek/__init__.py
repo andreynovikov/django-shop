@@ -17,11 +17,11 @@ from CDEK's cities and points, through the account of the order's seller. The ch
 tracking ignores.
 
 The manager's part (shop/admin/order_cdek.py): on the order's page a manager chooses or changes the destination, gets
-the prices of the cheapest and the fastest tariff for the order's boxes (packages.py, quotes.py) and what the buyer pays
-by the shops' rule (pricing.py), and saves them in the draft. The draft becomes a CDEK order
-when the manager asks, or by itself once the order is collected and paid (registration.py, tasks.register_shipment()),
-and may be cancelled until CDEK takes the parcel in. printing.py gives the waybills and the labels. Staff may still
-create the CDEK order in CDEK's own account: attaching its number fills the draft in place.
+the price of each tariff for the order's boxes (packages.py, quotes.py) and what the buyer pays by the shops' rule
+(pricing.py), and saves those of the tariff they choose in the draft. The draft becomes a CDEK order when the manager
+asks, or by itself once the order is collected and paid (registration.py, tasks.register_shipment()), and may be
+cancelled until CDEK takes the parcel in. printing.py gives the waybills and the labels. Staff may still create the
+CDEK order in CDEK's own account: attaching its number fills the draft in place.
 
 An order paid on delivery is paid once CDEK pays the money out to the seller: payouts.py reads CDEK's registries of the
 payouts, which mark the orders paid and finished, or alert the managers when the customer paid another sum than the order costs, and

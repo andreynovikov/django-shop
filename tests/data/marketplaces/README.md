@@ -34,7 +34,8 @@ offsets like `+0000`, which RFC 3339 doesn't allow, so a pattern replaces the
 `date-time` format; a JWT, not a UUID, as the access token; 401 for wrong
 keys; and, for an unknown order, 400 (by number) or 404 (by UUID) with the
 errors inside the `requests` of the usual order reply, as for an order it
-refuses to create or delete; lists of cities and points, where the schema has a
+refuses to create or delete; no price for a tariff that the asked services
+don't go with, which has only its errors; lists of cities and points, where the schema has a
 single object; and the names of the printed forms' statuses, which are blank in
 the schema.
 
