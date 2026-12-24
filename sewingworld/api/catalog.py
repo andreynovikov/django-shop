@@ -11,10 +11,11 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema, OpenApiParameter
 
 from shop.models import Category, ProductKind, Product, ProductSet, Stock, Basket, Order, Store
+from shop.search_queries import count_query, suggest_queries
 
-from sewingworld.filters import ProductFilterSet
+from sewingworld.filters import ProductFilterSet, ProductSuggestionFilterSet
 from sewingworld.serializers.catalog import CategoryTreeSerializer, CategorySerializer, ProductSerializer, \
-    ProductListSerializer, ProductKindSerializer, ProductImagesSerializer
+    ProductListSerializer, ProductKindSerializer, ProductImagesSerializer, ProductSuggestionSerializer, SuggestionsSerializer
 from sewingworld.serializers.content import StoreListSerializer
 from sewingworld.serializers.integrations import IntegrationProductSerializer
 
@@ -83,6 +84,10 @@ class ProductOrderingFilter(filters.OrderingFilter):
         return super().filter_queryset(request, queryset, view)
 
 
+SUGGESTED_QUERIES = 5
+SUGGESTED_PRODUCTS = 6
+
+
 class ProductViewSet(viewsets.ReadOnlyModelViewSet):
     lookup_value_regex = '[^/]+'
     queryset = Product.objects.all()
@@ -97,6 +102,8 @@ class ProductViewSet(viewsets.ReadOnlyModelViewSet):
             if self.request.query_params.get('for_xml') == 'true':
                 return IntegrationProductSerializer
             return ProductListSerializer
+        if self.action == 'suggestions':
+            return ProductSuggestionSerializer
         if self.action == 'images':
             return ProductImagesSerializer
         return ProductSerializer
@@ -119,7 +126,7 @@ class ProductViewSet(viewsets.ReadOnlyModelViewSet):
 
     def get_queryset(self):
         queryset = super().get_queryset()
-        if self.action == 'list':
+        if self.action in ('list', 'suggestions'):
             queryset = queryset.filter(sites=self.request.site)
         else:  # a wholesale site tells the dealers' prices of its own products only, whatever the action
             queryset = Product.priced_for(queryset, self.request.site)
@@ -131,6 +138,8 @@ class ProductViewSet(viewsets.ReadOnlyModelViewSet):
                 queryset = ProductSerializer.prefetch(queryset, self.request.site)
             else:
                 queryset = self.get_serializer_class().prefetch(queryset)
+        elif self.action == 'suggestions':
+            queryset = ProductSuggestionSerializer.prefetch(queryset, ProductSuggestionSerializer.Meta.fields)
         return queryset
 
     def filter_queryset(self, queryset):
@@ -159,7 +168,33 @@ class ProductViewSet(viewsets.ReadOnlyModelViewSet):
                 response.data['correction'] = found.correction  # the query as it was understood
             if found is not None and found.partial:
                 response.data['partial'] = True  # no product is just what the text says, these are the closest
+            if self.is_new_search():
+                count_query(request.site, request.query_params['text'], found, response.data['count'])
         return response
+
+    def is_new_search(self):
+        """ Whether the customer has just searched: the other pages, filters and orders of what was found are the same search """
+        params = self.request.query_params
+        return self.filterset.only_text and params.get('page', '1') == '1' and not params.get('ordering') and not params.get('for_xml')
+
+    @extend_schema(filters=True, responses=SuggestionsSerializer, description=(
+        'What the search box offers while the customer types: popular queries and the products that the text finds, the best first'))
+    @action(detail=False, filterset_class=ProductSuggestionFilterSet, filter_backends=[FilterBackend], pagination_class=None)
+    def suggestions(self, request):
+        products = self.filter_queryset(self.get_queryset())
+        found = self.filterset.found
+        if found is None:  # hardly anything is typed
+            return Response({'queries': [], 'products': []})
+        text = found.correction or request.query_params['text']
+        suggestions = {
+            'queries': suggest_queries(request.site, text, SUGGESTED_QUERIES),
+            'products': self.get_serializer(products[:SUGGESTED_PRODUCTS], many=True).data,
+        }
+        if found.correction:
+            suggestions['correction'] = found.correction
+        if found.partial:
+            suggestions['partial'] = True
+        return Response(suggestions)
 
     @action(detail=False)
     def fields(self, request):

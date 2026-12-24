@@ -18,7 +18,8 @@ product, the search goes on until something is found:
 
 The best matches come first: by how well the texts match, by orders of the last year (by their value when the query is only a
 brand or a model, whose machines matter more than the needles), with products of the very type asked for ahead of their
-accessories, and those out of stock behind.
+accessories, and those out of stock behind. What a title says after a preposition counts for less: a foot 'для машин с
+вертикальным челноком' is no shuttle. When the query is one general word, the types of products take turns.
 """
 import datetime
 import re
@@ -30,8 +31,8 @@ from operator import and_
 from django.contrib.postgres.search import SearchQuery, SearchRank, TrigramSimilarity, quote_lexeme
 from django.core.cache import cache
 from django.db import connection, transaction
-from django.db.models import Case, ExpressionWrapper, F, FloatField, Q, Value, When
-from django.db.models.functions import Coalesce, Ln
+from django.db.models import Case, ExpressionWrapper, F, FloatField, Q, Value, When, Window
+from django.db.models.functions import Cast, Coalesce, Ln, Power, RowNumber
 from django.utils import timezone
 
 from shop.models import Order, Product, ProductSearchData, SearchSynonym, SearchWord
@@ -49,6 +50,7 @@ ALL_NAMED, ONE_NAMED = 'all', 'one'  # how many of the words that name the thing
 POPULARITY = 0.5  # how much a product's orders lift it, on a logarithmic scale
 TYPE_BOOST = 3.0  # of a product whose type the query names: machines before their accessories
 OUT_OF_STOCK = 0.2
+TAKE_TURNS = 0.5  # how much each next product of a type goes down when the query is one general word, the root of its number
 
 # Typing errors that are corrected: two in a word of that many letters, one in a shorter one. The first letter is seldom
 # wrong: when it is, only a longer word is corrected, and only that ('чайка' is no 'гайка').
@@ -58,6 +60,7 @@ WRONG_START = 6
 SHORT, COMMON = 5, 20  # words up to SHORT letters are close to many, so they are corrected only to those of COMMON products
 SIMILAR = 0.15  # trigram similarity of the words compared letter by letter
 CORRECTIONS = 3  # the closest words tried
+COMPLETIONS = 20  # words that the last one of an unfinished query may become, the most common
 MIN_OTHER_LAYOUT = 4  # letters and digits typed in the wrong layout: fewer make some sense in either
 SHORT_NUMBER = 4  # digits of a number that finds colors and sizes as well: alone it isn't enough for a closest product
 # A word that the catalog has is right, though this storefront sells nothing by it, unless another is that many times
@@ -196,22 +199,40 @@ class Segment:
         return sorted({stem for stems in self.alternatives for stem in stems})
 
 
-def segments_of(words):
-    """ The words that mean something to the search, each with its synonyms, the longest phrases first """
-    stems = stems_of(words)
+def completions(words):
+    """ What the last word may become while the customer is typing: the words of the catalog that begin so, the most common first """
+    # 'за' may become 'зажим', but in 'лапка для' the next word is to come
+    if not words or not words[-1].isalpha() or len(words) > 1 and words[-1] in PREPOSITIONS:
+        return []
+    return list(SearchWord.objects.filter(word__startswith=words[-1]).exclude(word=words[-1]).order_by('-products', 'word')
+                .values_list('word', flat=True)[:COMPLETIONS])
+
+
+def segments_of(words, typing=False):
+    """
+    The words that mean something to the search, each with its synonyms, the longest phrases first. While the customer is
+    typing, the last word may be any that begins so.
+    """
+    endings = completions(words) if typing else []
+    stems = stems_of([*words, *endings])
     synonyms = load_synonyms()
     longest = max(map(len, synonyms), default=1)
+    endings = [found for ending in endings if stems[ending] for found in (stems[ending], *synonyms.get(stems[ending], ()))]
+    last = words[-1] if endings else None
     preposition = next((index for index, word in enumerate(words) if index and word in PREPOSITIONS), len(words))
-    named = sum(bool(stems[word]) for word in words[:preposition])
-    words = [word for word in words if stems[word]]
+    named = sum(bool(stems[word]) or word == last for word in words[:preposition])
+    words = [word for word in words if stems[word] or word == last]
     segments = []
     start = 0
     while start < len(words):
         for length in range(min(longest, len(words) - start), 0, -1):
             taken = words[start:start + length]
             typed = tuple(stem for word in taken for stem in stems[word])
-            if length == 1 or typed in synonyms:
-                segments.append(Segment(taken, [typed, *synonyms.get(typed, ())], names_thing=start < named))
+            if length == 1 or typed in synonyms and all(stems[word] for word in taken):
+                alternatives = [typed, *synonyms.get(typed, ())] if typed else []
+                if taken == [last]:
+                    alternatives += endings
+                segments.append(Segment(taken, alternatives, names_thing=start < named))
                 start += length
                 break
     return segments
@@ -251,16 +272,19 @@ class Search:
     """
     A customer's query looked up in the given products: those the storefront lists, whatever filters are picked, so that
     picking one doesn't change what the words mean. `query` is what finds the products, None when nothing does.
+    `typing` is for suggestions, when the customer may not have finished the last word.
     """
-    def __init__(self, text, products):
+    def __init__(self, text, products, typing=False):
         self.products = products.order_by()
+        self.typing = typing
         self.correction = None  # the query as it was understood, when some words were corrected
         self.partial = False  # no product is just what the query says, those found are the closest
         self.query = self.ranked_by = None
         self.thing = []  # what the query names, without brands, models and what it is for: segments
+        self.general = False  # the query is one word that names many things, such as 'нитки'
 
         words = query_words(text)
-        segments = segments_of(words)
+        segments = segments_of(words, typing)
         if not segments or self.find(segments):
             return
         known = self.known(segments)
@@ -271,7 +295,7 @@ class Search:
             known = segments
         words = self.correct(words, segments, known)
         if words is not None:
-            segments = segments_of(words)
+            segments = segments_of(words, typing)
             if self.find(segments):
                 return
             known = self.known(segments)
@@ -328,6 +352,7 @@ class Search:
         # with one of the synonyms has no pair and ranks at zero
         self.ranked_by = ' | '.join(' & '.join(segment.tsquery() for segment in segments) for segments in ways)
         self.thing = list({segment: None for segments in ways for segment in segments if segment.names_thing})
+        self.general = len(ways) == 1 and list(ways[0]) == self.thing and len(self.thing) == 1
         return True
 
     def is_known(self, segment):
@@ -345,7 +370,7 @@ class Search:
             if typed == text or sum(char.isalnum() for char in typed) < MIN_OTHER_LAYOUT:
                 continue
             words = query_words(typed)
-            segments = segments_of(words)
+            segments = segments_of(words, self.typing)
             if segments and all(map(self.is_known, segments)):
                 self.correction = ' '.join(words)
                 return words, segments
@@ -385,7 +410,13 @@ class Search:
             * Case(When(num=0, then=Value(OUT_OF_STOCK)), default=Value(1.0), output_field=FloatField())
             * Case(When(self.is_the_thing(), then=Value(TYPE_BOOST)), default=Value(1.0), output_field=FloatField()),
             output_field=FloatField())
-        return queryset.filter(fts_vector=query).annotate(rank=rank).order_by('-enabled', '-rank')
+        found = queryset.filter(fts_vector=query)
+        if self.general and not self.partial:
+            # 'нитки' shows sewing, overlock and bobbin threads, and not the many colors of the most popular ones
+            # by id when equal, as the list goes: else the pages of it could repeat or skip products
+            turn = Window(RowNumber(), partition_by=F('type_prefix'), order_by=[rank.desc(), 'pk'])
+            rank = ExpressionWrapper(rank / Power(Cast(turn, FloatField()), Value(TAKE_TURNS)), output_field=FloatField())
+        return found.annotate(rank=rank).order_by('-enabled', '-rank')
 
     def is_the_thing(self):
         """ Whether a product's type says no more than the query, or all that it names: 'нитки' for 'нитки швейные' """
@@ -396,8 +427,8 @@ class Search:
         return condition
 
 
-# The index of the products. A: what names the product; B: its type and short texts; C: the words given to it and its
-# categories; D: its descriptions. Customers write codes and models with spaces, hyphens or neither, so those of the name
+# The index of the products. A: what names the product; B: its type and what its title says after a preposition; C: the
+# words given to it and its categories; D: its descriptions, the short one too: 'японская сборка' names no machine. Customers write codes and models with spaces, hyphens or neither, so those of the name
 # are there in each way: 'SK840/SRP-60N' also as sk840 and srp60n, and taken apart into sk, 840, srp, 60 and n.
 UPDATE_VECTORS = r"""
 WITH paths AS (
@@ -413,13 +444,14 @@ WITH paths AS (
     GROUP BY link.product_id
 ), vectors AS (
     SELECT product.id,
-        setweight(to_tsvector(%(config)s, concat_ws(' ', product.title, unmixed.title, product.code, product.article,
+        setweight(to_tsvector(%(config)s, concat_ws(' ', regexp_replace(product.title, %(preposition)s, '', 'i'),
+                                                    regexp_replace(unmixed.title, %(preposition)s, '', 'i'), product.code, product.article,
                                                     product.partnumber, manufacturer.name, product.whatisit)), 'A')
-        || setweight(to_tsvector(%(config)s, concat_ws(' ', product.type_prefix, product.whatis, product.runame, product.shortdescr,
+        || setweight(to_tsvector(%(config)s, concat_ws(' ', product.title, unmixed.title, product.type_prefix, product.whatis, product.runame,
             regexp_replace(regexp_replace(names.title, '(?<=[[:alpha:]])-(?=\d)', '', 'g'), '[/\\_-]+', ' ', 'g'),
             regexp_replace(names.title, '[/\\_-]+|(?<=[[:alpha:]])(?=\d)|(?<=\d)(?=[[:alpha:]])', ' ', 'g'))), 'B')
         || setweight(to_tsvector(%(config)s, concat_ws(' ', data.keywords, categories.names)), 'C')
-        || setweight(to_tsvector(%(config)s, concat_ws(' ', product.descr, product.spec)), 'D') AS vector
+        || setweight(to_tsvector(%(config)s, concat_ws(' ', product.shortdescr, product.descr, product.spec)), 'D') AS vector
     FROM shop_product product
     CROSS JOIN LATERAL (SELECT concat_ws(' ', product.title, product.partnumber) AS title) AS names
     JOIN shop_manufacturer manufacturer ON manufacturer.id = product.manufacturer_id
@@ -478,7 +510,8 @@ def update_index(ids=None):
         products = products.filter(pk__in=ids)
     ids = list(products.values_list('pk', flat=True))
     unmixed = [(pk, ' '.join(split_words(title))) for pk, title in products.filter(title__regex=MIXED).values_list('pk', 'title')]
-    params = {'config': CONFIG, 'preposition': rf"\s({'|'.join(PREPOSITIONS)})\s.*$", 'since': timezone.now() - datetime.timedelta(days=365), 'canceled': Order.STATUS_CANCELED,
+    params = {'config': CONFIG, 'preposition': rf"\s({'|'.join(PREPOSITIONS)})\s.*$",
+              'since': timezone.now() - datetime.timedelta(days=365), 'canceled': Order.STATUS_CANCELED,
               'unmixed_ids': [pk for pk, _ in unmixed], 'unmixed_titles': [title for _, title in unmixed]}
     changed = 0
     for start in range(0, len(ids), INDEX_CHUNK):

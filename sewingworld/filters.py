@@ -9,6 +9,7 @@ from decimal import Decimal
 from typing import Callable
 
 from django import forms
+from django.core.validators import EMPTY_VALUES
 from django.db import models
 from django.db.models import F, Max, Min, Q
 from django.utils.text import capfirst
@@ -33,6 +34,9 @@ SHUTTLE_TYPES = (
     ('качающийся', 'Вертикальный качающийся (колеблющийся)'),
     ('двойного', 'Вертикальный вращающийся'),
 )
+
+
+MIN_TYPED = 2  # characters that suggestions are made for: one begins too many words
 
 
 class TypedFilter:
@@ -129,6 +133,13 @@ class ProductFilterSet(filters.FilterSet):
         fields = BOOLEAN_FIELDS
 
     found = None  # the Search, once the text is looked up
+    typing = False  # see Search
+
+    @property
+    def only_text(self):
+        """ Whether the text is all that is asked for, in the products that the storefront lists: nothing is picked or sorted by """
+        return self.found is not None and not any(value not in EMPTY_VALUES for name, value in self.form.cleaned_data.items()
+                                                  if name != 'text' and name not in BOOLEAN_FIELDS)
 
     @staticmethod
     def stock_last(data):
@@ -145,7 +156,7 @@ class ProductFilterSet(filters.FilterSet):
             # The words are looked up once, facets() filters by them again, in the products that the storefront lists:
             # it picks them by the flags, such as enabled. The customer's own filters don't change what the words mean.
             flags = {flag: self.form.cleaned_data[flag] for flag in BOOLEAN_FIELDS if self.form.cleaned_data.get(flag) is not None}
-            self.found = Search(value, self.queryset.filter(**flags))
+            self.found = Search(value, self.queryset.filter(**flags), self.typing)
         return self.found.apply(queryset)
 
     def filter_instock(self, queryset, name, value):
@@ -199,6 +210,15 @@ class ProductFilterSet(filters.FilterSet):
     def facet_products(self, name, products):
         """ The range of costs takes them from the alias, which only it should join """
         return Product.with_site_cost(products, self.request.site) if name == 'cost' else products
+
+
+class ProductSuggestionFilterSet(ProductFilterSet):
+    """ The parameters of the suggestions: those of the list, for the storefronts to suggest what they list """
+    text = django_filters.CharFilter(method='search', label=f'What the customer has typed so far, from {MIN_TYPED} characters')
+    typing = True
+
+    def search(self, queryset, name, value):
+        return super().search(queryset, name, value) if len(value) >= MIN_TYPED else queryset.none()
 
 
 def manufacturer_choices(products):

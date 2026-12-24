@@ -291,6 +291,48 @@ class SearchTests(Base):
         search.update_index()
         self.assertEqual(self.ids('нитки')[-1], 20)
 
+    def test_what_a_title_says_after_a_preposition_is_not_the_thing(self):
+        add_product(10, title='Лапка для машин с вертикальным челноком', type_prefix='Лапка', enabled=True, sites=[self.site])
+        add_product(11, title='Челнок LK150', type_prefix='Запчасть для вязальной машины', enabled=True, sites=[self.site])
+        self.index()
+        ProductSearchData.objects.filter(product=10).update(popularity=5)
+        self.assertEqual(self.ids('челнок'), [11, 10])
+
+    def test_short_description_does_not_name_the_product(self):
+        Product.objects.filter(pk=4).update(shortdescr='<li>японская сборка</li><li>для тонкой ткани</li>')
+        add_product(10, title='Ткань Blooms', enabled=True, sites=[self.site])
+        self.index()
+        answer = self.get('ткань японская')
+        self.assertTrue(answer['partial'])
+        self.assertEqual(answer['results'][0]['id'], 10)
+
+    def test_types_take_turns_for_a_general_word(self):
+        for pk, type_prefix in ((20, 'Нитки швейные'), (21, 'Нитки швейные'), (22, 'Нитки швейные'), (23, 'Нитки шпульные')):
+            add_product(pk, title=f'Нитки цвет {pk}', type_prefix=type_prefix, manufacturer=self.gutermann, enabled=True, num=5, sites=[self.site])
+        self.index()
+        for pk, popularity in ((20, 90), (21, 80), (22, 70), (23, 20), (6, 0)):
+            ProductSearchData.objects.filter(product=pk).update(popularity=popularity)
+        self.assertEqual(self.ids('нитки'), [20, 23, 21, 22, 6])
+        self.assertEqual(self.ids('нитки gutermann'), [20, 21, 22, 23, 6])  # one brand's: the best first
+        # pages, filters, facets and titles go by the same order
+        self.assertEqual([self.ids('нитки', page=page, page_size=2) for page in (1, 2, 3)], [[20, 23], [21, 22], [6]])
+        Product.objects.filter(pk=20).update(num=0)
+        self.assertEqual(self.ids('нитки', instock=1)[:2], [21, 23])
+        answer = self.get('нитки', manufacturer=self.gutermann.pk, cost='1-100000')
+        self.assertEqual(answer['count'], 5)
+        self.assertEqual([choice[0] for choice in answer['filters']['manufacturer']['choices']], [self.gutermann.pk])
+        self.assertEqual(self.get('нитки', ta=1)['results'][:2], ['Нитки цвет 21', 'Нитки цвет 23'])
+
+    def test_pages_of_equal_products(self):
+        for pk in range(30, 60):
+            add_product(pk, title='Пуговица', type_prefix=f'Пуговицы {pk % 3}', enabled=True, sites=[self.site])
+        self.index()
+        Product.objects.filter(pk__in=range(30, 60, 4)).update(isnew=True)  # they are moved in the table
+        everything = self.ids('пуговица', page_size=100)
+        self.assertEqual(len(everything), 30)
+        self.assertEqual([pk for page in range(1, 7) for pk in self.ids('пуговица', page=page, page_size=5)], everything)
+        self.assertEqual(everything[:6], [30, 31, 32, 33, 34, 35])
+
     def test_picking_a_filter_does_not_change_the_words(self):
         """ The filters narrow what the text finds: it isn't searched for again in what they leave """
         self.assertEqual(self.ids('singer', manufacturer=self.janome.pk), [])
@@ -453,7 +495,7 @@ class EvaluateSearchTests(Base):
                     json.dump(baseline, file)
                 options = {name: paths[name] for name in ('baseline', 'sheet', 'key')}
             output = io.StringIO()
-            call_command('evaluate_search', paths['queries'], site=self.site.domain, all=True, stdout=output, **options)
+            call_command('evaluate_search', paths['queries'], site=self.site.domain, stdout=output, **options)
             rows = {}
             for name in ('sheet', 'key') if baseline is not None else ():
                 with open(paths[name], encoding='utf-8-sig', newline='') as file:

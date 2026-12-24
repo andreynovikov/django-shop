@@ -25,8 +25,16 @@ tests check this API's schema.
   corrections and the ranking there. The list adds `correction`, the query as it was understood after a typing error,
   and `partial: true` when no product is just what the text says and the closest are listed; a storefront should say so. The words
   mean the same whatever filters are picked: they are looked up in the site's products with the request's flags
-  (`enabled`, `show_on_sw`), not in what the other filters leave. Judge a change of the ranking with
-  `manage.py evaluate_search` on real queries, which are business data: keep them in `logs/`, out of the repository.
+  (`enabled`, `show_on_sw`), not in what the other filters leave. The search page of sewing-world.ru doesn't send
+  `show_on_sw`, unlike its categories: customers look for the descriptions and documents of discontinued products too.
+  Judge a change of the ranking with `manage.py evaluate_search` on real queries, which are business data: keep them in
+  `logs/`, out of the repository.
+- `products/suggestions/` is for the search box: popular `queries` and the best `products` for a text whose last word may
+  be unfinished, with `correction` and `partial` as in the list. It takes the list's parameters: a storefront sends the
+  same flags, so that it suggests only what its search page finds. The list keeps taking words as they are.
+- The list counts the searches with nothing but a text (`ProductFilterSet.only_text`, first page, no `ta`) for the staff's
+  list of queries and the popular ones, see `shop/search_queries.py`. Keep it free of who searched: no user, address or
+  session, and no text that looks like a phone number or an e-mail address.
 - `price` is list price, `cost` includes site discounts. Keep `Product.site_cost()` and SQL `Product.with_site_cost()`
   consistent for filtering, facets and ordering; keep `price` compatibility and price bounds in sitemap/XML feeds.
 - `instock` is applied after the other parameters (`ProductFilterSet.filter_queryset()`, facets too) and counts the reset
