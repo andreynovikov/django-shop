@@ -1,4 +1,4 @@
-import { test as base, expect, Page } from '@playwright/test'
+import { test as base, expect, Locator, Page } from '@playwright/test'
 
 import { FakeBackend, normalizePhone } from './fake-backend'
 import { focusPhone } from './phone'
@@ -63,6 +63,18 @@ export async function gotoHydrated(page: Page, url: string) {
 
 // The topbar account icon links to the orders only for a signed in user
 export const accountLink = (page: Page) => page.getByRole('link', { name: 'Личный кабинет', exact: true })
+
+// Opens the menu of a topbar tool (hoverMenuClass), from the lg breakpoint, by its icon link and returns it once it is
+// still: it slides up as it opens. A click that finds its target moving is retried, and Playwright scrolls the page
+// before a retry: the header goes up with the page and sticks back a moment later, which can be between the press and
+// the release, and the click is lost.
+export async function openTopbarMenu(tool: Locator) {
+  const menu = tool.locator('xpath=following-sibling::div')
+  await tool.hover()
+  await expect(menu).toBeVisible()
+  await menu.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)))
+  return menu
+}
 
 // Prices are formatted for the ru locale, with no-break spaces between thousands
 export const rubles = (value: number) => new RegExp(value.toLocaleString('ru').replaceAll(/\s/g, '\\s') + '\\sруб')
