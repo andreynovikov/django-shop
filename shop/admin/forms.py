@@ -548,6 +548,18 @@ class OrderAdminForm(ChangedFieldsFormMixin, forms.ModelForm):
             raise forms.ValidationError("Не указан магазин доставки!")
         return store
 
+    def clean_recipient_phone(self):
+        """ As CDEK takes it, +79161234567, however staff typed it """
+        typed = self.cleaned_data['recipient_phone']
+        if not typed or 'recipient_phone' not in self.changed_data:
+            return typed
+        digits = re.sub(r'\D', '', typed)
+        if len(digits) == 11 and digits[0] in '78':
+            digits = digits[1:]
+        if len(digits) != 10:
+            raise forms.ValidationError('Укажите российский номер, например +79161234567')
+        return f'+7{digits}'
+
     def clean(self):
         cleaned_data = super().clean()
         # OrderAdmin.change_view() sets it when the page doesn't hold the lock on the order (shop/order_lock.py)
@@ -577,7 +589,8 @@ class OrderAdminForm(ChangedFieldsFormMixin, forms.ModelForm):
         widgets = {
             'address': forms.TextInput(attrs={'style': 'width: 60%'}),
             'phone': PhoneWidget(),
-            'phone_aux': PhoneWidget()
+            'phone_aux': PhoneWidget(),
+            'recipient_phone': PhoneWidget(),
         }
 
     class Media:

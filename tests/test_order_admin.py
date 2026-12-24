@@ -900,6 +900,19 @@ class LockTests(Base):
         self.assertEqual(saved, [])
         self.assertEqual(self.order_.owner, self.staff)  # the main button keeps the lock
 
+    def test_recipient_for_cdek(self):
+        response, data = self.open()
+        self.assertIn('Имя получателя', response.content.decode())
+        self.assertEqual((data['recipient_name'], data['recipient_phone']), ([''], ['']))
+        for typed in ('8 (916) 000-00-02', '+7 916 000 00 02', '9160000002'):
+            with self.subTest(typed):
+                Order.objects.filter(pk=self.order_.pk).update(recipient_name='', recipient_phone='')
+                self.assertEqual(self.post(data, recipient_name='Анна', recipient_phone=typed).status_code, 302)
+                self.order_.refresh_from_db()
+                self.assertEqual((self.order_.recipient_name, self.order_.recipient_phone), ('Анна', '+79160000002'))
+        refused = self.post(data, recipient_phone='+357 99 123456').render().content.decode()
+        self.assertIn('Укажите российский номер', refused)
+
     def test_only_what_was_changed_is_written(self):
         _, data = self.open()
         Order.objects.filter(pk=self.order_.pk).update(delivery_info='Трек 123')

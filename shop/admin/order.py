@@ -343,7 +343,7 @@ class OrderAdmin(CdekOrderMixin, admin.ModelAdmin):
             fieldsets[0][1]['fields'][1].append('courier')
             fieldsets[0][1]['fields'][5].extend(('delivery_time_from', 'delivery_time_till'))
             fieldsets[2][1]['fields'].extend((('name', 'user', 'link_to_user', 'link_to_orders', 'user_bonuses'), ('phone', 'phone_aux', 'email'),
-                                              'address', ('city', 'postcode'), 'comment', ('firm_name', 'is_firm')))
+                                              ('recipient_name', 'recipient_phone'), 'address', ('city', 'postcode'), 'comment', ('firm_name', 'is_firm')))
             if obj and obj.checkout_completed:  # the buyer completed the storefront's checkout steps
                 fieldsets[2][1]['fields'].append('checkout_completed')
             if obj and obj.hidden_tracking_number:

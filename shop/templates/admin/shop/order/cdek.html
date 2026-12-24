@@ -40,7 +40,7 @@
 {% if warnings %}<ul class="messagelist">{% for warning in warnings %}<li class="warning">{{ warning }}</li>{% endfor %}</ul>{% endif %}
 
 <dl class="cdek-summary">
-    <dt>Получатель</dt><dd>{{ order.name|default:'—' }}, {{ order.phone|default:'—' }}</dd>
+    <dt>Получатель</dt><dd>{{ order.recipient_name|default:order.name|default:'—' }}, {{ order.recipient_phone|default:order.phone|default:'—' }}</dd>
     <dt>Адрес</dt><dd>{{ order.city|default:'—' }}, {{ order.address|default:'—' }}</dd>
     <dt>Оплата</dt><dd>{{ order.get_payment_display }}{% if order.paid %}, оплачен{% elif on_delivery %}, СДЭК возьмёт с покупателя сумму заказа с доставкой{% else %}, не оплачен{% endif %}</dd>
     <dt>Товары</dt><dd>{{ order.products_price }} руб.</dd>

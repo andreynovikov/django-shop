@@ -359,6 +359,19 @@ class PayloadTests(ShippingTestCase):
         body['packages'][0]['items'][0]['payment'] = {'value': 10000.0, 'vat_rate': 22, 'vat_sum': 1803.28}
         self.assertEqual(registration.payload(order, self.draft(order)), body)
 
+    def test_the_recipient_that_staff_gave(self):
+        buyer, aux, given = '+79161234567', '+79160000001', '+79160000002'
+        for fields, name, phones in (
+            ({'recipient_name': ' Анна Иванова ', 'recipient_phone': given}, 'Анна Иванова', [given]),  # not the buyer's phones
+            ({'recipient_name': 'Анна Иванова'}, 'Анна Иванова', [buyer, aux]),
+            ({'recipient_phone': given}, 'Покупатель', [given]),
+            ({}, 'Покупатель', [buyer, aux]),
+        ):
+            with self.subTest(fields):
+                order = self.order(phone_aux=aux, **fields)
+                self.assertEqual(registration.payload(order, self.draft(order))['recipient'],
+                                 {'name': name, 'phones': [{'number': phone} for phone in phones]})
+
     def test_vat_of_the_seller(self):
         self.assertEqual(registration.collected(Decimal(100), None), {'value': 100.0})
         self.assertEqual(registration.collected(Decimal(100), 0), {'value': 100.0, 'vat_rate': 0, 'vat_sum': 0.0})
@@ -378,6 +391,8 @@ class PayloadTests(ShippingTestCase):
             ({'paid': False, 'payment': Order.PAYMENT_UNKNOWN}, {}, ['заказ не оплачен']),
             ({'paid': False, 'payment': Order.PAYMENT_COD}, {}, []),
             ({'name': ' ', 'phone': ''}, {}, ['не указано имя получателя', 'не указан телефон получателя']),
+            ({'name': '', 'phone': '', 'recipient_name': 'Анна', 'recipient_phone': '+79160000002'}, {}, []),
+            ({'recipient_phone': '+35799123456'}, {}, ['не указан телефон получателя']),
             ({}, DOOR, ['не указан адрес']),
             ({}, {'tariff_code': None}, ['не выбран тариф']),
             ({'delivery_price': 320}, {'price_prepaid': 0, 'price_cod': 320}, ['стоимость доставки рассчитана для другой оплаты, должна быть 0 руб.']),
@@ -699,6 +714,8 @@ class CollectedTests(ShippingTestCase):
         for broken, changes, mended in (
             ({'name': ''}, {}, {'name': 'Покупатель'}),
             ({'phone': ''}, {}, {'phone': '+79161234567'}),
+            ({'name': ''}, {}, {'recipient_name': 'Анна'}),
+            ({'recipient_phone': '+35799123456'}, {}, {'recipient_phone': '+79160000002'}),
             ({'address': ''}, DOOR, {'address': 'ул. Ленина, 5'}),
             ({'delivery_price': 320}, {'price_prepaid': 0, 'price_cod': 320}, {'delivery_price': 0}),
             ({'delivery': Order.DELIVERY_COURIER}, {}, {'delivery': Order.DELIVERY_CDEK}),
@@ -870,6 +887,12 @@ class PopupTests(AdminTestCase):
         self.expect_point(office())
         self.expect_sender()
         self.expect_quotes(tariff(136, 250, 3), tariff(62, 700, 2), priced=priced, **route)
+
+    def test_shows_who_takes_the_parcel(self):
+        for fields, shown in (({}, 'Покупатель, +79161234567'),
+                              ({'recipient_name': 'Анна', 'recipient_phone': '+79160000002'}, 'Анна, +79160000002')):
+            with self.subTest(fields):
+                self.assertIn(f'<dt>Получатель</dt><dd>{shown}</dd>', self.open(self.order(**fields)).content.decode())
 
     def test_boxes_that_staff_have_yet_to_tell(self):
         order = self.order((self.machine, 2, 10000))
