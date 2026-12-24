@@ -69,13 +69,28 @@ export function AutocompleteItem({
   )
 }
 
-// Marks every case insensitive occurrence of the search text
-export function Highlighter({ search, children }: { search: string, children: string }) {
-  if (!search)
+// The backend's search takes no notice of them
+const PREPOSITIONS = ['без', 'в', 'для', 'из', 'к', 'на', 'от', 'по', 'под', 'с', 'со']
+
+// The words of a text as the backend's search takes them, for a pattern: 'sk840' is also SK-840
+function wordPatterns(text: string, whole = false) {
+  const words = text.toLowerCase().match(/\d+(?:[.,]\d+)+|[\p{L}\d]+/gu) ?? []
+  return words.filter(word => !PREPOSITIONS.includes(word)).sort((a, b) => b.length - a.length).map(word => {
+    const start = /^\d/.test(word) ? '(?<!\\d)' : '(?<!\\p{L})'
+    const end = whole ? '(?!\\p{L})' : ''
+    const parts = word.match(/\p{L}+|[\d.,]+/gu)!.map(part => part.replace(/[.,]/g, '[.,]'))
+    return start + parts.join('[\\s/_-]*') + end
+  })
+}
+
+// Marks each word of the search text where a word or a number begins so, both of 'pfaff 71' in 'Pfaff Expression 710',
+// and the whole words that the backend matched by another form or a synonym: 'лапка' for 'лапки'
+export function Highlighter({ search, matched = [], children }: { search: string, matched?: string[], children: string }) {
+  const patterns = [...wordPatterns(search), ...wordPatterns(matched.join(' '), true)]
+  if (patterns.length === 0)
     return children
 
-  const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return children.split(new RegExp(`(${escaped})`, 'gi')).map((part, index) =>
+  return children.split(new RegExp(`(${patterns.join('|')})`, 'giu')).map((part, index) =>
     index % 2 === 1 ? <mark className="bg-inherit p-0 font-bold text-inherit" key={index}>{part}</mark> : part
   )
 }
