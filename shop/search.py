@@ -49,6 +49,7 @@ MAX_WORDS = 8
 WEIGHTS = [0.05, 0.2, 0.4, 1.0]
 NAMING = 'ABC'  # the parts that say what the product is, all but its descriptions
 OWN_NAME = 'A'
+IN_NAME = 'AB'  # the parts that have the product's name, with what it says after a preposition
 ALL_NAMED, ONE_NAMED = 'all', 'one'  # how many of the words that name the thing must be there
 POPULARITY = 0.5  # how much a product's orders lift it, on a logarithmic scale
 TYPE_BOOST = 3.0  # of a product whose type the query names: machines before their accessories
@@ -210,8 +211,9 @@ class Segment:
     A word of the query, or several that a synonym takes as one, with all that it may be found by. The segments up to
     the first preposition name the thing itself.
     """
-    def __init__(self, words, alternatives, forms, names_thing):
+    def __init__(self, words, alternatives, forms, names_thing, unfinished=False):
         self.words = words
+        self.unfinished = unfinished  # a number that may go on: '71' finds 710 too, in the products' names only
         self.alternatives = list(dict.fromkeys(alternatives))  # tuples of stems
         self.forms = [form for form in forms if (form,) not in self.alternatives]  # stems, see other_forms()
         # Brands and models, which have Latin letters or digits here, say which thing or what it fits, not what it is
@@ -220,6 +222,8 @@ class Segment:
     def tsquery(self, weights='', form_weights=''):
         found = [' & '.join(term(stem, weights) for stem in stems) for stems in self.alternatives]
         found += [term(form, form_weights) for form in self.forms]
+        if self.unfinished:
+            found += [f'{quote_lexeme(stem)}:*{IN_NAME}' for stem in self.stems]
         return f"({' | '.join(found)})"
 
     @property
@@ -243,7 +247,8 @@ def completions(words):
 def segments_of(words, typing=False):
     """
     The words that mean something to the search, each with its synonyms, the longest phrases first. While the customer is
-    typing, the last word may be any that begins so.
+    typing, the last word may be any that begins so, and the last number too: 'pfaff 71' is on the way to 'pfaff 710'.
+    A number alone is taken as it is, too many begin with it.
     """
     endings = completions(words) if typing else []
     stems = stems_of([*words, *endings])
@@ -266,7 +271,8 @@ def segments_of(words, typing=False):
                 alternatives += [found for form in forms for found in synonyms.get((form,), ())]
                 if taken == [last]:
                     alternatives += endings
-                segments.append(Segment(taken, alternatives, forms, names_thing=start < named))
+                unfinished = typing and 0 < start == len(words) - 1 and any(map(str.isdigit, words[-1]))
+                segments.append(Segment(taken, alternatives, forms, names_thing=start < named, unfinished=unfinished))
                 start += length
                 break
     return segments

@@ -268,6 +268,20 @@ class SuggestionsTests(Base):
         self.assertEqual(self.found('шпульки jan'), [7])
         self.assertNotIn(5, self.ids('дж'))  # the list takes words as they are
 
+    def test_unfinished_number(self):
+        add_product(10, title='Pfaff Expression 710', enabled=True, sites=[self.site])
+        add_product(11, title='Pfaff Expression 720', enabled=True, sites=[self.site])
+        add_product(12, title='Pfaff Ambition 610', descr='Длина стола 71 см, высота 725 мм', enabled=True, sites=[self.site])
+        add_product(13, title='Нитки, цвет 71', enabled=True, sites=[self.site])
+        self.index()
+        self.assertEqual(set(self.found('pfaff 7')), {10, 11})
+        self.assertEqual(self.found('pfaff 71'), [10, 12])  # named so before what is only described
+        self.assertEqual(self.found('pfaff 72'), [11])
+        self.assertNotIn('partial', self.suggestions('pfaff 72'))
+        self.assertEqual(self.found('71 pfaff'), [12])  # the customer went on to the next word
+        self.assertEqual(set(self.found('71')), {12, 13})  # too many products have a number that begins so
+        self.assertEqual(self.ids('pfaff 71'), [12])  # the list takes numbers as they are
+
     def test_unfinished_synonym(self):
         SearchSynonym.objects.create(words='джаноме', meanings='janome')
         self.index()
