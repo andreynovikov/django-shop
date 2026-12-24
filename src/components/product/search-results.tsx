@@ -20,7 +20,7 @@ import { widgetTitleClass } from '@/components/ui/widget'
 import { IconAdjustmentsHorizontal } from '@tabler/icons-react'
 
 import { productKeys, loadProducts } from '@/lib/queries'
-import { baseFilters } from '@/lib/catalog'
+import { searchFilters } from '@/lib/catalog'
 import { productSearchParams } from '@/lib/search-params'
 import { useToolbar } from '@/lib/toolbar'
 import { useCatalog } from '@/lib/catalog/hooks'
@@ -80,7 +80,7 @@ export default function SearchResults() {
 
   // the checkbox asks for the products in stock only, the backend's instock=0 would find those out of stock
   const inStock = (filters.instock ?? 0) > 0
-  const productFilters = { ...filters, ...baseFilters, instock: inStock ? 1 : null }
+  const productFilters = { ...filters, ...searchFilters, instock: inStock ? 1 : null }
 
   const { data: result, error, refetch } = useQuery({
     // no ordering: the backend puts the best matches of the text first
@@ -147,7 +147,7 @@ export default function SearchResults() {
           </aside>
 
           <section className="min-w-0 lg:col-span-2">
-            <div className="flex items-center justify-center pt-2 pb-6 sm:justify-between sm:pb-12">
+            <div className="flex items-center justify-center gap-4 pt-2 pb-6 sm:justify-between sm:pb-12">
               <div className="flex pb-4">
                 {result.count > 0 && (
                   <span className="whitespace-nowrap text-white opacity-75">
@@ -208,8 +208,13 @@ export default function SearchResults() {
     content = <PageLoading className="pt-12" />
   }
 
+  // what the backend made of the text: typing errors corrected, or the closest products when none is just what it says
+  const notice = result?.correction ? `Показаны результаты по запросу «${result.correction}»`
+    : result?.partial ? 'Точно таких товаров не нашлось, показаны похожие' : undefined
+
   return pageContentWrapper({
     title: searchTitle(filters.text),
+    titleAddon: notice && <p className="mt-2 mb-0 text-white opacity-75" role="status">{notice}</p>,
     dark: true,
     // the results are pulled up over the page header, the error is below it
     overlapped: result !== undefined || !error,

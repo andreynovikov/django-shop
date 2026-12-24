@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useMemo, useDeferredValue } from 'react'
+import { useState, useMemo } from 'react'
 import { useRouter } from 'next/navigation'
 import { useQuery, keepPreviousData } from '@tanstack/react-query'
 
@@ -8,32 +8,36 @@ import { Autocomplete } from '@base-ui/react/autocomplete'
 import { IconSearch } from '@tabler/icons-react'
 
 import { inputClass } from '@/components/ui/form'
+import NoImage from '@/components/product/no-image'
+import SizedImage from '@/components/product/sized-image'
 import { AutocompletePopup, AutocompleteStatus, AutocompleteGroup, AutocompleteItem, Highlighter } from '@/components/ui/autocomplete'
 
+import { searchFilters } from '@/lib/catalog'
+import { useDebounce } from '@/lib/debounce'
 import { productKeys, loadProductSuggestions } from '@/lib/queries'
+import { ProductSuggestions } from '@/lib/types'
 
 const MIN_LENGTH = 3
+const TYPING_PAUSE = 200  // ms without a new letter before the suggestions are asked for
 
-interface SuggestionItem {
-  section: 'sts'
-  label: string
-}
+type SuggestionItem =
+  | { section: 'correction' | 'queries', label: string }
+  | { section: 'products', label: string, product: ProductSuggestions['products'][number] }
 
 interface SuggestionGroup {
   section: SuggestionItem['section']
-  label: string
+  label?: string
   items: SuggestionItem[]
 }
 
-// Suggests product titles from the backend, a picked title is searched for
 export default function ProductSearchInput({ mobile = false }: { mobile?: boolean }) {
   const [searchText, setSearchText] = useState('')
-  const deferredSearchText = useDeferredValue(searchText)
+  const typedText = useDebounce(searchText, TYPING_PAUSE)
 
-  const { data: suggestions, isLoading } = useQuery({
-    queryKey: productKeys.suggestions(deferredSearchText),
-    queryFn: () => loadProductSuggestions(deferredSearchText),
-    enabled: searchText.length >= MIN_LENGTH,
+  const { data: suggestions, isLoading, isError } = useQuery({
+    queryKey: productKeys.suggestions(typedText),
+    queryFn: () => loadProductSuggestions(typedText, searchFilters),
+    enabled: typedText.length >= MIN_LENGTH,
     placeholderData: keepPreviousData
   })
 
@@ -41,13 +45,20 @@ export default function ProductSearchInput({ mobile = false }: { mobile?: boolea
     if (!suggestions || searchText.length < MIN_LENGTH)
       return []
 
-    // products can share a title, each title is suggested once
-    const titles = suggestions.results.filter((title, index, all) => all.indexOf(title) === index)
     const allGroups: SuggestionGroup[] = [
       {
-        section: 'sts',
+        section: 'correction',
+        items: suggestions.correction ? [{ section: 'correction', label: suggestions.correction }] : []
+      },
+      {
+        section: 'queries',
         label: 'Часто ищут',
-        items: titles.map(title => ({ section: 'sts', label: title }))
+        items: suggestions.queries.map(query => ({ section: 'queries', label: query }))
+      },
+      {
+        section: 'products',
+        label: suggestions.partial ? 'Похожие товары' : 'Популярные товары',
+        items: suggestions.products.map(product => ({ section: 'products', label: product.title, product }))
       },
     ]
     return allGroups.filter(group => group.items.length > 0)
@@ -63,8 +74,9 @@ export default function ProductSearchInput({ mobile = false }: { mobile?: boolea
 
   const message =
     searchText.length < MIN_LENGTH ? "Введите строку для поиска..." :
-    isLoading ? "Ищем..." :
-    groups.length === 0 ? "Ничего не найдено" : null
+    groups.length > 0 ? null :
+    isLoading || typedText !== searchText ? "Ищем..." :
+    isError ? "Подсказки сейчас недоступны" : "Ничего не найдено"
 
   return (
     <form className="w-full" action="/search/">
@@ -93,12 +105,34 @@ export default function ProductSearchInput({ mobile = false }: { mobile?: boolea
           <Autocomplete.List>
             {(group: SuggestionGroup, index: number) => (
               <AutocompleteGroup key={group.section} label={group.label} items={group.items} separated={index > 0}>
-                {(item) => (
+                {(item) => item.section === 'products' ? (
+                  <AutocompleteItem
+                    key={`products:${item.product.id}`}
+                    value={item}
+                    onClick={() => router.push(`/products/${item.product.code}/`)}>
+                    <div className="flex items-center gap-2">
+                      <div className="relative size-16 shrink-0">
+                        {/* the title next to it describes the product */}
+                        {item.product.image ? <SizedImage image={item.product.image} sizes="64px" alt="" /> : <NoImage size={64} />}
+                      </div>
+                      <div className="flex min-w-0 flex-col">
+                        <div className="line-clamp-2 whitespace-normal">
+                          <Highlighter search={searchText}>{item.product.title}</Highlighter>
+                        </div>
+                        {item.product.cost > 0 && (
+                          <div>
+                            {item.product.cost.toLocaleString('ru')}<small>&nbsp;руб</small>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </AutocompleteItem>
+                ) : (
                   <AutocompleteItem
                     key={`${item.section}:${item.label}`}
                     value={item}
                     onClick={() => router.push(`/search/?${new URLSearchParams({ text: item.label })}`)}>
-                    <IconSearch size={14} stroke={1.5} className="me-2 align-[-2px] text-muted" />
+                    {item.section === 'queries' && <IconSearch size={14} stroke={1.5} className="me-2 align-[-2px] text-muted" />}
                     <Highlighter search={searchText}>{item.label}</Highlighter>
                   </AutocompleteItem>
                 )}
