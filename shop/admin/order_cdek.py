@@ -167,8 +167,8 @@ def save_shipment(order_id, user, account, destination, info, quote, price, regi
             shipment = Shipment(order=order)
         shipment.account, shipment.origin, shipment.state = account, Shipment.ORIGIN_MANAGER, Shipment.STATE_DRAFT
         shipment.forget_order()
-        for field, value in {**destination, **(quote._asdict() if quote is not None else Shipment.UNQUOTED)}.items():
-            setattr(shipment, field, value)
+        shipment.set_destination(destination)
+        shipment.set_quote(quote._asdict() if quote is not None else Shipment.UNQUOTED)
         if register:
             found = problems(order, shipment)
             if found:

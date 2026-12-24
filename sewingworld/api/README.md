@@ -73,12 +73,16 @@ tests check this API's schema.
   that reads it: a customer's order can be read through any storefront, and a dealers' one would tell the dealers'
   price of anything in a retail order.
 - Customers change only their NEW orders, under the order lock and through `write_order()`, which records the change.
-- The checkout steps after the cart (`sewingworld/api/checkout.py`) work only on the caller's own new order placed from
-  the cart (`basket_checkout_key`). The delivery is one of the site's `DeliveryOption` rows, never a price. CDEK
-  brings it to a pickup point or the door, not to a parcel locker, though older orders may show one. A CDEK point is
-  read again from CDEK, never taken from the request. Calls to CDEK are made before the order is locked, so a slow
-  CDEK holds no lock. Completing the checkout and the delayed notices both read the order under its lock, so each
-  notice goes once (`shop/checkout.py`); keep that when changing either.
+- The checkout steps after the cart (`sewingworld/api/checkout.py`) work only on the caller's own new order placed
+  from the cart (`basket_checkout_key`). The delivery is one of the site's `DeliveryOption` rows. The managers agree
+  on its price and on the payment, except for CDEK orders of one unit of a product that can be priced
+  (`integrations/cdek/offers.py`): the buyer chooses the cheapest or the fastest tariff and pays by card, once
+  managers have collected the order, or on delivery. The price is the server's own, kept for half an hour from being
+  shown, and never the request's; another destination or way of delivery voids it. CDEK brings it to a pickup point or
+  the door, not to a parcel locker, though older orders may show one. A CDEK point is read again from CDEK, never
+  taken from the request. Calls to CDEK are made before the order is locked, so a slow CDEK holds no lock. Completing
+  the checkout and the delayed notices both read the order under its lock, so each notice goes once
+  (`shop/checkout.py`); keep that when changing either.
 
 ## Serializers
 

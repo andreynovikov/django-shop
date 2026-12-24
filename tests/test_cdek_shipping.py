@@ -1021,7 +1021,6 @@ class PopupTests(AdminTestCase):
                 self.assertEqual((order.delivery_price, order.shipments.get().mode), (300, Shipment.MODE_OFFICE))
         self.register.assert_not_called()
 
-        self.expect_city()
         self.expect_quotes(tariff(137, 400, 3, mode=3), priced=[(137, 600)], delivery_point=None)
         self.open(order, self.data(order, _save='1', mode='door', tariff=137, delivery_price='600', priced_for=f'door {KALUGA}'))
         order.refresh_from_db()

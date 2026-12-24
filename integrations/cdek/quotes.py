@@ -3,8 +3,11 @@ What CDEK charges for an order's delivery by each of the tariffs, whatever their
 point where the seller hands parcels over to the pickup point or the door. The tariff list has their names and modes but
 leaves VAT and insurance out, so CDEK is also asked for the prices with the insurance for the whole price of the goods.
 """
+import json
 from decimal import Decimal
 from typing import NamedTuple
+
+from django.core.cache import cache
 
 from shop.models import Shipment
 
@@ -16,6 +19,7 @@ from .pricing import buyer_prices
 ONLINE_STORE = 1  # CDEK's type of orders, of a contract with an online store
 # CDEK's delivery modes from a point where we hand parcels over (appendix 15 of its API's description)
 DELIVERY_MODES = {Shipment.MODE_DOOR: 3, Shipment.MODE_OFFICE: 4, Shipment.MODE_POSTAMAT: 7}
+KEPT_FOR = 30 * 60  # seconds that a buyer's prices last, from being shown to being chosen
 NO_POINT = 'укажите ПВЗ отгрузки в аккаунте СДЭК продавца'
 
 
@@ -58,33 +62,47 @@ def tariffs(account, fields, mode):
     return [tariff for tariff in places.listed(found) if tariff.get('delivery_mode') == DELIVERY_MODES[mode]]
 
 
-def insured(account, order, fields):
+def insured(account, fields, insurance):
     """ {a tariff's code: its price and days with VAT and the insurance, or the "errors" that keep it from the order} """
-    insurance = [{'code': 'INSURANCE', 'parameter': f'{order.products_price:.0f}'}]
     reply = request(account, 'POST', '/v2/calculator/tariffAndService', data={**fields, 'services': insurance})
     found = reply.get('tariff_codes') if isinstance(reply, dict) else None
     return {int(tariff['tariff_code']): tariff['result'] for tariff in places.listed(found)}  # codes in this reply are text
 
 
-def quotes(account, order, destination, region_code):
+def costs(account, fields, insurance, mode):
     """
-    The quotes of every tariff for the destination, the fields of a shipment, in the region, the cheapest first. A
-    tariff that can't be insured, as that of groupage, isn't one of them.
+    CDEK's price of every tariff of the mode, [(code, name, price, days from, days to)]. A tariff that can't be insured,
+    as that of groupage, isn't one of them.
     """
-    fields = route(account, order, destination)
-    found = tariffs(account, fields, destination['mode'])
+    found = tariffs(account, fields, mode)
     if not found:
         raise ShippingError('СДЭК не возит такие места по этому направлению')
-    prices = insured(account, order, fields)
+    prices = insured(account, fields, insurance)
     result, refusals = [], []
     for tariff in found:
         priced = prices.get(tariff['tariff_code'], {})
         if priced.get('total_sum') is None:
             refusals.extend(error['message'] for error in places.listed(priced.get('errors')) if error.get('message'))
             continue
-        cost = Decimal(str(priced['total_sum']))
-        result.append(Quote(tariff['tariff_code'], tariff['tariff_name'], cost, *buyer_prices(order, cost, region_code),
-                            priced['period_min'], priced['period_max']))
+        result.append((tariff['tariff_code'], tariff['tariff_name'], Decimal(str(priced['total_sum'])),
+                       priced['period_min'], priced['period_max']))
     if not result:
         raise CdekError('; '.join(dict.fromkeys(refusals)) or 'нет цены ни одного тарифа')
+    return result
+
+
+def quotes(account, order, destination, region_code, kept=False):
+    """
+    The quotes of every tariff for the destination, the fields of a shipment, in the region, the cheapest first. kept
+    takes CDEK's prices of the last half an hour, so that a buyer pays those they were shown.
+    """
+    fields = route(account, order, destination)
+    insurance = [{'code': 'INSURANCE', 'parameter': f'{order.products_price:.0f}'}]
+    key = places.cache_key(account, 'costs', account.pk, destination['mode'], json.dumps([fields, insurance], sort_keys=True))
+    found = cache.get(key) if kept else None
+    if found is None:
+        found = costs(account, fields, insurance, destination['mode'])
+        cache.set(key, found, KEPT_FOR)
+    result = [Quote(code, name, cost, *buyer_prices(order, cost, region_code), period_min, period_max)
+              for code, name, cost, period_min, period_max in found]
     return sorted(result, key=lambda quote: (quote.quoted_cost, quote.period_max, quote.tariff_code))

@@ -13,8 +13,9 @@ it: tasks.attach_shipment() finds it by the number, and it is tracked from then 
 or that another order has, raises an alert on the order (tasks.alert_order()).
 
 The checkout (places.py, sewingworld/api/checkout.py): the buyer of a new order chooses a CDEK pickup point or the door
-from CDEK's cities and points, through the account of the order's seller. The choice is a draft shipment, which
-tracking ignores.
+from CDEK's cities and points, through the account of the order's seller, and, when the shops can tell what the order is
+packed in, the cheapest or the fastest delivery and how to pay for the order (offers.py). The choice is a draft
+shipment, which tracking ignores.
 
 The manager's part (shop/admin/order_cdek.py): on the order's page a manager chooses or changes the destination, gets
 the price of each tariff for the order's boxes (packages.py, quotes.py) and what the buyer pays by the shops' rule

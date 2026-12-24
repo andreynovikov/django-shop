@@ -57,11 +57,23 @@ def city(account, code):
     The city of the code, {'code', 'name', 'region_code', 'payment_limit'} with its own name, or None when CDEK has none
     in Russia. payment_limit is how much cash on delivery CDEK takes there: -1 without a limit, 0 none.
     """
+    key = cache_key(account, 'city', code)
+    kept = cache.get(key)
+    if kept is not None:
+        return kept
     for found in listed(request(account, 'GET', '/v2/location/cities', query={'code': code, 'country_codes': COUNTRY})):
         if found.get('code') == code and found.get('country_code') == COUNTRY and isinstance(found.get('city'), str):
-            return {'code': code, 'name': found['city'], 'region_code': found.get('region_code'),
+            kept = {'code': code, 'name': found['city'], 'region_code': found.get('region_code'),
                     'payment_limit': found.get('payment_limit', -1)}
+            cache.set(key, kept, KEPT_FOR)
+            return kept
     return None
+
+
+def within_limit(city, total):
+    """ Whether CDEK takes the total on delivery in the city, as city() gives it """
+    limit = city['payment_limit']
+    return limit is None or limit < 0 or total <= limit
 
 
 def described(point):
