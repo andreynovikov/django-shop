@@ -27,7 +27,7 @@ from sewingworld.rupluralize import rupluralize
 
 from shop import email_confirmation
 from shop.checkout import completed_within
-from shop.models import ShopUser, Basket, Order
+from shop.models import ShopUser, Basket, Order, Shipment
 
 from .common import SINGLE_DATE_FORMAT, SINGLE_DATE_FORMAT_WITH_YEAR, existing_order, limited_retry
 
@@ -179,7 +179,10 @@ def notify_user_order_new_mail(order_id, since=None, checkout_delay=None):
         'site': site,
         'site_profile': SiteProfile.objects.get(site=site),
         'owner_info': getattr(settings, 'SHOP_OWNER_INFO', {}),
-        'order': order
+        'order': order,
+        # the buyer chose the delivery with its price and the payment, see sewingworld/api/checkout.py
+        'priced': (order.delivery == order.DELIVERY_CDEK and order.payment in (order.PAYMENT_CARD, order.PAYMENT_COD)
+                   and order.shipments.filter(tariff_code__isnull=False).exclude(state=Shipment.STATE_CANCELLED).exists()),
     }
     msg_plain = render_to_string('mail/shop/order_new.txt', context)
     msg_html = render_to_string('mail/shop/order_new.html', context)

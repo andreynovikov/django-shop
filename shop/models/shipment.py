@@ -47,7 +47,7 @@ class Shipment(models.Model):
 
     A draft has no CDEK order yet. It is the buyer's choice at checkout (sewingworld/api/checkout.py) or a manager's on
     the order's page (shop/admin/order_cdek.py): the destination, a pickup point by its code or the door of the order's
-    address in the city, and once a manager has priced it, the tariff. It is registered with CDEK
+    address in the city, and, once a manager or the buyer has chosen it, the tariff. It is registered with CDEK
     when a manager asks, or once the order is collected and, unless it is paid on delivery, paid
     (integrations/cdek/registration.py): pending while CDEK checks it, then registered, or failed with CDEK's errors,
     which a manager mends as a draft. A number that staff type into the order attaches the CDEK order to the draft
@@ -142,11 +142,20 @@ class Shipment(models.Model):
         self.uuid = self.status_at = None
         self.cdek_number = self.status = self.errors = ''
 
+    def goes_to(self, destination):
+        """ Whether the shipment's destination is the one given, by its fields """
+        return all(getattr(self, field) == value for field, value in destination.items())
+
     def set_destination(self, destination):
         """ Takes the destination, its fields by name; the quote of another one is void """
-        if any(getattr(self, field) != value for field, value in destination.items()):
+        if not self.goes_to(destination):
             for field, value in {**destination, **self.UNQUOTED}.items():
                 setattr(self, field, value)
+
+    def set_quote(self, quote):
+        """ Takes the fields of integrations.cdek.quotes.Quote, or UNQUOTED """
+        for field, value in quote.items():
+            setattr(self, field, value)
 
 
 class CdekPayout(models.Model):

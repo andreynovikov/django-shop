@@ -177,7 +177,8 @@ class OrderOfTheCheckoutTests(Base):
         data = self.client.get(f'/api/v0/orders/{order.pk}/').json()
         self.assertEqual((data['in_checkout'], data['checkout_completed'], data['city']), (True, None, 'Калуга'))
         self.assertEqual(data['shipment'], {'mode': 'office', 'point_code': 'KLG1', 'point_address': 'Калуга, ул. Глаголева, 2А',
-                                            'city_code': KALUGA, 'city': 'Калуга', 'cdek_number': ''})
+                                            'city_code': KALUGA, 'city': 'Калуга', 'tariff_code': None, 'period_min': None,
+                                            'period_max': None, 'cdek_number': ''})
         listed = self.client.get('/api/v0/orders/').json()['results']
         self.assertEqual([(item['id'], item['in_checkout']) for item in listed], [(order.pk, True)])
 
@@ -261,7 +262,8 @@ class ChoiceTests(Base):
         response = self.choose(order, delivery=Order.DELIVERY_CDEK, mode='office', city_code=KALUGA, point_code='KLG1')
         self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual(response.json()['shipment'], {'mode': 'office', 'point_code': 'KLG1', 'point_address': 'Калуга, ул. Кирова, 1',
-                                                       'city_code': KALUGA, 'city': 'Калуга', 'cdek_number': ''})
+                                                       'city_code': KALUGA, 'city': 'Калуга', 'tariff_code': None, 'period_min': None,
+                                                       'period_max': None, 'cdek_number': ''})
         order.refresh_from_db()
         self.assertEqual((order.delivery, order.delivery_info), (Order.DELIVERY_CDEK, 'СДЭК, пункт выдачи KLG1: Калуга, ул. Кирова, 1'))
         shipment = order.shipments.get()

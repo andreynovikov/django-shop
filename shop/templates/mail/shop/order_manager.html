@@ -7,6 +7,7 @@
 {% endif %}<tr><td>Адрес:</td><td      style="font-size: 14pt;">{{ order.address }}</td></tr>
 <tr><td>E-mail:</td><td                             >{{ order.email }}</td></tr>
 {% if order.delivery != order.DELIVERY_UNKNOWN and order.delivery != order.DELIVERY_EXPRESS %}<tr><td>Доставка:</td><td style="font-size: 14pt;">{{ order.get_delivery_display }}{% if order.store %}: {{ order.store.city.name }}, {{ order.store.address }}{% endif %}{% if order.delivery_info %}<br>{{ order.delivery_info }}{% endif %}</td></tr>
+{% endif %}{% if order.payment != order.PAYMENT_UNKNOWN %}<tr><td>Оплата:</td><td style="font-size: 14pt;">{{ order.get_payment_display }}</td></tr>
 {% endif %}<tr><td>Комментарии:</td><td                        >{{ order.comment }}</td></tr>
 {% if order.status == order.STATUS_RESERVED %}<tr><td>Резерв:</td><td style="font-size: 14pt;">{{ order.manager_comment }}{% if order.delivery_handing_date %}, до {{ order.delivery_handing_date|date:"j.m.Y" }}{% endif %}</td></tr>
 {% endif %}{% if order.in_checkout %}<tr><td colspan="2">Покупатель ещё не завершил оформление заказа</td></tr>

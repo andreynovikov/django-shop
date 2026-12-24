@@ -3,11 +3,16 @@ The checkout steps of an order placed from a storefront's cart, while it is new:
 (OrderViewSet.update()), chooses the delivery (delivery/) and completes the checkout (complete/), which sends the
 notices of the new order that still wait (shop/checkout.py).
 
-The delivery is one of the site's DeliveryOption rows, without a price: the managers agree on it. Pickup is at one of
-the site's stores that have a warehouse. CDEK, through the CDEK account of the order's seller, brings the order to a
-pickup point, which the buyer finds by the city (delivery/cdek/cities/, delivery/cdek/points/), or to the door of the
-order's address; the shops don't send orders to its parcel lockers, though older orders may go to one. The CDEK choice
-is a draft shipment (shop.models.Shipment), whose point is read again from CDEK rather than taken from the buyer.
+The delivery is one of the site's DeliveryOption rows. Pickup is at one of the site's stores that have a warehouse.
+CDEK, through the CDEK account of the order's seller, brings the order to a pickup point, which the buyer finds by the
+city (delivery/cdek/cities/, delivery/cdek/points/), or to the door of the order's address; the shops don't send orders
+to its parcel lockers, though older orders may go to one. The CDEK choice is a draft shipment (shop.models.Shipment),
+whose point is read again from CDEK rather than taken from the buyer.
+
+The managers agree on the price of the delivery and the payment, but for the CDEK orders that integrations/cdek/offers.py
+prices: their buyer chooses a tariff of delivery/cdek/quotes/ and the payment with it, and the order takes the price as
+the server has it, never the request. An order to be paid by card waits for that until managers have collected it
+(integrations.yookassa.payments.payable()).
 """
 import logging
 from functools import partial
@@ -24,6 +29,7 @@ from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_sche
 
 from integrations.cdek import places
 from integrations.cdek.client import CdekError, seller_account
+from integrations.cdek.offers import offers, packing_notice
 from integrations.cdek.registration import active_shipment
 from shop import order_lock
 from shop.checkout import BUYER_NOTICE_DELAY, MANAGER_MAIL_DELAY
@@ -32,8 +38,8 @@ from shop.tasks.admin import notify_manager
 from shop.tasks.metrika import ym_upload_user
 from shop.tasks.user_interaction import notify_user_order_new_mail, notify_user_order_new_sms
 from shop.tasks.workflow import write_order
-from sewingworld.serializers.checkout import CdekCitySerializer, CdekPointSerializer, DeliveryChoiceSerializer, \
-    DeliveryOptionSerializer
+from sewingworld.serializers.checkout import CdekCitySerializer, CdekPlaceSerializer, CdekPointSerializer, \
+    CdekQuotesSerializer, DeliveryChoiceSerializer, DeliveryOptionSerializer
 from sewingworld.serializers.common import ErrorDetailSerializer, validation_error_serializer
 from sewingworld.serializers.orders import OrderSerializer
 
@@ -47,6 +53,10 @@ CDEK_NEEDED = 'Выберите, куда СДЭК доставит заказ'
 POINT_GONE = 'СДЭК не выдаёт заказы в этом пункте, выберите другой'
 CITY_UNKNOWN = 'Выберите город из списка'
 CDEK_FAILED = 'СДЭК не отвечает. Попробуйте ещё раз или выберите другой способ доставки.'
+TARIFF_NEEDED = 'Выберите срок и стоимость доставки'
+TARIFF_GONE = 'Стоимость доставки изменилась, выберите её ещё раз'
+PAYMENT_NEEDED = 'Выберите способ оплаты'
+PAYMENT_NOT_OFFERED = 'Этот способ оплаты недоступен, выберите другой'
 SHIPPED = 'Доставку заказа уже оформил менеджер'
 DELIVERY_NEEDED = 'Выберите способ доставки'
 NAME_NEEDED = 'Укажите имя получателя'
@@ -55,7 +65,7 @@ ADDRESS_NEEDED = 'Укажите адрес доставки'
 QUERY_TOO_SHORT = 'Введите хотя бы две буквы названия'
 
 # The actions of the checkout steps, limited per buyer (CheckoutUserThrottle)
-CHECKOUT_ACTIONS = ('delivery', 'cdek_cities', 'cdek_points', 'complete')
+CHECKOUT_ACTIONS = ('delivery', 'cdek_cities', 'cdek_points', 'cdek_quotes', 'complete')
 # The ways of delivery that bring the order to the buyer's address
 TO_ADDRESS = (Order.DELIVERY_COURIER, Order.DELIVERY_TRANSPORT, Order.DELIVERY_POST)
 
@@ -116,8 +126,11 @@ def ask_cdek(call, *args):
         raise CdekUnavailable() from error
 
 
-def cdek_destination(account, choice):
-    """ The draft's destination and the order's delivery_info for the buyer's CDEK choice, as CDEK gives them """
+def cdek_destination(account, choice, kept=False):
+    """
+    What CDEK says of the buyer's choice: (the draft's destination, the order's delivery_info, the region's code,
+    whether the buyer can pay there). kept takes the point from the city's list that the buyer has just seen.
+    """
     errors = {name: [CDEK_NEEDED] for name in ('mode', 'city_code') if not choice.get(name)}
     if choice.get('mode') == Shipment.MODE_DOOR and choice.get('point_code'):
         errors['point_code'] = ['До двери пункт выдачи не выбирают']
@@ -129,11 +142,41 @@ def cdek_destination(account, choice):
         city = ask_cdek(places.city, account, choice['city_code'])
         if city is None:
             raise ValidationError({'city_code': [CITY_UNKNOWN]})
-        return places.door_destination(city)
-    point = ask_cdek(places.point, account, choice['point_code'])
+        return *places.door_destination(city), city['region_code'], True
+    if kept:
+        listed = ask_cdek(places.points, account, choice['city_code'], choice['mode'])
+        point = next((point for point in listed if point['code'] == choice['point_code']), None)
+    else:
+        point = ask_cdek(places.point, account, choice['point_code'])
     if point is None or point['mode'] != choice['mode']:
         raise ValidationError({'point_code': [POINT_GONE]})
-    return places.point_destination(point)
+    return *places.point_destination(point), point['region_code'], point['cod']
+
+
+def chosen_offer(account, order, choice, *place):
+    """ The offer of the tariff that the buyer chose for the place, or None when they chose none """
+    tariff, payment = choice.get('tariff_code'), choice.get('payment')
+    if tariff is None and payment is None:
+        return None
+    if tariff is None or payment is None:
+        raise ValidationError({'tariff_code': [TARIFF_NEEDED]} if tariff is None else {'payment': [PAYMENT_NEEDED]})
+    offered, _ = ask_cdek(offers, account, order, *place)
+    offer = next((offer for offer in offered if offer.quote.tariff_code == tariff), None)
+    if offer is None:
+        raise ValidationError({'tariff_code': [TARIFF_GONE]})
+    if offer.price(payment) is None:
+        raise ValidationError({'payment': [PAYMENT_NOT_OFFERED]})
+    return offer
+
+
+def void_price(shipment, destination):
+    """
+    What the order loses with the draft's quote when the buyer chooses another destination, or none: the price of the
+    delivery, and the payment that they chose with it, not one that a manager set
+    """
+    if shipment is None or shipment.tariff_code is None or (destination is not None and shipment.goes_to(destination)):
+        return {}
+    return {'delivery_price': 0, **({'payment': Order.PAYMENT_UNKNOWN} if shipment.origin == Shipment.ORIGIN_BUYER else {})}
 
 
 def missing_details(order):
@@ -207,15 +250,16 @@ class CheckoutMixin:
     @extend_schema(
         methods=['GET'],
         description='The ways of delivery that the site offers for the order, in their order, without prices: the '
-                    'managers agree on them.',
+                    'managers agree on them, or CDEK\'s are in delivery/cdek/quotes/.',
         responses={200: DeliveryOptionSerializer(many=True), 403: FORBIDDEN, 404: NOT_FOUND, 409: IN_WORK, 429: THROTTLED},
     )
     @extend_schema(
         methods=['PUT'],
         description='Chooses the delivery of the order: one of GET delivery/, with the store of pickup, or where CDEK '
                     'brings it (a pickup point of delivery/cdek/points/, or the door of the order\'s '
-                    'address in a city of delivery/cdek/cities/, which becomes the order\'s city). The change goes '
-                    'into the order\'s history.',
+                    'address in a city of delivery/cdek/cities/, which becomes the order\'s city). With a tariff of '
+                    'delivery/cdek/quotes/ and the payment, the order takes the price of the delivery; without them '
+                    'the managers agree on both. The change goes into the order\'s history.',
         request=DeliveryChoiceSerializer,
         responses={
             200: OrderSerializer,
@@ -231,7 +275,8 @@ class CheckoutMixin:
         order = self.checkout_order(pk)
         options, stores, account = offered(order)
         if request.method == 'GET':
-            context = {**self.get_serializer_context(), 'stores': stores}
+            notice = packing_notice(order) if any(option.delivery == Order.DELIVERY_CDEK for option in options) else ''
+            context = {**self.get_serializer_context(), 'stores': stores, 'cdek_notice': notice}
             return Response(DeliveryOptionSerializer(options, many=True, context=context).data)
 
         serializer = DeliveryChoiceSerializer(data=request.data)
@@ -241,7 +286,7 @@ class CheckoutMixin:
         if option is None:
             raise ValidationError({'delivery': [NOT_OFFERED]})
         fields = {'delivery': option.delivery, 'store_id': None, 'delivery_info': ''}
-        destination = None
+        destination = offer = None
         if option.delivery == Order.DELIVERY_SELF:
             store = next((store for store in stores if store.pk == choice.get('store')), None)
             if store is None:
@@ -249,9 +294,12 @@ class CheckoutMixin:
             fields['store_id'] = store.pk
         elif option.delivery == Order.DELIVERY_CDEK:
             # CDEK is asked before the order is locked, so that a slow answer holds no lock
-            destination, fields['delivery_info'] = cdek_destination(account, choice)
+            destination, fields['delivery_info'], *region_and_cash = cdek_destination(account, choice)
             if destination['mode'] == Shipment.MODE_DOOR:
                 fields['city'] = destination['city']  # of the address the parcel is brought to
+            offer = chosen_offer(account, order, choice, destination, *region_and_cash)
+            if offer is not None:
+                fields.update(payment=choice['payment'], delivery_price=offer.price(choice['payment']))
 
         with transaction.atomic():
             order = self.checkout_order(pk, locked=True)
@@ -260,17 +308,17 @@ class CheckoutMixin:
                 raise Conflict(SHIPPED)
             if destination is not None and getattr(seller_account(order), 'pk', None) != account.pk:
                 raise ValidationError({'delivery': [NOT_OFFERED]})  # the seller has changed meanwhile
-            write_order(order, fields, {}, request.user, 'покупателем')
+            write_order(order, {**void_price(current, destination), **fields}, {}, request.user, 'покупателем')
             if destination is None:
                 if current is not None:
                     current.delete()
-            elif current is None:
-                Shipment.objects.create(order=order, account=account, origin=Shipment.ORIGIN_BUYER,
-                                        state=Shipment.STATE_DRAFT, **destination)
             else:
-                current.account, current.origin = account, Shipment.ORIGIN_BUYER
-                current.set_destination(destination)
-                current.save()
+                draft = current or Shipment(order=order, state=Shipment.STATE_DRAFT)
+                draft.account, draft.origin = account, Shipment.ORIGIN_BUYER
+                draft.set_destination(destination)
+                if offer is not None:
+                    draft.set_quote(offer.quote._asdict())
+                draft.save()
         return self.order_response(order.pk)
 
     @extend_schema(
@@ -305,6 +353,25 @@ class CheckoutMixin:
         account = self.cdek_account(self.checkout_order(pk))
         found = ask_cdek(places.points, account, params.validated_data['city'], params.validated_data['mode'])
         return Response(CdekPointSerializer(found, many=True).data)
+
+    @extend_schema(
+        description='What CDEK\'s delivery to the place costs the buyer: the cheapest tariff and the fastest, one when it '
+                    'is both, by each way of payment that the order can have there. An order that only a manager can '
+                    'price has the notice instead. The prices last half an hour.',
+        parameters=[CdekPlaceSerializer],
+        responses={200: CdekQuotesSerializer,
+                   400: query_errors('CdekQuotesQueryError', 'mode', 'city_code', 'point_code'),
+                   403: FORBIDDEN, 404: NOT_FOUND, 409: IN_WORK, 429: THROTTLED, 503: CDEK_UNAVAILABLE},
+    )
+    @action(detail=True, methods=['get'], url_path='delivery/cdek/quotes', pagination_class=None)
+    def cdek_quotes(self, request, pk=None):
+        place = CdekPlaceSerializer(data=request.query_params)
+        place.is_valid(raise_exception=True)
+        order = self.checkout_order(pk)
+        account = self.cdek_account(order)
+        destination, _, region_code, cash = cdek_destination(account, place.validated_data, kept=True)
+        offered, notice = ask_cdek(offers, account, order, destination, region_code, cash)
+        return Response(CdekQuotesSerializer({'tariffs': offered, 'notice': notice}).data)
 
     @extend_schema(
         description='Completes the checkout of the order: the notices of the new order that still wait go now. A '
