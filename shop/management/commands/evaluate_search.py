@@ -26,7 +26,6 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument('queries', help='file with the queries')
         parser.add_argument('--site', default='www.sewing-world.ru', help='domain of the site whose products to search')
-        parser.add_argument('--all', action='store_true', help='also the products that sewing-world.ru does not list (show_on_sw)')
         parser.add_argument('--top', type=int, default=10, help='how many first products to compare (default 10)')
         parser.add_argument('--show', type=int, default=3, help='how many first products to print for a query (default 3)')
         parser.add_argument('--baseline', help='JSON file with the answers of another search')
@@ -41,8 +40,6 @@ class Command(BaseCommand):
         except Site.DoesNotExist:
             raise CommandError(f'No site {site}')
         products = Product.objects.filter(sites=site, enabled=True)
-        if not options['all'] and site.domain == 'www.sewing-world.ru':
-            products = products.filter(show_on_sw=True)
         with open(queries, encoding='utf-8') as lines:
             queries = list(dict.fromkeys(line.strip() for line in lines if line.strip()))
         if not queries:
