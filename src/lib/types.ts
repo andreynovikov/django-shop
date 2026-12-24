@@ -104,6 +104,7 @@ export type ProductList = PaginatedResult<ProductInfo> & {
 export interface ProductSuggestions {
   correction?: string  // as in ProductList
   partial?: boolean
+  matched?: string[]  // words of the titles that are other forms or synonyms of those typed
   queries: string[]  // popular ones that have the words typed
   products: Array<Pick<ProductInfo, 'id' | 'code' | 'title' | 'cost' | 'image'>>
 }

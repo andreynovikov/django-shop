@@ -64,6 +64,9 @@ export default function ProductSearchInput({ mobile = false }: { mobile?: boolea
     return allGroups.filter(group => group.items.length > 0)
   }, [suggestions, searchText])
 
+  // what the suggestions are found by
+  const understoodText = suggestions?.correction ?? searchText
+
   const router = useRouter()
 
   // the input also changes while moving through suggestions, only typing starts a new search
@@ -117,7 +120,7 @@ export default function ProductSearchInput({ mobile = false }: { mobile?: boolea
                       </div>
                       <div className="flex min-w-0 flex-col">
                         <div className="line-clamp-2 whitespace-normal">
-                          <Highlighter search={searchText}>{item.product.title}</Highlighter>
+                          <Highlighter search={understoodText} matched={suggestions?.matched}>{item.product.title}</Highlighter>
                         </div>
                         {item.product.cost > 0 && (
                           <div>
@@ -133,7 +136,7 @@ export default function ProductSearchInput({ mobile = false }: { mobile?: boolea
                     value={item}
                     onClick={() => router.push(`/search/?${new URLSearchParams({ text: item.label })}`)}>
                     {item.section === 'queries' && <IconSearch size={14} stroke={1.5} className="me-2 align-[-2px] text-muted" />}
-                    <Highlighter search={searchText}>{item.label}</Highlighter>
+                    <Highlighter search={understoodText} matched={suggestions?.matched}>{item.label}</Highlighter>
                   </AutocompleteItem>
                 )}
               </AutocompleteGroup>

@@ -121,6 +121,12 @@ test.describe('search input', () => {
         zzz: { queries: [], products: [] },
         many: { queries: ['many 1', 'many 2', 'many 3', 'many 4', 'many 5'], products: [{ id, code, title, image, cost: 25000 }] },
         jna: { correction: 'janome', queries: [], products: [] },
+        'швейные для джаноме': {
+          matched: ['швейная', 'janome'],
+          queries: [],
+          products: [{ id, code, title: 'Швейная машина Janome для дома, швейный набор', image, cost: 25000 }],
+        },
+        jnaome: { correction: 'janome', queries: ['швейная машина janome'], products: [] },
         similar: { partial: true, queries: [], products: [{ id, code, title, image, cost: 25000 }] },
       }
       const answer = answers[text] ?? {
@@ -157,6 +163,22 @@ test.describe('search input', () => {
     await expect(productOption).toContainText('25 000')
     // the typed text is highlighted in suggestions
     await expect(suggestions.getByRole('option', { name: 'janome 1143' }).getByText('jan', { exact: true })).toBeVisible()
+  })
+
+  test('each word of the text is highlighted where a word begins so', async ({ page }) => {
+    const suggestions = await search(page, '11 ano jan')
+    await expect(suggestions.getByRole('option', { name: 'janome 1143' }).locator('mark')).toHaveText(['jan', '11'])
+    await expect(suggestions.getByRole('option', { name: 'janome juno' }).locator('mark')).toHaveText(['jan'])
+  })
+
+  test('words matched by other forms and synonyms are highlighted', async ({ page }) => {
+    const suggestions = await search(page, 'швейные для джаноме')
+    await expect(suggestions.getByRole('option').locator('mark')).toHaveText(['Швейная', 'Janome'])
+  })
+
+  test('the corrected text is highlighted', async ({ page }) => {
+    const suggestions = await search(page, 'jnaome')
+    await expect(suggestions.getByRole('option', { name: 'швейная машина janome' }).locator('mark')).toHaveText(['janome'])
   })
 
   test('products are in view below as many popular queries as there can be', async ({ page }) => {
