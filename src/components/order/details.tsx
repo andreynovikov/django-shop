@@ -9,6 +9,7 @@ import { useSession } from '@/lib/session'
 import { orderKeys, loadOrder } from '@/lib/queries'
 import { formatPhone } from '@/lib/format'
 import { productImageAlt } from '@/lib/product-image'
+import { Order } from '@/lib/types'
 
 import { LoadError } from '@/components/load-error'
 import { Loading } from '@/components/loading'
@@ -37,8 +38,10 @@ import {
   DELIVERY_SELF,
   DELIVERY_YANDEX,
   DELIVERY_TRANSPORT,
+  DELIVERY_POST,
   DELIVERY_CDEK,
   DELIVERY_PICKPOINT,
+  DELIVERY_EXPRESS,
   DELIVERY_UNKNOWN,
   PAYMENT_CARD,
   PAYMENT_CREDIT,
@@ -51,6 +54,73 @@ import moment from '@/lib/moment'
 // The information blocks: delivery, payment and the recipient
 const infoTitleClass = 'mb-3 text-h6'
 const infoListClass = 'mb-4 text-sm *:mb-[.4rem]'
+
+// The ways of delivery that bring the order to its address, by the title they have on the page
+const TO_ADDRESS: Record<number, string> = {
+  [DELIVERY_COURIER]: 'Доставка курьером по адресу:',
+  [DELIVERY_CONSULTANT]: 'Доставка курьером по адресу:',
+  [DELIVERY_EXPRESS]: 'Экспресс-доставка по адресу:',
+  [DELIVERY_YANDEX]: 'Доставка службой доставки по адресу:',
+  [DELIVERY_TRANSPORT]: 'Доставка транспортной компанией по адресу:',
+  [DELIVERY_PICKPOINT]: 'Доставка транспортной компанией по адресу:',
+  [DELIVERY_CDEK]: 'Доставка СДЭК по адресу:',
+  [DELIVERY_POST]: 'Доставка Почтой России по адресу:',
+}
+
+// The ways of delivery without a carrier that the buyer could track
+const UNTRACKED = [DELIVERY_UNKNOWN, DELIVERY_SELF, DELIVERY_COURIER, DELIVERY_CONSULTANT]
+
+// Where the order goes and by whom. The other carriers bring it to a pickup point or to the door, which delivery_info
+// tells, so they are only named.
+function Destination({ order }: { order: Order }) {
+  const { delivery, shipment } = order
+
+  if (delivery === DELIVERY_UNKNOWN)
+    return <li>Способ доставки уточняется</li>
+  if (delivery === DELIVERY_SELF)
+    return (
+      <li>
+        <span className="text-muted">Магазин самовывоза:</span>
+        {" "}
+        {order.store ? (
+          <>
+            <a className="text-heading" href={`/stores/${order.store.id}/`}><u>{order.store.city.name}, {order.store.address}</u></a>
+            {order.store.hours && (
+              <> (часы работы: {order.store.hours})</>
+            )}
+          </>
+        ) : (
+          <>уточняется</>
+        )}
+      </li>
+    )
+  // the CDEK point or parcel locker the buyer chose at checkout
+  if (delivery === DELIVERY_CDEK && shipment?.point_address)
+    return (
+      <li>
+        <span className="text-muted">{shipment.mode === 'postamat' ? 'Постамат СДЭК:' : 'Пункт выдачи СДЭК:'}</span>
+        {" "}{shipment.point_address}
+      </li>
+    )
+
+  // staff often write the city in the address as well
+  const city = order.address.toLowerCase().includes(order.city.toLowerCase()) ? '' : order.city
+  const address = [order.postcode, city, order.address].filter(Boolean).join(', ')
+  if (delivery in TO_ADDRESS && address !== '')
+    return <li><span className="text-muted">{TO_ADDRESS[delivery]}</span> {address}</li>
+  return <li><span className="text-muted">Способ доставки:</span> {order.delivery_text}</li>
+}
+
+// delivery_info without the line that only names what Destination shows of CDEK, as the backend writes it
+// (integrations/cdek/places.py in django-shop); staff's own lines stay
+function deliveryInfo({ delivery_info, shipment }: Order) {
+  if (!shipment)
+    return delivery_info
+  const { point_address, city } = shipment
+  return delivery_info.split('\n')
+    .filter(line => point_address ? !line.includes(point_address) : line.trim() !== `СДЭК до двери, ${city}`)
+    .join('\n').trim()
+}
 
 // An order in these is still to be collected: its page tells when it can be paid
 const BEFORE_COLLECTION = [STATUS_NEW, STATUS_ACCEPTED, STATUS_WAITING, STATUS_RESERVED, STATUS_COLLECTING, STATUS_FROZEN]
@@ -105,6 +175,8 @@ export default function OrderDetails({ id }: { id: number }) {
         </section>
       </div>
     )
+
+  const info = deliveryInfo(order)
 
   return (
     <>
@@ -166,67 +238,18 @@ export default function OrderDetails({ id }: { id: number }) {
                   {" "}{order.delivery_price}<small>&nbsp;руб</small>
                 </li>
               )}
-              {order.delivery === DELIVERY_UNKNOWN && (
-                <li>Способ доставки уточняется</li>
+              <Destination order={order} />
+              {order.delivery === DELIVERY_YANDEX && order.status === STATUS_DELIVERED_STORE && (
+                <li>Заказ передан в службу доставки</li>
               )}
-              {order.delivery === DELIVERY_SELF && (
+              {order.delivery_tracking_number && !UNTRACKED.includes(order.delivery) && (
                 <li>
-                  <span className="text-muted">Магазин самовывоза:</span>
-                  {" "}
-                  {order.store ? (
-                    <>
-                      <a className="text-heading" href={`/stores/${order.store.id}/`}><u>{order.store.city.name}, {order.store.address}</u></a>
-                      {order.store.hours && (
-                        <> (часы работы: {order.store.hours})</>
-                      )}
-                    </>
-                  ) : (
-                    <>уточняется</>
-                  )}
+                  <span className="text-muted">Трек-код:</span>
+                  {" "}{order.delivery_tracking_number}
                 </li>
               )}
-              {order.delivery === DELIVERY_YANDEX && (
-                <>
-                  <li>
-                    <span className="text-muted">Доставка службой доставки по адресу:</span>
-                    {" "}{order.address}
-                  </li>
-                  {order.status === STATUS_DELIVERED_STORE && (
-                    <li>Заказ передан в службу доставки</li>
-                  )}
-                </>
-              )}
-              {(order.delivery === DELIVERY_COURIER || order.delivery === DELIVERY_CONSULTANT) && (
-                <li>
-                  <span className="text-muted">Доставка курьером по адресу:</span>
-                  {" "}{order.address}
-                </li>
-              )}
-              {(order.delivery === DELIVERY_TRANSPORT || order.delivery === DELIVERY_CDEK || order.delivery === DELIVERY_PICKPOINT) && (
-                <>
-                  {/* the CDEK point or parcel locker the buyer chose at checkout */}
-                  {order.delivery === DELIVERY_CDEK && order.shipment?.point_address ? (
-                    <li>
-                      <span className="text-muted">{order.shipment.mode === 'postamat' ? 'Постамат СДЭК:' : 'Пункт выдачи СДЭК:'}</span>
-                      {" "}{order.shipment.point_address}
-                    </li>
-                  ) : (
-                    <li>
-                      <span className="text-muted">Доставка транспортной компанией по адресу:</span>
-                      {" "}{[order.postcode, order.city, order.address].filter(Boolean).join(', ')}
-                    </li>
-                  )}
-                  {order.delivery_tracking_number && (
-                    <li>
-                      <span className="text-muted">Трек-код:</span>
-                      {" "}{order.delivery_tracking_number}
-                    </li>
-                  )}
-                </>
-              )}
-              {/* unless it only names the CDEK point shown above, as the checkout writes it */}
-              {order.delivery_info && !(order.shipment?.point_address && order.delivery_info.includes(order.shipment.point_address)) && (
-                <li className="whitespace-pre-line">{order.delivery_info}</li>
+              {info && (
+                <li className="whitespace-pre-line">{info}</li>
               )}
               {order.delivery_dispatch_date && (
                 <li>
