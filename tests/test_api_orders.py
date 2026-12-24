@@ -146,10 +146,11 @@ class ListTests(Base):
 
 class RetrieveTests(Base):
     def test_own_order(self):
-        order = self.order(delivery_price=500, payment=Order.PAYMENT_CARD)
+        order = self.order(delivery=Order.DELIVERY_POST, delivery_price=500, payment=Order.PAYMENT_CARD)
         order.items.create(product=self.machine, product_price=20000, quantity=2)
         data = self.client.get(f'/api/v0/orders/{order.id}/').json()
         self.assertEqual((data['total'], data['status_text'], data['payment_text']), (40500, 'новый заказ', 'банковская карта'))
+        self.assertEqual((data['delivery'], data['delivery_text']), (Order.DELIVERY_POST, 'почта России'))
         self.assertEqual([(item['product']['id'], item['quantity'], item['price']) for item in data['items']], [(1, 2, 40000)])
 
     def test_stock_of_a_set_holding_several_of_a_part(self):

@@ -104,6 +104,8 @@ class Order(models.Model):
         (DELIVERY_TRANSIT, 'транзит'),
         (DELIVERY_EXPRESS, 'экспресс'),
     )
+    # Services that are no more: the orders that went by them keep them, and staff choose them for no other order
+    DELIVERY_GONE = (DELIVERY_PICKPOINT, DELIVERY_YANDEX)
     STATUS_NEW = 0x0
     STATUS_ACCEPTED = 0x00000001
     STATUS_WAITING = 0x00000002

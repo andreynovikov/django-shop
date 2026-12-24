@@ -541,6 +541,10 @@ class OrderAdminForm(ChangedFieldsFormMixin, forms.ModelForm):
             # The number links the order to the integration's own: changing it by accident would break the link
             locked = bool(instance and instance.integration and instance.integration.uses_api)
             self.fields['integration_number'].widget = LockedTextInputWidget(locked=locked)
+        if 'delivery' in self.fields:
+            field = self.fields['delivery']
+            field.choices = [(value, title) for value, title in field.choices
+                             if value not in Order.DELIVERY_GONE or value == self.instance.delivery]
 
     def clean_store(self):
         store = self.cleaned_data.get('store', None)
