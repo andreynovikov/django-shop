@@ -216,6 +216,11 @@ class Order(models.Model):
     address = models.CharField('адрес', max_length=255, blank=True)
     phone = models.CharField('телефон', max_length=30, blank=True)
     phone_aux = models.CharField('доп.телефон', max_length=30, blank=True)
+    # Who takes the parcel from CDEK when it isn't the buyer (integrations/cdek/registration.py). The database's default
+    # lets the code before the migration, which doesn't know the columns, place orders while a deploy runs.
+    recipient_name = models.CharField('имя получателя', max_length=100, blank=True, default='', db_default='')
+    recipient_phone = models.CharField('телефон получателя', max_length=30, blank=True, default='', db_default='',
+                                       help_text='если заказ получает не покупатель: СДЭК оформит отправление на эти имя и телефон')
     email = models.EmailField('эл.почта', blank=True)
     is_firm = models.BooleanField('юр.лицо', default=False)
     firm_name = models.CharField('название организации', max_length=255, blank=True)
@@ -239,7 +244,7 @@ class Order(models.Model):
     # status for the signals, what decides whether a collected order can be paid online (shop/signals.py), and what
     # attaches it to a CDEK order or lets it be registered with CDEK (integrations/cdek/signals.py)
     tracker = FieldTracker(fields=['status', 'payment', 'paid', 'seller_id', 'delivery_price', 'delivery', 'delivery_tracking_number',
-                                   'name', 'phone', 'address'])
+                                   'name', 'phone', 'recipient_name', 'recipient_phone', 'address'])
 
     @property
     def in_checkout(self):

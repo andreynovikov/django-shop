@@ -48,6 +48,15 @@ def ready(order):
     return order.paid or order.payment == Order.PAYMENT_COD
 
 
+def recipient(order):
+    """
+    (name, phones) of who takes the parcel: the recipient that staff gave, or the buyer for what they didn't give. A
+    recipient's phone goes alone, as CDEK writes to the phones it has.
+    """
+    phones = [order.recipient_phone] if order.recipient_phone else [order.phone, order.phone_aux]
+    return order.recipient_name.strip() or order.name.strip(), [phone for phone in dict.fromkeys(phones) if RUSSIAN_PHONE.fullmatch(phone)]
+
+
 def price_problem(order, shipment):
     """ Why the order's delivery price is wrong for its payment, chosen since the quote, or None """
     right = suggested_price(order, shipment)
@@ -69,9 +78,9 @@ def problems(order, shipment):
     found = []
     if order.status in CLOSED_STATUSES:
         found.append('заказ завершён или отменён')
-    if not order.name.strip():
+    if not recipient(order)[0]:
         found.append('не указано имя получателя')
-    if not RUSSIAN_PHONE.fullmatch(order.phone):
+    if not RUSSIAN_PHONE.fullmatch(order.recipient_phone or order.phone):
         found.append('не указан телефон получателя')
     if shipment.mode == Shipment.MODE_DOOR and not order.address.strip():
         found.append('не указан адрес')
@@ -104,13 +113,13 @@ def payload(order, shipment):
     """ The order as CDEK takes it, see POST /v2/orders """
     on_delivery = paid_on_delivery(order)
     rate = VAT_RATES[order.seller.vat_rate] if on_delivery else None
-    phones = [phone for phone in (order.phone, order.phone_aux) if RUSSIAN_PHONE.fullmatch(phone)]
+    name, phones = recipient(order)
     fields = {
         'type': ONLINE_STORE,
         'number': str(order.pk),
         'tariff_code': shipment.tariff_code,
         'shipment_point': shipment_point(shipment.account, order),
-        'recipient': {'name': order.name.strip()[:255], 'phones': [{'number': phone} for phone in dict.fromkeys(phones)]},
+        'recipient': {'name': name[:255], 'phones': [{'number': phone} for phone in phones]},
         'packages': cdek_packages(order, lambda price: collected(price if on_delivery else Decimal(0), rate)),
     }
     if shipment.mode == Shipment.MODE_DOOR:

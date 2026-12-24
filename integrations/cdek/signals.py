@@ -8,7 +8,8 @@ from .tasks import attach_shipment, ensure_webhooks, register_collected
 
 # What the order's page may mend of the reasons that keep an order from being registered (registration.problems());
 # its boxes and the popup of its shipment have the order looked at again themselves
-REGISTERED_BY = ('status', 'paid', 'payment', 'delivery', 'delivery_price', 'delivery_tracking_number', 'seller_id', 'name', 'phone', 'address')
+REGISTERED_BY = ('status', 'paid', 'payment', 'delivery', 'delivery_price', 'delivery_tracking_number', 'seller_id',
+                 'name', 'phone', 'recipient_name', 'recipient_phone', 'address')
 
 
 @receiver(post_save, sender=Order, dispatch_uid='cdek_order_saved_receiver')

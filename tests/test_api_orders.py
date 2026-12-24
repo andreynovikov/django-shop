@@ -227,7 +227,7 @@ class ReadAllTests(Base):
         item = data['items'][0]
         self.assertEqual((item['product'], item['quantity'], item['pct_discount'], item['discount'], item['price']),
                          (self.machine.id, 2, 10, 2000, 36000))
-        for private in ('basket_checkout_key', 'owner', 'lock_token', 'locked_until'):
+        for private in ('basket_checkout_key', 'owner', 'lock_token', 'locked_until', 'recipient_name', 'recipient_phone'):
             self.assertNotIn(private, data)
 
     def test_filters(self):
