@@ -6,8 +6,15 @@ import { widgetProductMetaClass, widgetProductTitleClass, widgetTitleClass } fro
 import { productImageAlt } from '@/lib/product-image'
 import { Order } from '@/lib/types'
 
-// The order beside each checkout step: its items and total, without a promo code
-export function OrderSummary({ order }: { order: Order }) {
+import { CheckoutStep } from './order'
+import { pricedDelivery, priceText } from './price'
+
+// The order beside each checkout step: its items and total, without a promo code. Beside the choice of the delivery the
+// total is of the goods alone, as the price of the delivery changes with the choice.
+export function OrderSummary({ step, order }: { step: CheckoutStep, order: Order }) {
+  const choosing = step === 'shipping'
+  const priced = !choosing && pricedDelivery(order) !== null
+
   return (
     <aside className="pt-6 lg:pt-0 xl:ps-8">
       <div className="rounded-lg bg-white p-6 shadow-lg lg:ms-auto">
@@ -37,16 +44,20 @@ export function OrderSummary({ order }: { order: Order }) {
               </div>
             ))}
           </div>
-          {order.delivery_price > 0 && (
+          {(priced || (!choosing && order.delivery_price > 0)) && (
             <div className="flex justify-between text-sm">
               <span>Доставка:</span>
-              <span>{order.delivery_price.toLocaleString('ru')}<small>&nbsp;руб</small></span>
+              <span>{priceText(order.delivery_price)}</span>
             </div>
           )}
           <h3 className="my-6 text-center text-h3 font-normal">
-            {order.total.toLocaleString('ru')}<small>&nbsp;руб</small>
+            {(choosing ? order.total - order.delivery_price : order.total).toLocaleString('ru')}<small>&nbsp;руб</small>
           </h3>
-          <p className="mb-0 text-center text-xs text-muted">Стоимость доставки сообщит менеджер</p>
+          {!priced && (
+            <p className="mb-0 text-center text-xs text-muted">
+              {choosing || step === 'details' ? 'Без учёта доставки' : 'Стоимость доставки сообщит менеджер'}
+            </p>
+          )}
         </div>
       </div>
     </aside>
