@@ -23,5 +23,9 @@ when the manager asks, or by itself once the order is collected and paid (regist
 and may be cancelled until CDEK takes the parcel in. printing.py gives the waybills and the labels. Staff may still
 create the CDEK order in CDEK's own account: attaching its number fills the draft in place.
 
+An order paid on delivery is paid once CDEK pays the money out to the seller: payouts.py reads CDEK's registries of the
+payouts, which mark the orders paid, or alert the managers when the customer paid another sum than the order costs, and
+the receipts that CDEK gave the customers.
+
 client.py sends the requests.
 """

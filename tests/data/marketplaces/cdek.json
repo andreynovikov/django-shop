@@ -521,6 +521,71 @@
           }
         }
       },
+      "CheckInfoDto": {
+        "properties": {
+          "cdek_number": {
+            "format": "int64"
+          },
+          "date": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:?\\d{2})$"
+          },
+          "document_number": {
+            "maxLength": 255
+          },
+          "fiscal_sign": {
+            "format": "int64"
+          },
+          "fiscal_storage_number": {
+            "maxLength": 255
+          },
+          "order_uuid": {
+            "format": "uuid"
+          },
+          "payment_info": {
+            "items": {
+              "$ref": "#/components/schemas/PaymentInfoDto"
+            }
+          },
+          "shift_no": {
+            "format": "int64"
+          },
+          "type": {
+            "enum": [
+              "CASH_RECEIPT_IN",
+              "CASH_RECEIPT_REFUND"
+            ]
+          }
+        },
+        "required": [
+          "cdek_number",
+          "date",
+          "document_number",
+          "fiscal_sign",
+          "fiscal_storage_number",
+          "order_uuid",
+          "payment_info",
+          "type"
+        ]
+      },
+      "CheckResponseDto": {
+        "properties": {
+          "check_info": {
+            "items": {
+              "$ref": "#/components/schemas/CheckInfoDto"
+            }
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/ErrorDto2"
+            }
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/WarningDto"
+            }
+          }
+        }
+      },
       "DeliveryCostThresholdDto": {
         "properties": {
           "sum": {
@@ -1373,6 +1438,24 @@
           "weight"
         ]
       },
+      "PaymentInfoDto": {
+        "properties": {
+          "sum": {
+            "format": "float"
+          },
+          "type": {
+            "enum": [
+              "CASH",
+              "CARD"
+            ],
+            "maxLength": 4
+          }
+        },
+        "required": [
+          "sum",
+          "type"
+        ]
+      },
       "PhoneDto": {
         "properties": {
           "additional": {
@@ -1507,6 +1590,77 @@
         },
         "required": [
           "name"
+        ]
+      },
+      "RegistriesResponseDto": {
+        "properties": {
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/ErrorDto2"
+            }
+          },
+          "registries": {
+            "items": {
+              "$ref": "#/components/schemas/RegistryDto"
+            }
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/WarningDto"
+            }
+          }
+        }
+      },
+      "RegistryDto": {
+        "properties": {
+          "date_created": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:?\\d{2})$"
+          },
+          "orders": {
+            "items": {
+              "$ref": "#/components/schemas/RegistryOrderDto"
+            }
+          },
+          "payment_date": {
+            "format": "date"
+          },
+          "payment_order_number": {},
+          "registry_number": {
+            "format": "int64"
+          },
+          "sum": {
+            "format": "float"
+          }
+        },
+        "required": [
+          "orders",
+          "registry_number",
+          "sum"
+        ]
+      },
+      "RegistryOrderDto": {
+        "properties": {
+          "agent_commission_sum": {
+            "format": "float"
+          },
+          "basis_type": {},
+          "cdek_number": {},
+          "payment_sum": {
+            "format": "float"
+          },
+          "total_sum_without_agent": {
+            "format": "float"
+          },
+          "transfer_sum": {
+            "format": "float"
+          }
+        },
+        "required": [
+          "agent_commission_sum",
+          "cdek_number",
+          "payment_sum",
+          "total_sum_without_agent",
+          "transfer_sum"
         ]
       },
       "RelatedEntityDto": {
@@ -2604,6 +2758,65 @@
         ],
         "tags": [
           "calculator"
+        ]
+      }
+    },
+    "/v2/check": {
+      "get": {
+        "operationId": "get_6",
+        "parameters": [
+          {
+            "explode": true,
+            "in": "query",
+            "name": "order_uuid",
+            "required": false,
+            "schema": {},
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "cdek_number",
+            "required": false,
+            "schema": {},
+            "style": "form"
+          },
+          {
+            "explode": true,
+            "in": "query",
+            "name": "date",
+            "required": false,
+            "schema": {},
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimplifiedResponseDto1"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "receipt"
         ]
       }
     },
@@ -3741,6 +3954,51 @@
         ],
         "tags": [
           "print"
+        ]
+      }
+    },
+    "/v2/registries": {
+      "get": {
+        "operationId": "get_4",
+        "parameters": [
+          {
+            "explode": true,
+            "in": "query",
+            "name": "date",
+            "required": true,
+            "schema": {
+              "format": "date"
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistriesResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimplifiedResponseDto1"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "registries"
         ]
       }
     },

@@ -5,7 +5,7 @@ from django.db.models import Q
 
 from . import Contractor
 
-__all__ = ['CdekAccount', 'Shipment']
+__all__ = ['CdekAccount', 'CdekPayout', 'Shipment']
 
 
 def webhook_token():
@@ -147,3 +147,33 @@ class Shipment(models.Model):
         if any(getattr(self, field) != value for field, value in destination.items()):
             for field, value in {**destination, **self.UNQUOTED}.items():
                 setattr(self, field, value)
+
+
+class CdekPayout(models.Model):
+    """
+    The cash on delivery that CDEK collected for one of its orders and paid out to the seller: a line of a registry of
+    the seller's account, which integrations/cdek/payouts.py reads. It pays the order that has the CDEK number, once:
+    applied is when the order took it. A payout whose number no order has waits for staff to correct the number.
+    """
+    account = models.ForeignKey(CdekAccount, verbose_name='аккаунт', related_name='payouts', on_delete=models.PROTECT)
+    order = models.ForeignKey('shop.Order', verbose_name='заказ', related_name='cdek_payouts', null=True, blank=True, on_delete=models.SET_NULL)
+    cdek_number = models.CharField('номер СДЭК', max_length=30, db_index=True)
+    registry_number = models.BigIntegerField('реестр')
+    payment_date = models.DateField('дата выплаты', db_index=True)
+    payment_order_number = models.CharField('платёжное поручение', max_length=50, blank=True)
+    # What the customer paid, and what CDEK pays the seller of it, after its fees
+    payment_sum = models.DecimalField('получено с покупателя', max_digits=10, decimal_places=2)
+    transfer_sum = models.DecimalField('к выплате', max_digits=10, decimal_places=2)
+    applied = models.DateTimeField('учтена в заказе', null=True, blank=True)
+    created = models.DateTimeField('загружена', auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'выплата СДЭК'
+        verbose_name_plural = 'выплаты СДЭК'
+        ordering = ['-payment_date', '-id']
+        constraints = [
+            models.UniqueConstraint(fields=['account', 'registry_number', 'cdek_number'], name='shop_cdekpayout_once'),
+        ]
+
+    def __str__(self):
+        return f'{self.cdek_number}, реестр {self.registry_number}'

@@ -1,6 +1,7 @@
 from .act import ActAdmin  # NOQA
 from .advert import AdvertAdmin  # NOQA
 from .category import CategoryAdmin  # NOQA
+from .cdek_payout import CdekPayoutAdmin  # NOQA
 from .contractor import ContractorAdmin, PosTerminalAdmin  # NOQA
 from .country import CountryAdmin, RegionAdmin, CityAdmin  # NOQA
 from .courier import CourierAdmin  # NOQA
