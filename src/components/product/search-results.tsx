@@ -12,7 +12,7 @@ import { LoadError } from '@/components/load-error'
 import { PageLoading } from '@/components/loading'
 
 import { productKeys, loadProducts } from '@/lib/queries'
-import { baseFilters } from '@/lib/catalog'
+import { searchFilters } from '@/lib/catalog'
 import { useCatalog } from '@/lib/catalog/hooks'
 import rupluralize from '@/lib/rupluralize'
 
@@ -53,8 +53,7 @@ export default function SearchResults() {
   // the cart's link back to the catalog leads to these results
   useCatalog()
 
-  // only the products the site lists, as the catalog does, which the backend lets customers order
-  const filters = { ...baseFilters, text }
+  const filters = { ...searchFilters, text }
   const { data: products, error, refetch } = useQuery({
     queryKey: productKeys.list(page, pageSize, filters, ordering),
     queryFn: () => loadProducts(page, pageSize, filters, ordering),
@@ -119,8 +118,13 @@ export default function SearchResults() {
     content = <PageLoading />
   }
 
+  // what the backend made of the text: typing errors corrected, or the closest products when none is just what it says
+  const notice = products?.correction ? `Показаны результаты по запросу «${products.correction}»`
+    : products?.partial ? 'Точно таких товаров не нашлось, показаны похожие' : undefined
+
   return pageContentWrapper({
     title: searchTitle(text),
+    titleAddon: notice && <p className="mb-4" role="status">{notice}</p>,
     children: content,
   })
 }

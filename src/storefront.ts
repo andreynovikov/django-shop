@@ -8,4 +8,8 @@ export const storefront = {
   productFilters: {
     enabled: true,
   },
+  // those of the products that the search finds, `searchFilters` in lib/catalog
+  searchFilters: {
+    enabled: true,
+  },
 }

@@ -95,6 +95,17 @@ export interface ProductFilterFacet {
 
 export type ProductList = PaginatedResult<ProductInfo> & {
   filters?: Record<string, ProductFilterFacet>
+  // of a text search
+  correction?: string  // the text as it was understood, when it had typing errors
+  partial?: boolean  // no product is just what the text says, these are the closest
+}
+
+// What the search box offers for the text typed so far
+export interface ProductSuggestions {
+  correction?: string  // as in ProductList
+  partial?: boolean
+  queries: string[]  // popular ones that have the words typed
+  products: Array<Pick<ProductInfo, 'id' | 'code' | 'title' | 'cost' | 'image'>>
 }
 
 export interface ProductInfo {

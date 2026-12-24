@@ -1,4 +1,4 @@
-import { IntegrationProduct, PaginatedResult, Product, ProductInfo, ProductList, StoreInfo } from '@/lib/types'
+import { IntegrationProduct, PaginatedResult, Product, ProductInfo, ProductList, ProductSuggestions, StoreInfo } from '@/lib/types'
 import { productFormatSerializer, productSearchParamsSerializer, ProductSearchParamsType } from '@/lib/search-params'
 import { cacheTags, productListTags, tagged } from './cache-tags'
 import { apiFetch } from './fetch'
@@ -7,7 +7,6 @@ export const productKeys = {
   all: ['products'],
   fields: () => [...productKeys.all, 'fields'],
   suggestions: (text: string) => [...productKeys.all, 'suggestions', text],
-  search: (text: string, filters: ProductSearchParamsType, ordering: string) => [...productKeys.all, { text, filters, ordering }],
   images: (id: number) => [...productKeys.all, id, 'images'],
   stock: (id: number) => [...productKeys.all, id, 'stock'],
   lists: () => [...productKeys.all, 'list'],
@@ -45,17 +44,9 @@ export async function loadFeedProducts(page: number, page_size: number, filters:
   return await apiFetch<PaginatedResult<IntegrationProduct>>(productFormatSerializer(url, { for_xml: true }), tagged(...productListTags(filters)))
 }
 
-/**
- * @deprecated Use `loadProducts` instead.
- */
-export async function loadProductSuggestions(text: string) {
-  const url = 'products/' + productSearchParamsSerializer({
-    title: text,
-    page_size: 10,
-    enabled: true,
-  })
-  // with ta=1 the backend returns product titles instead of products
-  return await apiFetch<PaginatedResult<string>>(productFormatSerializer(url, { ta: 1 }))
+// Popular queries and the best products for a text whose last word may be unfinished
+export async function loadProductSuggestions(text: string, filters: ProductSearchParamsType) {
+  return await apiFetch<ProductSuggestions>('products/suggestions/' + productSearchParamsSerializer({ ...filters, text }))
 }
 
 export async function getProductImages(id: number) {

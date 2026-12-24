@@ -4,7 +4,7 @@ import { MouseEventHandler, ReactNode } from 'react'
 
 import { Autocomplete } from '@base-ui/react/autocomplete'
 
-// Base UI autocomplete parts styled as a dropdown menu
+// Base UI autocomplete parts styled as a dropdown menu, as high as its items or the window allow
 
 const itemClass = 'block w-full truncate px-4 py-1'
 
@@ -12,7 +12,7 @@ export function AutocompletePopup({ children }: { children: ReactNode }) {
   return (
     <Autocomplete.Portal>
       <Autocomplete.Positioner align="start">
-        <Autocomplete.Popup className="relative z-1000 max-h-[300px] w-(--anchor-width) min-w-40 overflow-y-auto rounded-md border border-black/15 bg-white py-2 text-left text-body [&::-webkit-scrollbar]:bg-light">
+        <Autocomplete.Popup className="relative z-1000 max-h-(--available-height) w-(--anchor-width) min-w-40 overflow-y-auto rounded-md border border-black/15 bg-white py-2 text-left text-body [&::-webkit-scrollbar]:bg-light">
           {children}
         </Autocomplete.Popup>
       </Autocomplete.Positioner>
