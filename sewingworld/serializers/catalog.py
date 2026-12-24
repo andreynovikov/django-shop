@@ -310,6 +310,8 @@ class SuggestionsSerializer(serializers.Serializer):
     # For the API schema of the suggestions, see ProductViewSet.suggestions()
     correction = serializers.CharField(required=False, help_text='The text as it was understood, when it has typing errors')
     partial = serializers.BooleanField(required=False, help_text='Set when no product is just what the text says: the closest are suggested')
+    matched = serializers.ListField(child=serializers.CharField(), required=False, help_text=(
+        'Words of the titles, in lower case, that the text means and does not begin itself, to be highlighted: its other forms and synonyms'))
     queries = serializers.ListField(child=serializers.CharField(), help_text='Popular queries that have the words typed')
     products = ProductSuggestionSerializer(many=True)
 
