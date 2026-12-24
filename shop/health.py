@@ -1,8 +1,9 @@
 """
 Health of what the shop depends on, a HealthCheck per operation, in three groups with an indicator each in the
 admin's top bar: the integrations' exchange with the marketplaces' APIs and the SMS provider ("Интеграции"); the
-system around the app, that is the check itself, Grafana, the database server's connections, the backups and the sites'
-TLS certificates ("Система"); and Celery's queues, broker and beat ("Очереди").
+system around the app, that is the check itself, Grafana, the database server's connections, the backups, the sites'
+TLS certificates and the updates of the database of cities by IP address ("Система"); and Celery's queues, broker and
+beat ("Очереди").
 
 A task wraps its exchange in monitor(integration, self.name), or monitor(None, operation) for one without an
 integration, such as sending an SMS. An exception counts a failure, with a description such as the body of the API's
@@ -198,6 +199,8 @@ OPERATIONS = {
     DB_CONNECTIONS: Operation('подключения к базе данных', group=SYSTEM_GROUP),
     BACKUP_REPOSITORY: Operation('хранилище резервных копий (restic-rest-server)', group=SYSTEM_GROUP),
     CERTIFICATES: Operation('сертификаты TLS сайтов', group=SYSTEM_GROUP),
+    # weekly: two updates missed
+    'shop.tasks.update_ip_cities': Operation('обновление базы городов по IP-адресам', timedelta(days=15), SYSTEM_GROUP),
     **{f'backup.{job}': Operation(job_label, max_age, SYSTEM_GROUP) for job, (job_label, max_age) in BACKUP_JOBS.items()},
     **{f'celery.{queue}': Operation(f'очередь {queue}', max_age, QUEUES_GROUP) for queue, max_age in QUEUES.items()},
 }

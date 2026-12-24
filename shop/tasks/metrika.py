@@ -4,7 +4,7 @@ made as staff move them through their statuses in the admin. The storefronts' pa
 themselves, with Metrika's e-commerce.
 
 A site takes part when its profile has a Metrika counter (SiteProfile.metrika_counter), the one its storefront's pages
-carry. The checkout keeps the visitor's Metrika client id with the order as order.meta['clientID'] (checkout_fields()):
+carry. The checkout keeps the visitor's Metrika client id with the order as order.meta['clientID'] (checkout_meta()):
 Metrika keeps it in its _ym_uid cookie of the storefront's domain, and the storefront's API proxy passes the browser's
 cookies on. Orders without one aren't sent: those of marketplaces, store assistants' reservations, preorders, and
 orders of visitors whose browser blocks Metrika.
@@ -56,13 +56,13 @@ class MetrikaFailure(IntegrationFailure):
     pass
 
 
-def checkout_fields(site, cookies):
-    """ The order fields of a storefront's checkout for Metrika: the visitor's client id, when the site has a counter """
+def checkout_meta(site, cookies):
+    """ What an order of a storefront's checkout keeps in its meta: the visitor's client id, when the site has a counter """
     profile = getattr(site, 'profile', None)
     client_id = cookies.get(CLIENT_ID_COOKIE, '')
     if profile is None or not profile.metrika_counter or not CLIENT_ID.fullmatch(client_id):
         return {}
-    return {'meta': {'clientID': client_id}}
+    return {'clientID': client_id}
 
 
 def counter_of(site_id):

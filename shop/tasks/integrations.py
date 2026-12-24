@@ -5,12 +5,15 @@ import io
 import json
 import logging
 import re
+import shutil
+import tempfile
 
 from datetime import datetime, timedelta
 from decimal import Decimal
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
+from zipfile import BadZipFile
 
 from django.db import Error as DatabaseError
 from django.utils import timezone
@@ -24,6 +27,7 @@ from constance import config
 from sewingworld.sms import send_sms
 from sewingworld.rupluralize import rupluralize
 
+from shop import health, ip_cities
 from shop.models import ShopUser, ShopUserManager, Currency, Order
 
 from .common import SINGLE_DATE_FORMAT, limited_retry
@@ -331,3 +335,15 @@ def delete_modulpos_order(self, order_id):
         update_order.delay(order.pk, {'status': Order.STATUS_PROBLEM}, append={'manager_comment': e.message})
         raise limited_retry(self, countdown=60 * 10, max_retries=12, exc=e)  # 10 minutes
     return order.hidden_tracking_number
+
+
+@shared_task(name='shop.tasks.update_ip_cities', bind=True, autoretry_for=(OSError, BadZipFile), default_retry_delay=6 * 60 * 60)
+def update_ip_cities(self):
+    """
+    Run weekly by beat: downloads the database of cities by IP address, see shop/ip_cities.py. Nothing about the buyers
+    goes out. After a failure the current file stays in use.
+    """
+    with health.monitor(None, self.name), tempfile.TemporaryFile() as archive:
+        with urlopen(ip_cities.URL, timeout=TIMEOUT) as response:
+            shutil.copyfileobj(response, archive)
+        ip_cities.install(archive)

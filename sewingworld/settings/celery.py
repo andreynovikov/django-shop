@@ -60,6 +60,7 @@ _TASK_QUEUES = {
         'integrations.ym.tasks.sync_integration_order',
         'shop.tasks.create_modulpos_order',
         'shop.tasks.delete_modulpos_order',
+        'shop.tasks.update_ip_cities',
         'shop.tasks.ym_upload_order',
         'shop.tasks.ym_upload_user',
     ],

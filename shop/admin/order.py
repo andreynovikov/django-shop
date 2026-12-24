@@ -28,7 +28,7 @@ from daterangefilter.filters import FutureDateRangeFilter, PastDateRangeFilter
 from more_admin_filters import ChoicesDropdownFilter, RelatedDropdownFilter
 
 from integrations.cdek.client import ships_by_cdek
-from shop import order_lock
+from shop import ip_cities, order_lock
 from shop.models import ShopUserManager, ShopUser, Supplier, Order, OrderItem, Box, PosTerminal, Integration
 from shop.tasks.user_interaction import send_message
 
@@ -278,6 +278,11 @@ class OrderAdmin(CdekOrderMixin, admin.ModelAdmin):
         else:
             return ''
 
+    @admin.display(description='город по IP')
+    def ip_city(self, obj):
+        """ A guess, on the page of an order without a city, see shop/ip_cities.py """
+        return ip_cities.hint(obj) or ''
+
     @admin.display(description='касса')
     def pos_status(self, obj):
         if obj.hidden_tracking_number:
@@ -290,7 +295,7 @@ class OrderAdmin(CdekOrderMixin, admin.ModelAdmin):
     # what the columns read of each order, the site's profile and the integration for its title, the terminals for its receipt;
     # the items for its total and the seller's terminals are prefetched
     list_select_related = ['site__profile', 'user', 'manager', 'owner', 'integration', 'courier__pos_terminal', 'seller']
-    readonly_fields = ['id', 'reserve_supplier', 'shop_name', 'credit_notice', 'total', 'delivery_barcode', 'products_price', 'created', 'checkout_completed', 'link_to_user', 'link_to_orders', 'user_bonuses', 'pos_status', 'cdek_status',
+    readonly_fields = ['id', 'reserve_supplier', 'shop_name', 'credit_notice', 'total', 'delivery_barcode', 'products_price', 'created', 'checkout_completed', 'link_to_user', 'link_to_orders', 'user_bonuses', 'pos_status', 'cdek_status', 'ip_city',
                        'delivery_size_length', 'delivery_size_width', 'delivery_size_height']  # these fields are disabled for massadmin
     list_filter = [OrderStatusListFilter, ('site', RelatedDropdownFilter), ('integration', OrderIntegrationFilter), ('created', PastDateRangeFilter),
                    ('seller', RelatedDropdownFilter), ('payment', ChoicesDropdownFilter), ('paid', BooleanDropdownFilter), OrderDeliveryListFilter,
@@ -342,8 +347,9 @@ class OrderAdmin(CdekOrderMixin, admin.ModelAdmin):
             fieldsets[0][1]['fields'][0].append('credit_notice')
             fieldsets[0][1]['fields'][1].append('courier')
             fieldsets[0][1]['fields'][5].extend(('delivery_time_from', 'delivery_time_till'))
+            city = ('city', 'ip_city', 'postcode') if obj and ip_cities.hint(obj) else ('city', 'postcode')
             fieldsets[2][1]['fields'].extend((('name', 'user', 'link_to_user', 'link_to_orders', 'user_bonuses'), ('phone', 'phone_aux', 'email'),
-                                              ('recipient_name', 'recipient_phone'), 'address', ('city', 'postcode'), 'comment', ('firm_name', 'is_firm')))
+                                              ('recipient_name', 'recipient_phone'), 'address', city, 'comment', ('firm_name', 'is_firm')))
             if obj and obj.checkout_completed:  # the buyer completed the storefront's checkout steps
                 fieldsets[2][1]['fields'].append('checkout_completed')
             if obj and obj.hidden_tracking_number:
