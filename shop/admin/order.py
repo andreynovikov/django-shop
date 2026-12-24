@@ -295,8 +295,9 @@ class OrderAdmin(CdekOrderMixin, admin.ModelAdmin):
     # what the columns read of each order, the site's profile and the integration for its title, the terminals for its receipt;
     # the items for its total and the seller's terminals are prefetched
     list_select_related = ['site__profile', 'user', 'manager', 'owner', 'integration', 'courier__pos_terminal', 'seller']
-    readonly_fields = ['id', 'reserve_supplier', 'shop_name', 'credit_notice', 'total', 'delivery_barcode', 'products_price', 'created', 'checkout_completed', 'link_to_user', 'link_to_orders', 'user_bonuses', 'pos_status', 'cdek_status', 'ip_city',
+    readonly_fields = ['id', 'shop_name', 'credit_notice', 'total', 'delivery_barcode', 'products_price', 'created', 'checkout_completed', 'link_to_user', 'link_to_orders', 'user_bonuses', 'pos_status', 'cdek_status', 'ip_city',
                        'delivery_size_length', 'delivery_size_width', 'delivery_size_height']  # these fields are disabled for massadmin
+    massadmin_exclude = ['reserve_supplier']  # which the orders edited have only while they are reserved, see get_fieldsets()
     list_filter = [OrderStatusListFilter, ('site', RelatedDropdownFilter), ('integration', OrderIntegrationFilter), ('created', PastDateRangeFilter),
                    ('seller', RelatedDropdownFilter), ('payment', ChoicesDropdownFilter), ('paid', BooleanDropdownFilter), OrderDeliveryListFilter,
                    ('delivery_dispatch_date', FutureDateRangeFilter), ('delivery_handing_date', FutureDateRangeFilter),
@@ -340,7 +341,7 @@ class OrderAdmin(CdekOrderMixin, admin.ModelAdmin):
         else:
             if staff_integration:  # in place of the site, which follows it (OrderAdminForm.clean())
                 fieldsets[0][1]['fields'][0][2] = 'integration'
-            if obj and obj.status == Order.STATUS_RESERVED:  # the supplier whose stock the reservation holds
+            if obj and obj.status == Order.STATUS_RESERVED:  # the supplier whose stock the reservation holds, which staff may change
                 fieldsets[0][1]['fields'].append(['store', 'reserve_supplier'])
             else:
                 fieldsets[0][1]['fields'].append('store')

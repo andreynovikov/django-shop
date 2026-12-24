@@ -1346,6 +1346,7 @@ class StaffIntegrationTests(Base):
 
 class ReservationTests(Base):
     """ Orders that store assistants reserve, see OrderViewSet.reserve(): they hold stock of their supplier alone """
+    open = IntegrationNumberTests.open
 
     def setUp(self):
         super().setUp()
@@ -1385,10 +1386,29 @@ class ReservationTests(Base):
             return [field for name, options in self.admin.get_fieldsets(self.request(query={}), order)
                     for row in options['fields'] for field in ([row] if isinstance(row, str) else row)]
 
-        reservation = self.reservation()
-        self.assertIn('reserve_supplier', fields(reservation))
-        self.assertIn('reserve_supplier', self.admin.get_readonly_fields(self.request(query={}), reservation))
+        self.assertIn('reserve_supplier', fields(self.reservation()))
         self.assertNotIn('reserve_supplier', fields(self.order()))
+        self.assertIn('reserve_supplier', self.admin.massadmin_exclude)  # not all the orders edited may be reserved
+
+    def test_staff_move_a_reservation_to_another_supplier(self):
+        Contractor.objects.filter(pk=self.seller.pk).update(is_seller=True)  # else the form can't show it
+        Supplier.objects.filter(pk=self.own.pk).update(count_in_stock=Supplier.COUNT_STOCK)
+        reservation = self.reservation(quantity=2)
+        self.assertEqual(Product.objects.get(pk=self.machine.pk).instock, 2)
+        *_, data = self.open(reservation)
+        self.assertEqual(data['reserve_supplier'], [str(self.shop.pk)])  # an input, also for a supplier not shown in lists
+
+        def save(**changes):
+            with mock.patch('sewingworld.notifications.publish'):
+                response = self.admin.change_view(self.request({**data, '_continue': 'yes', **changes}), str(reservation.pk))
+            self.assertEqual(response.status_code, 302, getattr(response, 'context_data', None) and response.context_data['adminform'].form.errors)
+            reservation.refresh_from_db()
+            return Product.objects.get(pk=self.machine.pk)
+
+        product = save(reserve_supplier=[str(self.own.pk)])
+        self.assertEqual((reservation.reserve_supplier, reservation.status), (self.own, Order.STATUS_RESERVED))
+        self.assertEqual((product.num, product.instock), (-1, 0))  # counted again: it holds what the site sells
+        self.assertEqual(Order.reserved_quantities([self.machine.pk]), {(self.machine.pk, self.own.pk): 2})
 
     def test_list_shows_reservations_in_work(self):
         reservation = self.reservation()
@@ -1397,7 +1417,7 @@ class ReservationTests(Base):
         self.assertEqual([order.pk for order in cl.result_list], [reservation.pk])
         self.assertIn('--c: magenta', self.admin.colored_status(reservation))
 
-    def test_clearing_a_reservation_counts_the_stock_again(self):
+    def test_moving_or_clearing_a_reservation_counts_the_stock_again(self):
         reservation = self.reservation()
 
         def num_after(**changes):
@@ -1408,7 +1428,9 @@ class ReservationTests(Base):
             return Product.objects.get(pk=self.machine.pk).num
 
         self.assertEqual(num_after(manager_comment='Перезвонить'), 5)
+        self.assertEqual(num_after(reserve_supplier=self.own), -1)  # moved to another supplier
         self.assertEqual(num_after(status=Order.STATUS_CANCELED), -1)
+        self.assertEqual(num_after(reserve_supplier=self.shop), 5)  # holds nothing any more
         self.assertEqual(num_after(status=Order.STATUS_RESERVED), -1)  # reserved again
 
     @mock.patch('shop.signals.notify_manager_telegram')

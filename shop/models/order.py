@@ -207,7 +207,8 @@ class Order(models.Model):
     wiring_date = models.DateField('дата проводки', blank=True, null=True)
     courier = models.ForeignKey(Courier, verbose_name='курьер', blank=True, null=True, on_delete=models.SET_NULL)
     store = models.ForeignKey(Store, verbose_name='магазин самовывоза', blank=True, null=True, on_delete=models.PROTECT)
-    # The supplier whose stock a reserved order holds, the store's at the time of the reservation, see OrderViewSet.reserve()
+    # The supplier whose stock a reserved order holds: the store's at the time of the reservation, see
+    # OrderViewSet.reserve(), unless staff choose another in the admin
     reserve_supplier = models.ForeignKey(Supplier, verbose_name='склад резерва', related_name='reserved_orders', blank=True, null=True,
                                          on_delete=models.PROTECT)
     # user
@@ -243,9 +244,10 @@ class Order(models.Model):
     lock_token = models.UUIDField(null=True, blank=True, editable=False)
     locked_until = models.DateTimeField(null=True, blank=True, editable=False)
 
-    # status for the signals, what decides whether a collected order can be paid online (shop/signals.py), and what
-    # attaches it to a CDEK order or lets it be registered with CDEK (integrations/cdek/signals.py)
-    tracker = FieldTracker(fields=['status', 'payment', 'paid', 'seller_id', 'delivery_price', 'delivery', 'delivery_tracking_number',
+    # status and the supplier of a reservation for the signals, what decides whether a collected order can be paid online
+    # (shop/signals.py), and what attaches it to a CDEK order or lets it be registered with CDEK
+    # (integrations/cdek/signals.py)
+    tracker = FieldTracker(fields=['status', 'reserve_supplier_id', 'payment', 'paid', 'seller_id', 'delivery_price', 'delivery', 'delivery_tracking_number',
                                    'name', 'phone', 'recipient_name', 'recipient_phone', 'address'])
 
     @property
