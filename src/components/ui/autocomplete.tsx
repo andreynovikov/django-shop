@@ -6,7 +6,7 @@ import { Autocomplete } from '@base-ui/react/autocomplete'
 
 import { menuDividerClass, menuHeaderClass, menuPopupClass } from './menu'
 
-// Base UI autocomplete parts styled as a dropdown menu
+// Base UI autocomplete parts styled as a dropdown menu, as high as its items or the window allow
 
 const itemClass = 'block w-full truncate px-5 py-1.5 text-sm'
 
@@ -14,7 +14,7 @@ export function AutocompletePopup({ children }: { children: ReactNode }) {
   return (
     <Autocomplete.Portal>
       <Autocomplete.Positioner align="start" className="z-1000">
-        <Autocomplete.Popup className={`${menuPopupClass} max-h-[300px] w-(--anchor-width) overflow-y-auto [scrollbar-width:thin]`}>
+        <Autocomplete.Popup className={`${menuPopupClass} max-h-(--available-height) w-(--anchor-width) overflow-y-auto [scrollbar-width:thin]`}>
           {children}
         </Autocomplete.Popup>
       </Autocomplete.Positioner>

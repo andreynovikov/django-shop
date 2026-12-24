@@ -119,6 +119,7 @@ test.describe('search input', () => {
       const { id, code, title, image } = product
       const answers: Record<string, ProductSuggestions> = {
         zzz: { queries: [], products: [] },
+        many: { queries: ['many 1', 'many 2', 'many 3', 'many 4', 'many 5'], products: [{ id, code, title, image, cost: 25000 }] },
         jna: { correction: 'janome', queries: [], products: [] },
         similar: { partial: true, queries: [], products: [{ id, code, title, image, cost: 25000 }] },
       }
@@ -156,6 +157,12 @@ test.describe('search input', () => {
     await expect(productOption).toContainText('25 000')
     // the typed text is highlighted in suggestions
     await expect(suggestions.getByRole('option', { name: 'janome 1143' }).getByText('jan', { exact: true })).toBeVisible()
+  })
+
+  test('products are in view below as many popular queries as there can be', async ({ page }) => {
+    const suggestions = await search(page, 'many')
+    await expect(suggestions.getByRole('option')).toHaveCount(6)
+    await expect(suggestions.getByRole('option', { name: product.title })).toBeInViewport({ ratio: 1 })
   })
 
   test('does not suggest for short text', async ({ page }) => {
