@@ -6,13 +6,15 @@ language model gave it (ProductSearchData.keywords), together with how often it 
 product, the nightly shop.tasks.update_search_index for all of them, which picks up what no save tells of: renamed
 categories and brands, orders, products changed by an import.
 
-Search finds the products that have every word of the query or a synonym of it (SearchSynonym). What the query names, such
-as 'лампа' in 'лампа для janome 550e', must be in the product's name, type, categories or given words: a description that
-mentions a lamp doesn't make the machine one. What it is for, brands and models may be anywhere. When there is no such
-product, the search goes on until something is found:
+Search finds the products that have every word of the query, in any form, or a synonym of it (SearchSynonym). What the
+query names, such as 'лампа' in 'лампа для janome 550e', must be in the product's name, type, categories or given words: a
+description that mentions a lamp doesn't make the machine one. What it is for, brands and models may be anywhere. When
+there is no such product, the search goes on until something is found:
 1. a query typed in the other keyboard layout is read in the right one ('l;fyjvt' is 'джаноме');
-2. words that no product has are corrected to the closest ones of the catalog (SearchWord), see Search.correction;
-3. the closest products do, see Search.partial: the thing that the query names, for something else; then those with a
+2. words that no product has are corrected to the closest ones of the catalog (SearchWord) or taken apart when a space is
+   missing, see Search.correction;
+3. a word that is still unknown is corrected with less certainty, when a product has it and all the others;
+4. the closest products do, see Search.partial: the thing that the query names, for something else; then those with a
    part of its name ('шнур' for 'атласный шнур'); then those that only mention the words. In each case the more words,
    the better.
 
@@ -26,7 +28,7 @@ import re
 import unicodedata
 from functools import reduce
 from itertools import combinations
-from operator import and_
+from operator import and_, or_
 
 from django.contrib.postgres.search import SearchQuery, SearchRank, TrigramSimilarity, quote_lexeme
 from django.core.cache import cache
@@ -46,6 +48,7 @@ MAX_WORDS = 8
 # Weights of ts_rank for the parts of the index: D, C, B, A
 WEIGHTS = [0.05, 0.2, 0.4, 1.0]
 NAMING = 'ABC'  # the parts that say what the product is, all but its descriptions
+OWN_NAME = 'A'
 ALL_NAMED, ONE_NAMED = 'all', 'one'  # how many of the words that name the thing must be there
 POPULARITY = 0.5  # how much a product's orders lift it, on a logarithmic scale
 TYPE_BOOST = 3.0  # of a product whose type the query names: machines before their accessories
@@ -61,6 +64,7 @@ SHORT, COMMON = 5, 20  # words up to SHORT letters are close to many, so they ar
 SIMILAR = 0.15  # trigram similarity of the words compared letter by letter
 CORRECTIONS = 3  # the closest words tried
 COMPLETIONS = 20  # words that the last one of an unfinished query may become, the most common
+MIN_PART = 3  # letters of each of two words typed without a space
 MIN_OTHER_LAYOUT = 4  # letters and digits typed in the wrong layout: fewer make some sense in either
 SHORT_NUMBER = 4  # digits of a number that finds colors and sizes as well: alone it isn't enough for a closest product
 # A word that the catalog has is right, though this storefront sells nothing by it, unless another is that many times
@@ -86,8 +90,14 @@ CYRILLIC_LOOKALIKES = 'аеорсхукмтвн'
 TO_LATIN = str.maketrans(CYRILLIC_LOOKALIKES, LATIN_LOOKALIKES)
 TO_CYRILLIC = str.maketrans(LATIN_LOOKALIKES, CYRILLIC_LOOKALIKES)
 CYRILLIC = re.compile('[а-яё]')
+# Stems of the nouns that have a vowel between the last two consonants in some forms and not in others, see other_forms()
+VOWELS = 'аеёиоуыэюя'
+VOWEL_LOST = re.compile(f'(?P<start>[а-я]+[^{VOWELS}])(?P<last>[кцнл])')
+VOWEL_FOUND = re.compile('(?P<start>[а-я]{2,})[ое](?P<last>[кцнл])')
+SOFT_NOUN = re.compile(f'ень$|[^{VOWELS}]н(?:и|я|ю|ей|ем|ям|ями|ях)$')
 LATIN = re.compile('[a-z]')
 MODEL = re.compile(r'[a-z\d]')
+NAME_AND_NUMBER = re.compile(r'([^\W\d]{4,})(\d\w*)')
 MIXED = '[a-zA-Z][а-яА-ЯёЁ]|[а-яА-ЯёЁ][a-zA-Z]'
 
 
@@ -136,6 +146,25 @@ def stems_of(words):
         return {word: tuple(stems) for word, stems in cursor.fetchall()}
 
 
+def other_forms(word, stem):
+    """
+    The stems of a noun's forms that have a vowel more or less, 'замок' for 'замки' and 'катушк' for 'катушек': the
+    stemmer only cuts endings off. Not all of them are words, which does no harm: no product has those.
+    """
+    if not (match := VOWEL_LOST.fullmatch(stem) or VOWEL_FOUND.fullmatch(stem)):
+        return []
+    start, last = match['start'], match['last']
+    if last == 'н' and not SOFT_NOUN.search(word):  # 'ремень' and 'ремни', but 'сложный' is no form of 'сложение'
+        return []
+    if match.re is VOWEL_LOST:
+        if start[-1] in 'йь':  # 'линейка', 'кольцо'
+            return [f'{start[:-1]}е{last}']
+        return [f'{start}о{last}', f'{start}е{last}']
+    if start[-1] in VOWELS:  # 'линеек'
+        return [f'{start}й{last}']
+    return [f'{start}{last}', f'{start}ь{last}']
+
+
 def phrases(text):
     """ The phrases of a synonym's field, separated by commas, as the words that a query has """
     return [' '.join(words) for words in map(split_words, text.split(',')) if words]
@@ -181,14 +210,17 @@ class Segment:
     A word of the query, or several that a synonym takes as one, with all that it may be found by. The segments up to
     the first preposition name the thing itself.
     """
-    def __init__(self, words, alternatives, names_thing):
+    def __init__(self, words, alternatives, forms, names_thing):
         self.words = words
         self.alternatives = list(dict.fromkeys(alternatives))  # tuples of stems
+        self.forms = [form for form in forms if (form,) not in self.alternatives]  # stems, see other_forms()
         # Brands and models, which have Latin letters or digits here, say which thing or what it fits, not what it is
         self.names_thing = names_thing and not any(MODEL.search(stem) for stems in self.alternatives for stem in stems)
 
-    def tsquery(self, weights=''):
-        return '({})'.format(' | '.join(' & '.join(term(stem, weights) for stem in stems) for stems in self.alternatives))
+    def tsquery(self, weights='', form_weights=''):
+        found = [' & '.join(term(stem, weights) for stem in stems) for stems in self.alternatives]
+        found += [term(form, form_weights) for form in self.forms]
+        return f"({' | '.join(found)})"
 
     @property
     def is_short_number(self):
@@ -230,9 +262,11 @@ def segments_of(words, typing=False):
             typed = tuple(stem for word in taken for stem in stems[word])
             if length == 1 or typed in synonyms and all(stems[word] for word in taken):
                 alternatives = [typed, *synonyms.get(typed, ())] if typed else []
+                forms = other_forms(taken[0], typed[0]) if length == len(typed) == 1 else []
+                alternatives += [found for form in forms for found in synonyms.get((form,), ())]
                 if taken == [last]:
                     alternatives += endings
-                segments.append(Segment(taken, alternatives, names_thing=start < named))
+                segments.append(Segment(taken, alternatives, forms, names_thing=start < named))
                 start += length
                 break
     return segments
@@ -252,20 +286,36 @@ def typing_errors(word, right):
     return last[-1]
 
 
-def closest_words(word):
-    """ The words of the catalog that a mistyped one may be, the closest first, the most common of those equally close """
+def closest_words(word, confirmed=False):
+    """
+    The words of the catalog that a mistyped one may be, the closest first, the most common of those equally close. When
+    the rest of the query is to confirm them, also those with one error that are rare or start with another letter.
+    """
     if len(word) < MIN_CORRECTED or any(char.isdigit() for char in word):
         return []
     products = SearchWord.objects.filter(word=word).values_list('products', flat=True).first() or 0
-    common = max(products * MORE_COMMON, COMMON if len(word) <= SHORT else 0)
+    common = max(products * MORE_COMMON, COMMON if len(word) <= SHORT and not confirmed else 0)
     similar = SearchWord.objects.exclude(word=word).filter(products__gte=common).annotate(similarity=TrigramSimilarity('word', word)).filter(
         similarity__gte=SIMILAR).order_by('-similarity', '-products').values_list('word', 'products')[:30]
     close = []
     for right, products in similar:
         errors = typing_errors(word, right)
-        if errors == 1 and (word[0] == right[0] or len(word) >= WRONG_START) or errors == 2 and word[0] == right[0] and len(word) >= TWO_ERRORS:
+        if errors == 1 and (word[0] == right[0] or len(word) >= WRONG_START or confirmed) \
+                or errors == 2 and word[0] == right[0] and len(word) >= TWO_ERRORS:
             close.append((errors, -products, right))
     return [right for *_, right in sorted(close)[:CORRECTIONS]]
+
+
+def taken_apart(word):
+    """ The two words of the catalog that were typed without a space, or a name and its number: 'швейнаямашина', 'janome1523' """
+    if match := NAME_AND_NUMBER.fullmatch(word):
+        name, number = match.groups()
+        names = [name] if SearchWord.objects.filter(word=name).exists() else closest_words(name)
+        return [names[0], number] if names else []
+    ways = [(word[:index], word[index:]) for index in range(MIN_PART, len(word) - MIN_PART + 1)] if word.isalpha() else []
+    known = dict(SearchWord.objects.filter(word__in={part for way in ways for part in way}).values_list('word', 'products'))
+    ways = [way for way in ways if all(part in known for part in way)]
+    return list(max(ways, key=lambda way: min(known[part] for part in way), default=()))
 
 
 class Search:
@@ -293,12 +343,14 @@ class Search:
             if self.find(segments):
                 return
             known = segments
-        words = self.correct(words, segments, known)
-        if words is not None:
+        if corrected := self.correct(words, segments, known):
+            words = corrected
             segments = segments_of(words, typing)
             if self.find(segments):
                 return
             known = self.known(segments)
+        if self.guess(words, segments, known):
+            return
         self.partial = self.find_closest(segments, known)
         if not self.partial:
             self.correction = None
@@ -338,11 +390,15 @@ class Search:
         Whether any products have all the segments of one of the ways, and all or one of those that name the thing in
         the parts that say what the product is; the search is for them then
         """
+        def anywhere(segment):
+            # Another form names a thing only in its own name: 'крючок' isn't the needles of the category 'Крючки и спицы'
+            return segment.tsquery(form_weights=OWN_NAME if named and segment.names_thing else '')
+
         def terms(segments):
-            naming = [segment.tsquery(NAMING) for segment in segments if segment.names_thing]
+            naming = [segment.tsquery(NAMING, OWN_NAME) for segment in segments if segment.names_thing]
             if named == ALL_NAMED:
-                return naming + [segment.tsquery() for segment in segments if not segment.names_thing]
-            return [segment.tsquery() for segment in segments] + ([f"({' | '.join(naming)})"] if named and naming else [])
+                return naming + [anywhere(segment) for segment in segments if not segment.names_thing]
+            return [anywhere(segment) for segment in segments] + ([f"({' | '.join(naming)})"] if named and naming else [])
 
         query = ' | '.join(' & '.join(terms(segments)) for segments in ways)
         if not query or not self.products.filter(fts_vector=ParsedQuery(query)).exists():
@@ -350,7 +406,7 @@ class Search:
         self.query = query
         # In an AND ts_rank counts pairs of different words, so it must not have the terms of the thing twice: a product
         # with one of the synonyms has no pair and ranks at zero
-        self.ranked_by = ' | '.join(' & '.join(segment.tsquery() for segment in segments) for segments in ways)
+        self.ranked_by = ' | '.join(' & '.join(map(anywhere, segments)) for segments in ways)
         self.thing = list({segment: None for segments in ways for segment in segments if segment.names_thing})
         self.general = len(ways) == 1 and list(ways[0]) == self.thing and len(self.thing) == 1
         return True
@@ -388,12 +444,30 @@ class Search:
             for word in segment.words:
                 right = next((closest for closest in closest_words(word) if any(map(self.is_known, segments_of([closest])))), None)
                 if right is not None:
-                    corrections[word] = right
+                    corrections[word] = [right]
+                elif parts := taken_apart(word):
+                    corrections[word] = parts
         if not corrections:
             return None
-        words = [corrections.get(word, word) for word in words]
+        words = [right for word in words for right in corrections.get(word, [word])]
         self.correction = ' '.join(words)
         return words
+
+    def guess(self, words, segments, known):
+        """
+        Whether products have all the words when the only unknown one is corrected with less certainty: they confirm it,
+        as Heavy Duty does for 'heavu duty', where 'heavu' alone could be anything
+        """
+        unknown = [segment for segment in segments if segment not in known]
+        if len(unknown) != 1 or not known or len(unknown[0].alternatives) > 1:
+            return False
+        mistyped, = unknown[0].words
+        for right in closest_words(mistyped, confirmed=True):
+            guessed = [right if word == mistyped else word for word in words]
+            if self.find(segments_of(guessed, self.typing)):
+                self.correction = ' '.join(guessed)
+                return True
+        return False
 
     def apply(self, queryset):
         """ The products of the queryset that are found, the best matches first, with their rank """
@@ -420,11 +494,16 @@ class Search:
 
     def is_the_thing(self):
         """ Whether a product's type says no more than the query, or all that it names: 'нитки' for 'нитки швейные' """
-        stems = [segment.stems for segment in self.thing]
-        condition = Q(search_data__type_words__len__gt=0, search_data__type_words__contained_by=sorted({stem for some in stems for stem in some}))
-        if stems:
-            condition |= reduce(and_, (Q(search_data__type_words__overlap=some) for some in stems))
+        stems = {stem for segment in self.thing for stem in [*segment.stems, *segment.forms]}
+        condition = Q(search_data__type_words__len__gt=0, search_data__type_words__contained_by=sorted(stems))
+        if self.thing:
+            condition |= reduce(and_, map(self.names_type, self.thing))
         return condition
+
+    @staticmethod
+    def names_type(segment):
+        """ Whether the segment is in a product's type. Its other forms are only as the first word: 'набор ниток' is no 'нитки'. """
+        return reduce(or_, (Q(type_prefix__istartswith=form) for form in segment.forms), Q(search_data__type_words__overlap=segment.stems))
 
 
 # The index of the products. A: what names the product; B: its type and what its title says after a preposition; C: the

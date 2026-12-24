@@ -65,6 +65,19 @@ class WordsTests(SimpleTestCase):
             with self.subTest(word):
                 self.assertEqual(search.typing_errors(word, right), errors)
 
+    def test_nouns_that_lose_a_vowel(self):
+        for word, stem, form in (
+            ('замки', 'замк', 'замок'), ('замок', 'замок', 'замк'), ('катушек', 'катушек', 'катушк'), ('петли', 'петл', 'петел'), ('чехлы', 'чехл', 'чехол'),
+            ('линейка', 'линейк', 'линеек'), ('линеек', 'линеек', 'линейк'), ('кольцо', 'кольц', 'колец'), ('колец', 'колец', 'кольц'),
+            ('ремни', 'ремн', 'ремен'), ('ремень', 'ремен', 'ремн'),
+        ):
+            with self.subTest(word):
+                self.assertIn(form, search.other_forms(word, stem))
+        # no form of 'сложный' and 'сложение' is one of the other, and the rest have no such vowel
+        for word, stem in (('сложных', 'сложн'), ('сложение', 'сложен'), ('игл', 'игла'), ('мел', 'мел'), ('sk840', 'sk840'), ('lock', 'lock')):
+            with self.subTest(word):
+                self.assertEqual(search.other_forms(word, stem), [])
+
     def test_long_query_is_cut(self):
         self.assertLessEqual(len(search.normalize('нитки ' * 1000)), search.MAX_LENGTH)
 
@@ -183,6 +196,54 @@ class SearchTests(Base):
                 self.assertEqual(data['correction'], correction)
                 self.assertIn(first, [product['id'] for product in data['results']])
                 self.assertNotIn('partial', data)
+
+    def test_other_forms_of_a_noun(self):
+        """ 'замок' and 'замки': the stemmer, which only cuts endings off, takes them for two words """
+        hooks = Category.objects.create(name='Крючки и спицы', slug='hooks', parent=self.machines.parent)
+        for pk, title, fields in (
+            (10, 'Рамочный замок 15см', {'type_prefix': 'Замок для сумки'}),
+            (11, 'Набор ниток', {'type_prefix': 'Набор ниток', 'num': 5}),
+            (12, 'Нитки швейные', {'type_prefix': 'Нитки швейные', 'num': 5}),
+            (13, 'Крючок стальной', {'type_prefix': 'Крючок для вязания'}),
+            (14, 'Спицы 7мм', {'type_prefix': 'Спицы для вязания', 'categories': [hooks]}),
+            (15, 'Лапка для петли', {'type_prefix': 'Лапка для швейной машины'}),
+            (16, 'Язычок для молнии', {}),
+        ):
+            add_product(pk, title=title, enabled=True, sites=[self.site], **fields)
+        self.index()
+        SearchSynonym.objects.create(words='бегунок', meanings='язычок для молнии')
+        cache.clear()
+        for text, ids in (('замки', [10]), ('лапки для петель', [15]), ('бегунки', [16])):
+            with self.subTest(text):
+                data = self.get(text)
+                self.assertEqual([product['id'] for product in data['results']], ids)
+                self.assertNotIn('correction', data)
+                self.assertNotIn('partial', data)
+        # the type that is one is ahead of the type that only mentions it in that form
+        found = self.ids('нитки')
+        self.assertLess(found.index(12), found.index(11))
+        # needles are no hook, although they share a category with hooks
+        self.assertEqual(self.ids('крючок 7мм'), [13])
+
+    def test_words_typed_without_a_space(self):
+        for text, correction, ids in (('сумкадля машины', 'сумка для машины', [3]), ('memorycraft', 'memory craft', [2]),
+                                      ('singer4423', 'singer 4423', [1]), ('synger4423', 'singer 4423', [1])):
+            with self.subTest(text):
+                data = self.get(text)
+                self.assertEqual(data['correction'], correction)
+                self.assertEqual([product['id'] for product in data['results']], ids)
+                self.assertNotIn('partial', data)
+
+    def test_the_rest_of_the_query_confirms_a_correction(self):
+        """ One error in a short word may be any other word, unless a product has that and all the others """
+        for text, correction, ids in (('singer heavu', 'singer heavy', [1]), ('ыглы schmetz', 'иглы schmetz', [5])):
+            with self.subTest(text):
+                data = self.get(text)
+                self.assertEqual((data['correction'], [product['id'] for product in data['results']]), (correction, ids))
+                self.assertNotIn('partial', data)
+        for text in ('heavu', 'ыглы', 'janome heavu'):  # nothing confirms it: Janome has no such machine
+            with self.subTest(text):
+                self.assertNotIn('correction', self.get(text))
 
     def test_keyboard_layout(self):
         add_product(10, title='Юбка', enabled=True, sites=[self.site])
