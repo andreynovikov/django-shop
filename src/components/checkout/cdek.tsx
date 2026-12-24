@@ -13,15 +13,28 @@ import { Loading } from '@/components/loading'
 import { useDebounce } from '@/lib/debounce'
 import { FieldErrors } from '@/lib/errors'
 import { orderKeys, loadCdekCities, loadCdekPoints } from '@/lib/queries'
-import { CdekChoiceMode, CdekCity, CdekPoint, Order } from '@/lib/types'
+import { CdekChoiceMode, CdekCity, CdekPlace, CdekPoint, Order } from '@/lib/types'
 
+import { CdekPrices, CdekQuotesQuery } from './cdek-prices'
 import { checkoutPath } from './order'
 
-// Where CDEK brings the order: the city, by CDEK's code, and a pickup point, or the door
+// Where CDEK brings the order: the city, by CDEK's code, and a pickup point, or the door; and the tariff and the
+// payment that the buyer chose, for an order that CDEK's prices are shown for
 export interface CdekState {
   city: CdekCity | null
   mode: CdekChoiceMode
   point: string
+  tariff: number | null
+  payment: number | null
+}
+
+// The place of the choice, once it is whole
+export function cdekPlace({ city, mode, point }: CdekState): CdekPlace | null {
+  if (city === null)
+    return null
+  if (mode === 'door')
+    return { mode, city_code: city.code }
+  return point ? { mode, city_code: city.code, point_code: point } : null
 }
 
 // A map of the points that a storefront with maps passes to the shipping step: clicking a point chooses it
@@ -37,12 +50,14 @@ const POINTS_TO_FILTER = 6
 
 export function initialCdekState(order: Order): CdekState {
   const shipment = order.shipment
+  const unpriced = { tariff: null, payment: null }
   if (!shipment || !shipment.mode || !shipment.city_code)
-    return { city: null, mode: 'office', point: '' }
+    return { city: null, mode: 'office', point: '', ...unpriced }
   const city = { code: shipment.city_code, name: shipment.city }
   if (shipment.mode === 'postamat') // chosen when the shop offered parcel lockers
-    return { city, mode: 'office', point: '' }
-  return { city, mode: shipment.mode, point: shipment.point_code }
+    return { city, mode: 'office', point: '', ...unpriced }
+  const priced = shipment.tariff_code !== null ? { tariff: shipment.tariff_code, payment: order.payment } : unpriced
+  return { city, mode: shipment.mode, point: shipment.point_code, ...priced }
 }
 
 function Feedback({ messages }: { messages?: string[] }) {
@@ -151,10 +166,12 @@ function PointList({ order, city, value, onChange, map: Map }: {
   )
 }
 
-// CDEK's part of the shipping step: the city, then a pickup point or the door. No price and no time of delivery: the
-// managers agree on them.
-export function CdekChoice({ order, value, onChange, errors, map }: {
+// CDEK's part of the shipping step: the city, then a pickup point or the door, then the price and the payment. The
+// notice is of an order that only a manager can price.
+export function CdekChoice({ order, notice, quotes, value, onChange, errors, map }: {
   order: Order,
+  notice: string,
+  quotes: CdekQuotesQuery,
   value: CdekState,
   onChange: (value: CdekState) => void,
   errors: FieldErrors,
@@ -164,6 +181,7 @@ export function CdekChoice({ order, value, onChange, errors, map }: {
 
   return (
     <div className="mt-4">
+      {notice && <Alert variant="info" className="mb-4 text-sm">{notice}</Alert>}
       <div className="mb-4">
         <label className={labelClass} htmlFor="cdek-city-input">Город доставки:</label>
         {value.city !== null && !searching ? (
@@ -175,7 +193,7 @@ export function CdekChoice({ order, value, onChange, errors, map }: {
           </div>
         ) : (
           <CitySearch order={order} onChoose={(city) => {
-            onChange({ ...value, city, point: '' })
+            onChange({ ...value, city, point: '', tariff: null })
             setSearching(false)
           }} />
         )}
@@ -188,7 +206,7 @@ export function CdekChoice({ order, value, onChange, errors, map }: {
             {MODES.map(({ mode, label }) => (
               <label key={mode} className={checkClass({ inline: true })}>
                 <input type="radio" name="cdek-mode" className={checkInputClass()} value={mode}
-                  checked={value.mode === mode} onChange={() => onChange({ ...value, mode, point: '' })} />
+                  checked={value.mode === mode} onChange={() => onChange({ ...value, mode, point: '', tariff: null })} />
                 <span className={checkLabelClass}>{label}</span>
               </label>
             ))}
@@ -207,9 +225,12 @@ export function CdekChoice({ order, value, onChange, errors, map }: {
             )
           ) : (
             <PointList order={order} city={value.city} value={value.point} map={map}
-              onChange={(point) => onChange({ ...value, point })} />
+              onChange={(point) => onChange({ ...value, point, tariff: null })} />
           )}
           <Feedback messages={errors.point_code} />
+          {!notice && cdekPlace(value) !== null && (
+            <CdekPrices quotes={quotes} value={value} onChange={(price) => onChange({ ...value, ...price })} errors={errors} />
+          )}
         </>
       )}
     </div>

@@ -9,7 +9,7 @@ import { IconArrowLeft, IconCheck } from '@tabler/icons-react'
 import { buttonClass } from '@/components/ui/button'
 import { Alert } from '@/components/ui/alert'
 import { ButtonLoading } from '@/components/loading'
-import { DELIVERY_CDEK, DELIVERY_SELF, DELIVERY_UNKNOWN } from '@/components/order/status-badge'
+import { DELIVERY_CDEK, DELIVERY_SELF, DELIVERY_UNKNOWN, PAYMENT_COD } from '@/components/order/status-badge'
 
 import { fieldErrors, formErrors } from '@/lib/errors'
 import { formatPhone } from '@/lib/format'
@@ -18,6 +18,7 @@ import { Order } from '@/lib/types'
 
 import { CheckoutFrame } from './frame'
 import { CheckoutStep, checkoutPath, useCheckoutOrder } from './order'
+import { daysText, pricedDelivery, priceText } from './price'
 
 // What the completion may lack, and the step that gives it
 const MISSING: Record<string, CheckoutStep> = { name: 'details', city: 'details', address: 'details', delivery: 'shipping' }
@@ -77,6 +78,7 @@ function ReviewBody({ order }: { order: Order }) {
     meta: { inlineError: true },
   })
   const errors = fieldErrors(mutation.error)
+  const priced = pricedDelivery(order)
 
   return (
     <>
@@ -91,7 +93,20 @@ function ReviewBody({ order }: { order: Order }) {
       <div className={blockClass}>
         <h2 className={blockTitleClass}>Доставка<ChangeLink order={order} step="shipping" /></h2>
         <Delivery order={order} />
+        {priced && <p className="mt-1 mb-0">Стоимость и срок: {priceText(priced.price)}, {daysText(priced)}</p>}
       </div>
+      {priced && (
+        <div className={blockClass}>
+          <h2 className={blockTitleClass}>Оплата<ChangeLink order={order} step="shipping" /></h2>
+          <p className="mb-0">
+            {order.payment === PAYMENT_COD ? (
+              'При получении'
+            ) : (
+              'Банковской картой на сайте, когда менеджер подтвердит заказ: мы сообщим Вам об этом'
+            )}
+          </p>
+        </div>
+      )}
       {order.comment && (
         <div className={blockClass}>
           <h2 className={blockTitleClass}>Комментарий<ChangeLink order={order} step="details" /></h2>
@@ -99,7 +114,11 @@ function ReviewBody({ order }: { order: Order }) {
         </div>
       )}
       <p className="mb-4 text-sm text-muted">
-        Стоимость доставки, способ оплаты и время доставки согласует менеджер, он свяжется с Вами после оформления.
+        {priced ? (
+          'Менеджер проверит заказ и свяжется с Вами, если понадобится что-то уточнить.'
+        ) : (
+          'Стоимость доставки, способ оплаты и время доставки согласует менеджер, он свяжется с Вами после оформления.'
+        )}
       </p>
       {Object.entries(MISSING).flatMap(([field, step]) => (errors[field] ?? []).map((message, index) => (
         <Alert variant="danger" className="mb-4 text-sm" key={`${field}-${index}`}>

@@ -18,11 +18,12 @@ import { fieldErrors, formErrors } from '@/lib/errors'
 import { orderKeys, chooseDelivery, loadDeliveryOptions } from '@/lib/queries'
 import { DeliveryChoice, DeliveryOption, Order, StoreInfo } from '@/lib/types'
 
-import { CdekChoice, CdekPointsMap, CdekState, initialCdekState } from './cdek'
+import { CdekChoice, cdekPlace, CdekPointsMap, CdekState, initialCdekState } from './cdek'
+import { chosenPrice, useCdekQuotes } from './cdek-prices'
 import { CheckoutFrame } from './frame'
 import { checkoutPath, useCheckoutOrder } from './order'
 
-const CHOICE_FIELDS = ['delivery', 'store', 'mode', 'city_code', 'point_code']
+const CHOICE_FIELDS = ['delivery', 'store', 'mode', 'city_code', 'point_code', 'tariff_code', 'payment']
 
 // The store to pick the order up at, by its city
 function StoreChoice({ stores, value, onChange, errors }: {
@@ -74,6 +75,8 @@ function ShippingForm({ order, options, map }: { order: Order, options: Delivery
   const [delivery, setDelivery] = useState(options.some(option => option.delivery === order.delivery) ? order.delivery : undefined)
   const [store, setStore] = useState(order.store?.id)
   const [cdek, setCdek] = useState<CdekState>(() => initialCdekState(order))
+  const notice = options.find(option => option.cdek)?.notice ?? ''
+  const quotes = useCdekQuotes(order, delivery === DELIVERY_CDEK && !notice ? cdekPlace(cdek) : null)
 
   const mutation = useMutation({
     mutationFn: (choice: DeliveryChoice) => chooseDelivery(order.id, choice),
@@ -99,6 +102,12 @@ function ShippingForm({ order, options, map }: { order: Order, options: Delivery
         choice.city_code = cdek.city.code
       if (cdek.mode !== 'door' && cdek.point)
         choice.point_code = cdek.point
+      // without a price the managers agree on it; a payment not chosen yet gets the backend's message
+      const price = chosenPrice(quotes.data?.tariffs, cdek)
+      if (price !== null) {
+        choice.tariff_code = price.tariff.tariff_code
+        choice.payment = price.payment
+      }
     }
     mutation.mutate(choice)
   }
@@ -122,7 +131,7 @@ function ShippingForm({ order, options, map }: { order: Order, options: Delivery
                 <StoreChoice stores={option.stores ?? []} value={store} onChange={setStore} errors={errors.store} />
               )}
               {checked && option.cdek && (
-                <CdekChoice order={order} value={cdek} onChange={setCdek} errors={errors} map={map} />
+                <CdekChoice order={order} notice={notice} quotes={quotes} value={cdek} onChange={setCdek} errors={errors} map={map} />
               )}
             </div>
           )
@@ -136,7 +145,7 @@ function ShippingForm({ order, options, map }: { order: Order, options: Delivery
         <Link className={buttonClass({ variant: 'outline-primary', size: 'lg' })} href={checkoutPath('details', order.id)}>
           <IconArrowLeft size={18} stroke={1.5} className="me-2 size-[1.125rem] self-center" />Назад
         </Link>
-        <button type="submit" className={buttonClass({ size: 'lg' })} disabled={delivery === undefined || mutation.isPending}>
+        <button type="submit" className={buttonClass({ size: 'lg' })} disabled={delivery === undefined || quotes.isLoading || mutation.isPending}>
           Проверить заказ<IconArrowRight size={18} stroke={1.5} className="ms-2 size-[1.125rem] self-center" />
           {mutation.isPending && <ButtonLoading />}
         </button>
@@ -167,8 +176,8 @@ function ShippingOptions({ order, map }: { order: Order, map?: CdekPointsMap }) 
   return <Loading className="my-4 py-4 text-center" />
 }
 
-// The second step: the way of delivery among the site's, without prices, with the store of pickup or where CDEK brings
-// the order. A storefront with maps passes one for CDEK's points.
+// The second step: the way of delivery among the site's, with the store of pickup, or where CDEK brings the order, what
+// that costs and how the order is paid; the managers agree on the prices of the other ways. A storefront with maps passes one for CDEK's points.
 export function CheckoutShipping({ map }: { map?: CdekPointsMap }) {
   const { order, error, refetch } = useCheckoutOrder('shipping')
 
