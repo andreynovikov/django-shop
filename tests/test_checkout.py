@@ -12,10 +12,11 @@ from uuid import uuid4
 
 from django.apps import apps
 from django.contrib.admin.models import LogEntry
+from django.contrib.admin.sites import site as admin_site
 from django.contrib.sites.models import Site
 from django.core.cache import cache
 from django.db import connection, transaction
-from django.test import TestCase, TransactionTestCase
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
 from drf_spectacular.drainage import GENERATOR_STATS
@@ -33,6 +34,7 @@ from shop.tasks.user_interaction import notify_user_order_new_mail, notify_user_
 from .clients import StorefrontClient, add_storefront_key, signed_in
 from .fixtures import add_city, mock_constance
 from .marketplace_api import OpenAPIMock, load_spec, validate_json
+from .test_product_admin import AdminPageTests
 
 SPEC = load_spec('marketplaces/cdek.json')
 KEYS = {'grant_type': 'client_credentials', 'client_id': 'client-id', 'client_secret': 'client-secret'}
@@ -650,3 +652,40 @@ class SeededOptionsTests(TestCase):
             order.refresh_from_db()
             self.assertEqual(order.checkout_completed, completed)
         self.assertFalse(placed.in_checkout)
+
+
+@override_settings(ROOT_URLCONF='tests.test_order_admin')  # the admin's URLs
+class OptionsOfSiteAdminTests(AdminPageTests):
+    """ The options on the site's page of the admin, which staff drag into the order of the checkout """
+
+    def setUp(self):
+        super().setUp()
+        add_storefront_key()  # the site's profile, which the page needs
+        self.site = Site.objects.get_current()
+        self.post, self.courier, self.pickup = (
+            DeliveryOption.objects.create(site=self.site, delivery=delivery, title=title, position=position)
+            for delivery, title, position in ((Order.DELIVERY_POST, 'Почта России', 3), (Order.DELIVERY_COURIER, 'Курьер', 2),
+                                              (Order.DELIVERY_SELF, 'Самовывоз', 1)))
+
+    def page(self, data=None):
+        return admin_site._registry[Site].change_view(self.request(data), str(self.site.pk))
+
+    def options(self):
+        return [(option.title, option.position) for option in DeliveryOption.objects.filter(site=self.site)]
+
+    def test_dragged_and_added(self):
+        page = self.page()
+        data = self.form_data(page, 'site_form')
+        self.assertContains(page, 'adminsortable2/js/adminsortable2')
+        self.assertEqual([data[f'delivery_options-{row}-id'] for row in range(3)],
+                         [[str(option.pk)] for option in (self.pickup, self.courier, self.post)])
+        # the script numbers the rows as they stand after the drag; a new row is left as the page made it
+        for row, position in enumerate((2, 3, 1)):
+            data[f'delivery_options-{row}-position'] = [str(position)]
+        new = {name.replace('__prefix__', '3'): value for name, value in data.items() if '__prefix__' in name}
+        data.update(new)
+        data['delivery_options-3-delivery'] = [str(Order.DELIVERY_CDEK)]
+        data['delivery_options-3-title'] = ['СДЭК']
+        data['delivery_options-TOTAL_FORMS'] = ['4']
+        self.assertEqual(self.page(data).status_code, 302)
+        self.assertEqual(self.options(), [('Почта России', 1), ('Самовывоз', 2), ('Курьер', 3), ('СДЭК', 4)])

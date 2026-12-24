@@ -201,15 +201,21 @@ def configure_admin():
     from django.contrib.sites.admin import SiteAdmin
     from django.contrib.sites.models import Site
 
+    from adminsortable2.admin import SortableAdminBase, SortableInlineAdminMixin
+
     from shop.models import DeliveryOption
 
-    class DeliveryOptionInline(admin.TabularInline):
-        """ The ways of delivery that the site's checkout offers, see sewingworld/api/checkout.py """
+    class DeliveryOptionInline(SortableInlineAdminMixin, admin.TabularInline):
+        """
+        The ways of delivery that the site's checkout offers, see sewingworld/api/checkout.py. Staff drag them into the
+        order that the checkout lists them in.
+        """
         model = DeliveryOption
-        fields = ('position', 'delivery', 'title', 'description', 'enabled')
+        fields = ('delivery', 'title', 'description', 'enabled')
+        ordering = ('position', 'pk')  # the first is the field that dragging sets; the model's own starts with the site
         extra = 0
 
-    class SWSiteAdmin(SiteAdmin):
+    class SWSiteAdmin(SortableAdminBase, SiteAdmin):
         list_display = ('domain', 'name', 'get_site_prefix', 'get_manager_phones', 'get_manager_emails')
         inlines = (SiteProfileInline, DeliveryOptionInline)
         list_select_related = ['profile']
