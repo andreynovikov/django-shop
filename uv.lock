@@ -695,6 +695,7 @@ dependencies = [
     { name = "pillow" },
     { name = "psycopg2-binary" },
     { name = "pylibmc" },
+    { name = "pysyge" },
     { name = "python-barcode" },
     { name = "pytidylib" },
     { name = "pyyaml" },
@@ -749,6 +750,7 @@ requires-dist = [
     { name = "pillow", specifier = ">=13.0.0" },
     { name = "psycopg2-binary", specifier = ">=2.9.13" },
     { name = "pylibmc", specifier = ">=1.6.3" },
+    { name = "pysyge", specifier = ">=1.2.1" },
     { name = "python-barcode", specifier = ">=0.16.1" },
     { name = "pytidylib", specifier = ">=0.3.2" },
     { name = "pyyaml", specifier = ">=6.0.4" },
@@ -1268,6 +1270,15 @@ name = "pylibmc"
 version = "1.6.3"
 source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/ad/eb/8767d00eef0d4012e63a1b76025da5dbf307888246b2b50476841416c12b/pylibmc-1.6.3.tar.gz", hash = "sha256:eefa46115537abad65fbe2e032acd1b3463d9bf9e335af4b0916df4e4d3206e0", size = 63224, upload-time = "2022-08-30T07:33:38.884Z" }
+
+[[package]]
+name = "pysyge"
+version = "1.2.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/2f/38/bb54dd298e11bdfadafce4d5cb1f82e72df91283d1ad7b7ee37759d66308/pysyge-1.2.1.tar.gz", hash = "sha256:3f35a5f92dc1136c15543076bdc1305f3314f237d5f9b780c26d788d5cb83f89", size = 23499988, upload-time = "2024-03-08T08:43:22.26Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e7/a3/dbfe36ee212574b730d8c5b3b22b012b66bcf1a46063984ac08b91b91619/pysyge-1.2.1-py3-none-any.whl", hash = "sha256:3254ad2171aaad5417ba7d71d843923a1d32671af35dc9fd973cdb41b2d50f5a", size = 8024, upload-time = "2024-03-08T08:43:13.547Z" },
+]
 
 [[package]]
 name = "python-barcode"

@@ -39,6 +39,7 @@ dependencies = [
     "pillow>=13.0.0",  # ImageField
     "psycopg2-binary>=2.9.13",
     "pylibmc>=1.6.3",  # the cache backend in settings
+    "pysyge>=1.2.1",
     "python-barcode>=0.16.1",
     "pytidylib>=0.3.2",
     "pyyaml>=6.0.4",  # the yaml format in SERIALIZATION_MODULES

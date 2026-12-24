@@ -5,7 +5,8 @@ Celery tasks of the shop, in bundles:
 - admin: notices to the shop's staff
 - workflow: what keeps orders, products and baskets going, and the storefronts' caches up to date with them
 - stocks: stock and prices from 1C, through Yandex Disk
-- integrations: exchange with other outside systems: bonuses from 1C, the Central Bank, ModulKassa
+- integrations: exchange with other outside systems: bonuses from 1C, the Central Bank, ModulKassa, the database of
+  cities by IP address
 - metrika: the storefronts' orders in Yandex Metrika's CRM data
 - monitoring: the heartbeat that manage.py check_health sends through each queue, see shop/health.py
 

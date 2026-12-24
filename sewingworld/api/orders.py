@@ -28,7 +28,7 @@ from integrations.yookassa.payments import PaymentFailed, PaymentRefused, awaiti
 
 from constance import config
 
-from shop import order_lock
+from shop import ip_cities, order_lock
 from shop.checkout import BUYER_NOTICE_DELAY
 from shop.models import Basket, Contractor, Order, OrderItem, PosTerminal, Product, ShopUser, Serial, Stock
 from shop.tasks import metrika
@@ -296,6 +296,8 @@ class OrderViewSet(CheckoutMixin, viewsets.ModelViewSet):
         baskets = Basket.objects.filter(site=request.site, session_id=session_key)
         if key is not None:
             baskets = baskets.filter(pk=key)
+        meta = {**metrika.checkout_meta(request.site, request.COOKIES),
+                **ip_cities.order_meta(request.user, request.META.get('REMOTE_ADDR'))}
 
         try:
             with transaction.atomic():
@@ -317,7 +319,7 @@ class OrderViewSet(CheckoutMixin, viewsets.ModelViewSet):
 
                 # Keep the storefront site in the key because an integration can override the order's site.
                 order = Order.register(basket, site=request.site, basket_checkout_key=f'{request.site.pk}:{basket.pk}',
-                                       **metrika.checkout_fields(request.site, request.COOKIES))
+                                       meta=meta or None)
                 basket.delete()
                 transaction.on_commit(lambda: notify_new_order(order.id), robust=True)
         except Exception:
@@ -376,10 +378,11 @@ class OrderViewSet(CheckoutMixin, viewsets.ModelViewSet):
         # the session row is saved outside the transaction: its middleware updates it after the response
         request.session.save()
         request.session.modified = True
+        meta = ip_cities.order_meta(request.user, request.META.get('REMOTE_ADDR'))
         with transaction.atomic():
             basket = Basket.objects.create(site=request.site, session_id=request.session.session_key, secondary=True)
             basket.items.create(product=product, quantity=1)
-            order = Order.register(basket, site=request.site, comment='Запрос о поступлении')
+            order = Order.register(basket, site=request.site, comment='Запрос о поступлении', meta=meta or None)
             basket.delete()
         return Response(OrderSerializer(order, context=self.get_serializer_context()).data)
 

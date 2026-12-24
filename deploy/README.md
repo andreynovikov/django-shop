@@ -934,8 +934,9 @@ sudo chmod 640 .env*
 ```
 
 The [service user](#service-user) writes only those directories: the uploads, the collected static files, the logs,
-the file cache of the sitemap and the files of the 1C import. The code belongs to whoever deploys it and is read-only
-for the service. Only root and the service user can read the secrets, so run `manage.py` as that user:
+the file cache of the sitemap with the database of cities by IP address, and the files of the 1C import. The code
+belongs to whoever deploys it and is read-only for the service. Only root and the service user can read the secrets,
+so run `manage.py` as that user:
 
 ```sh
 sudo -u sworld .venv/bin/python manage.py migrate

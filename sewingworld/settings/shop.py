@@ -1,3 +1,11 @@
+import os
+
+from . import BASE_DIR  # set before the package imports its topics
+
+# The database of cities by IP address, see shop/ip_cities.py: downloaded, so it lies in the cache's directory, which
+# the service user may write and no backup saves
+IP_CITIES_FILE = os.path.join(BASE_DIR, '.cache', 'SxGeoCity.dat')
+
 SHOP_SMS_MESSAGES = (
     'Добрый день. Мы хотели уточнить детали по Вашему заказу, но не можем дозвониться. "Швейный мир". +79857844855',
 )
