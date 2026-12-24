@@ -14,7 +14,7 @@ from .news import NewsAdmin  # NOQA
 from .order import OrderAdmin  # NOQA
 from .product import ProductAdmin  # NOQA
 from .sales_action import SalesActionAdmin  # NOQA
-from .search import SearchSynonymAdmin  # NOQA
+from .search import SearchQueryStatAdmin, SearchSynonymAdmin  # NOQA
 from .serial import SerialAdmin  # NOQA
 from .service_center import ServiceCenterAdmin  # NOQA
 from .staff_notification import StaffNotificationAdmin  # NOQA
