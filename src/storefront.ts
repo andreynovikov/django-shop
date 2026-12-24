@@ -9,4 +9,9 @@ export const storefront = {
     enabled: true,
     show_on_sw: true, // products marked for sewing-world.ru
   },
+  // those of the products that the search finds, `searchFilters` in lib/catalog: also the ones off the catalog, such as
+  // discontinued products, whose descriptions and documents visitors look for
+  searchFilters: {
+    enabled: true,
+  },
 }

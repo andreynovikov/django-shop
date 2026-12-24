@@ -6,10 +6,9 @@ import Link from 'next/link'
 import { eCommerce } from '@/lib/ymec'
 import { Category, ProductInfo } from '@/lib/types'
 
-import { SearchProduct } from '.'
 
 interface ProductCardImpressionProps {
-  product: ProductInfo | SearchProduct
+  product: ProductInfo
   gtmList?: string
   gtmPosition?: number
 }
@@ -31,7 +30,7 @@ export function ProductCardImpression({ product, gtmList = '', gtmPosition = 0 }
 }
 
 interface ProductCardLinkProps extends AnchorHTMLAttributes<HTMLAnchorElement> {
-  product: ProductInfo | SearchProduct
+  product: ProductInfo
   gtmCategory?: Pick<Category, 'name'>
   gtmList?: string
   gtmPosition?: number,

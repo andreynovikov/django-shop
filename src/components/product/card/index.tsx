@@ -8,32 +8,11 @@ import { buttonClass } from '@/components/ui/button'
 import { contentClass } from '@/components/ui/content'
 
 import { productImageAlt } from '@/lib/product-image'
-import { Category, ProductImage, ProductInfo } from '@/lib/types'
+import { Category, ProductInfo } from '@/lib/types'
 
 import FavoriteIcon from './favorite-icon'
 import BasketButton from './basket-button'
 import { ProductCardImpression, ProductCardLink } from './ecommerce'
-
-// A Diginetica search hit, shown in the card until the backend's data of the product arrives (search-card.tsx)
-export interface SearchProduct {
-  id: number
-  code: string | undefined
-  instock: boolean
-  title: string
-  price: number
-  cost: number
-  image: ProductImage | undefined
-  isnew: undefined
-  recomended: undefined
-  enabled: true
-  variations: false
-  partnumber: undefined
-  whatisit: undefined
-  whatis: undefined
-  shortdescr: undefined
-  sales: undefined
-  sales_notes: undefined
-}
 
 // The width of the card's image in the product grids, for its sizes: a grid column less the card's m-4 p-4 (64px).
 // The container has 15px gutters and is 1260px wide from xl, the product grids have a 16px gap, and a sidebar takes a
@@ -49,7 +28,7 @@ export const productImageSizes = {
 }
 
 interface ProductCardProps {
-  product: ProductInfo | SearchProduct
+  product: ProductInfo
   sizes?: string  // of the image, one of productImageSizes
   limitedBadges?: boolean
   gtmCategory?: Pick<Category, 'name'>

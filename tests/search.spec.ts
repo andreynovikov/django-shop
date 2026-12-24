@@ -4,7 +4,14 @@ import { NETWORK_ERROR } from '@/lib/errors'
 
 import { test, expect, openFilters } from './fixtures'
 
+import type { PaginatedResult, ProductInfo, ProductList, ProductSuggestions } from '@/lib/types'
+
 import { findSewingMachines } from './api'
+import { checkContract } from './contract'
+
+// The product lists that the page asks the backend for with a text
+const searchUrl = (url: URL) => url.pathname === '/api/v0/products/' && url.searchParams.has('text')
+const productTitles = (page: Page) => page.locator('[itemtype="http://schema.org/Offer"] h3')
 
 test('search price filter updates query', async ({ page, isMobile }) => {
   await page.goto('/search/?text=janome')
@@ -15,14 +22,14 @@ test('search price filter updates query', async ({ page, isMobile }) => {
 
   await thumbs.last().focus()
   await page.keyboard.press('PageDown')
-  await expect(page).toHaveURL(/[?&]price=\d+-\d+/)
+  await expect(page).toHaveURL(/[?&]cost=\d+-\d+/)
 })
 
 // The query client retries a search that got no answer for about 30 s (lib/query-client.ts), which the page's clock
 // skips; then the page says what happened and offers to search again
 test('failed search says so and offers to search again', async ({ page }) => {
   let failing = true
-  await page.route('https://sort.diginetica.net/search**', route => failing ? route.abort() : route.fallback())
+  await page.route(searchUrl, route => failing ? route.abort() : route.fallback())
   await page.clock.install()
   await page.goto('/search/?text=janome')
   const error = page.getByRole('alert').filter({ hasText: NETWORK_ERROR })
@@ -37,88 +44,84 @@ test('failed search says so and offers to search again', async ({ page }) => {
   await expect(error).toHaveCount(0)
 })
 
-// Diginetica finds the products, the backend gives their current data: for the whole page in one request, shown in
-// the order of the hits. A hit the backend doesn't have keeps Diginetica's data.
-test('search results take the products of a page from one request', async ({ page, request }) => {
-  const products = (await findSewingMachines(request)).slice(0, 3)
-  expect(products).toHaveLength(3)
-  const hits = [...products].reverse().map(product => ({ id: product.id, name: `Найдено ${product.id}`, code: product.code }))
-  hits.push({ id: 999_999_999, name: 'Товар, которого нет на сайте', code: 'gone' })
-  await page.route('https://sort.diginetica.net/search**', route => route.fulfill({
-    json: {
-      query: 'janome',
-      correction: '',
-      totalHits: hits.length,
-      zeroQueries: false,
-      products: hits.map(hit => ({
-        id: String(hit.id),
-        available: true,
-        name: hit.name,
-        brand: '',
-        price: '1000',
-        score: 1,
-        categories: [],
-        attributes: {},
-        link_url: `/products/${hit.code}.html`,
-        image_url: '',
-        image_urls: [],
-      })),
-      facets: [],
-      selectedFacets: [],
-    }
-  }))
-  const productRequests: string[] = []
-  page.on('request', request => {
-    const url = new URL(request.url())
-    if (url.pathname.startsWith('/api/v0/products/'))
-      productRequests.push(url.pathname + url.search)
-  })
+test('search lists what the backend finds, best first, with the products off the catalog', async ({ page, request }) => {
+  const response = await request.get('/api/v0/products/?text=janome&enabled=true&page_size=15')
+  const found = await response.json() as PaginatedResult<ProductInfo>
+  expect(found.results.length).toBeGreaterThan(1)
+  const searched = page.waitForRequest(request => searchUrl(new URL(request.url())))
 
   await page.goto('/search/?text=janome')
-  const titles = page.locator('[itemtype="http://schema.org/Offer"] h3')
-  await expect(titles).toHaveText([...products].reverse().map(product => product.title).concat(hits[3].name))
-  expect(productRequests).toHaveLength(1)
-  expect(productRequests[0]).toMatch(/^\/api\/v0\/products\/\?/)
+  await expect(productTitles(page)).toHaveText(found.results.map(product => product.title))
+  await expect(page.getByText(new RegExp(`Найден[ыо]? ${found.count} товар`))).toBeVisible()
+  const params = new URL((await searched).url()).searchParams
+  expect(params.get('text')).toBe('janome')
+  expect(params.get('enabled')).toBe('true')
+  expect(params.has('show_on_sw')).toBe(false)
+  // an ordering would replace the backend's
+  expect(params.get('ordering') ?? '').toBe('')
+})
+
+test('search filters by manufacturer and stock', async ({ page, isMobile, request }) => {
+  // a manufacturer without products in stock is no longer offered once only those are listed
+  const response = await request.get(`/api/v0/products/?${new URLSearchParams({ text: 'иглы', enabled: 'true', instock: '1' })}`)
+  const [[id, name]] = (await response.json() as ProductList).filters!.manufacturer.choices!
+
+  await page.goto('/search/?text=иглы')
+  await openFilters(page, isMobile)
+  await page.getByRole('checkbox', { name: 'Доступно к покупке' }).check()
+  await expect(page).toHaveURL(/[?&]instock=1/)
+  const brands = page.getByRole('heading', { name: 'Производитель' }).locator('..')
+  await brands.getByRole('checkbox', { name, exact: true }).check()
+  await expect(page).toHaveURL(new RegExp(`[?&]manufacturer=${id}\\b`))
+  await expect(productTitles(page).first()).toBeVisible()
+  // the other manufacturers stay offered
+  expect(await brands.getByRole('checkbox').count()).toBeGreaterThan(1)
+})
+
+for (const { name, answer, notice } of [
+  { name: 'a corrected text', answer: { correction: 'janome' }, notice: 'Показаны результаты по запросу «janome»' },
+  { name: 'only similar products', answer: { partial: true }, notice: 'Точно таких товаров не нашлось, показаны похожие' },
+]) {
+  test(`search tells about ${name}`, async ({ page, request }) => {
+    const response = await request.get('/api/v0/products/?text=janome&enabled=true&page_size=15')
+    const json = { ...await response.json() as ProductList, ...answer }
+    await page.route(searchUrl, route => route.fulfill({ json }))
+    await page.goto('/search/?text=janome')
+    await expect(page.getByRole('status').filter({ hasText: notice })).toBeVisible()
+  })
+}
+
+test('search that finds nothing says so', async ({ page }) => {
+  await page.goto('/search/?text=щщщщщщ')
+  await expect(page.getByText('По вашему запросу ничего не найдено.')).toBeVisible()
+  await expect(productTitles(page)).toHaveCount(0)
 })
 
 test.describe('search input', () => {
-  let product: { name: string, code: string }
+  let product: ProductInfo
   let suggestionRequests: string[]
 
   test.beforeEach(async ({ page, request }) => {
-    const [found] = await findSewingMachines(request)
-    product = { name: found.title, code: found.code }
+    [product] = await findSewingMachines(request)
     suggestionRequests = []
-    // suggestions come straight from Diginetica, fixed ones keep the tests stable
-    await page.route('https://autocomplete.diginetica.net/autocomplete**', route => {
-      const text = new URL(route.request().url()).searchParams.get('st') ?? ''
+    // popular queries change with what customers search for, fixed ones keep the tests stable
+    await page.route(url => url.pathname === '/api/v0/products/suggestions/', async route => {
+      const url = new URL(route.request().url())
+      const text = url.searchParams.get('text') ?? ''
       suggestionRequests.push(text)
-      if (text === 'zzz')
-        return route.fulfill({ json: { query: text, sts: [], taps: [], products: [], categories: [], brands: [], contents: [] } })
-      return route.fulfill({
-        json: {
-          query: text,
-          sts: [{ st: 'janome 1143', amount: '10' }, { st: 'janome juno', amount: '5' }],
-          taps: [],
-          products: [{
-            id: '1',
-            available: true,
-            name: `Janome ${product.name}`,
-            brand: 'Janome',
-            price: '25000',
-            score: 1,
-            categories: [],
-            attributes: {},
-            // 'off' stands for a wrong index entry that names another host
-            link_url: `${text === 'off' ? '//example.com' : ''}/products/${product.code}.html`,
-            image_url: '',
-            image_urls: []
-          }],
-          categories: [],
-          brands: [],
-          contents: []
-        }
-      })
+      const { id, code, title, image } = product
+      const answers: Record<string, ProductSuggestions> = {
+        zzz: { queries: [], products: [] },
+        jna: { correction: 'janome', queries: [], products: [] },
+        similar: { partial: true, queries: [], products: [{ id, code, title, image, cost: 25000 }] },
+      }
+      const answer = answers[text] ?? {
+        queries: ['janome 1143', 'janome juno'],
+        products: [{ id, code, title: `Janome ${title}`, image, cost: 25000 }],
+      }
+      const request = { method: 'GET', path: url.pathname, query: Object.fromEntries(url.searchParams), headers: {} }
+      expect(await checkContract(request, { status: 200, body: answer })).toEqual([])
+      return route.fulfill({ json: answer })
     })
     await page.goto('/cart/')
   })
@@ -142,7 +145,7 @@ test.describe('search input', () => {
     await expect(suggestions).toContainText('Часто ищут')
     await expect(suggestions).toContainText('Популярные товары')
     await expect(suggestions.getByRole('option')).toHaveCount(3)
-    const productOption = suggestions.getByRole('option', { name: product.name })
+    const productOption = suggestions.getByRole('option', { name: product.title })
     await expect(productOption).toContainText('25 000')
     // the typed text is highlighted in suggestions
     await expect(suggestions.getByRole('option', { name: 'janome 1143' }).getByText('jan', { exact: true })).toBeVisible()
@@ -170,16 +173,28 @@ test.describe('search input', () => {
 
   test('choosing a product opens its page', async ({ page }) => {
     const suggestions = await search(page, 'jan')
-    await suggestions.getByRole('option', { name: product.name }).click()
+    await suggestions.getByRole('option', { name: product.title }).click()
     await expect(page).toHaveURL(`/products/${product.code}/`)
   })
 
-  test('a product link to another host is not followed', async ({ page }) => {
-    await page.route(/^https?:\/\/example\.com\//, route => route.fulfill({ body: 'Another site' }))
-    const suggestions = await search(page, 'off')
-    await suggestions.getByRole('option', { name: product.name }).click()
-    await expect(page.waitForURL(/example\.com/, { timeout: 2_000 })).rejects.toThrow()
-    await expect(page).toHaveURL('/cart/')
+  test('choosing the corrected text opens its results', async ({ page }) => {
+    const suggestions = await search(page, 'jna')
+    await suggestions.getByRole('option', { name: 'janome' }).click()
+    await expect(page).toHaveURL('/search/?text=janome')
+  })
+
+  test('products that are only similar are called so', async ({ page }) => {
+    const suggestions = await search(page, 'similar')
+    await expect(suggestions).toContainText('Похожие товары')
+    await expect(suggestions).not.toContainText('Популярные товары')
+  })
+
+  // letters typed one after another ask once, for the whole text
+  test('typing asks for suggestions once it pauses', async ({ page }) => {
+    await search(page, 'jan')
+    suggestionRequests = []
+    await searchInput(page).pressSequentially('ome', { delay: 30 })
+    await expect.poll(() => suggestionRequests).toEqual(['janome'])
   })
 
   test('choosing a frequent search opens its results', async ({ page }) => {

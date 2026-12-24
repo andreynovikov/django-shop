@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useMemo, useDeferredValue } from 'react'
+import { useState, useMemo } from 'react'
 import { useRouter } from 'next/navigation'
 import { useQuery, keepPreviousData } from '@tanstack/react-query'
 
@@ -9,17 +9,20 @@ import { IconSearch } from '@tabler/icons-react'
 
 import { inputClass } from '@/components/ui/form'
 import NoImage from '@/components/product/no-image'
+import SizedImage from '@/components/product/sized-image'
 import { AutocompletePopup, AutocompleteStatus, AutocompleteGroup, AutocompleteItem, Highlighter } from '@/components/ui/autocomplete'
 
-import { localPath } from '@/lib/local-path'
-import { productKeys } from '@/lib/queries'
-import { loadProductSuggestions, ProductResult } from '@/lib/diginetica'
+import { searchFilters } from '@/lib/catalog'
+import { useDebounce } from '@/lib/debounce'
+import { productKeys, loadProductSuggestions } from '@/lib/queries'
+import { ProductSuggestions } from '@/lib/types'
 
 const MIN_LENGTH = 3
+const TYPING_PAUSE = 200  // ms without a new letter before the suggestions are asked for
 
 type SuggestionItem =
-  | { section: 'correction' | 'sts', label: string }
-  | { section: 'products', label: string, product: ProductResult }
+  | { section: 'correction' | 'queries', label: string }
+  | { section: 'products', label: string, product: ProductSuggestions['products'][number] }
 
 interface SuggestionGroup {
   section: SuggestionItem['section']
@@ -29,12 +32,12 @@ interface SuggestionGroup {
 
 export default function ProductSearchInput({ mobile = false }: { mobile?: boolean }) {
   const [searchText, setSearchText] = useState('')
-  const deferredSearchText = useDeferredValue(searchText)
+  const typedText = useDebounce(searchText, TYPING_PAUSE)
 
-  const { data: suggestions, isLoading } = useQuery({
-    queryKey: productKeys.suggestions(deferredSearchText),
-    queryFn: () => loadProductSuggestions(deferredSearchText),
-    enabled: searchText.length >= MIN_LENGTH,
+  const { data: suggestions, isLoading, isError } = useQuery({
+    queryKey: productKeys.suggestions(typedText),
+    queryFn: () => loadProductSuggestions(typedText, searchFilters),
+    enabled: typedText.length >= MIN_LENGTH,
     placeholderData: keepPreviousData
   })
 
@@ -48,14 +51,14 @@ export default function ProductSearchInput({ mobile = false }: { mobile?: boolea
         items: suggestions.correction ? [{ section: 'correction', label: suggestions.correction }] : []
       },
       {
-        section: 'sts',
+        section: 'queries',
         label: 'Часто ищут',
-        items: (suggestions.sts ?? []).map(st => ({ section: 'sts', label: st.st }))
+        items: suggestions.queries.map(query => ({ section: 'queries', label: query }))
       },
       {
         section: 'products',
-        label: 'Популярные товары',
-        items: (suggestions.products ?? []).map(product => ({ section: 'products', label: product.name, product }))
+        label: suggestions.partial ? 'Похожие товары' : 'Популярные товары',
+        items: suggestions.products.map(product => ({ section: 'products', label: product.title, product }))
       },
     ]
     return allGroups.filter(group => group.items.length > 0)
@@ -71,8 +74,9 @@ export default function ProductSearchInput({ mobile = false }: { mobile?: boolea
 
   const message =
     searchText.length < MIN_LENGTH ? "Введите строку для поиска..." :
-    isLoading ? "Ищем..." :
-    groups.length === 0 ? "Ничего не найдено" : null
+    groups.length > 0 ? null :
+    isLoading || typedText !== searchText ? "Ищем..." :
+    isError ? "Подсказки сейчас недоступны" : "Ничего не найдено"
 
   return (
     <form className="w-full" action="/search/">
@@ -105,25 +109,21 @@ export default function ProductSearchInput({ mobile = false }: { mobile?: boolea
                   <AutocompleteItem
                     key={`products:${item.product.id}`}
                     value={item}
-                    onClick={() => {
-                      // Diginetica's link, a path on this site unless its index is wrong
-                      const path = localPath(item.product.link_url.replace('.html', '/'), window.location.origin)
-                      if (path)
-                        router.push(path)
-                    }}>
+                    onClick={() => router.push(`/products/${item.product.code}/`)}>
                     <div className="flex items-center gap-2">
-                      <div className="w-16 shrink-0">
-                        {/* Diginetica's image host isn't in images.remotePatterns, the name next to it describes the product */}
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        {item.product.image_url ? <img src={item.product.image_url} className="h-auto max-w-full" alt="" /> : <NoImage size={64} />}
+                      <div className="relative size-16 shrink-0">
+                        {/* the title next to it describes the product */}
+                        {item.product.image ? <SizedImage image={item.product.image} sizes="64px" alt="" /> : <NoImage size={64} />}
                       </div>
                       <div className="flex min-w-0 flex-col">
-                        <div>
-                          <Highlighter search={searchText}>{item.product.name}</Highlighter>
+                        <div className="line-clamp-2 whitespace-normal">
+                          <Highlighter search={searchText}>{item.product.title}</Highlighter>
                         </div>
-                        <div>
-                          {(+item.product.price).toLocaleString('ru')}<small>&nbsp;руб</small>
-                        </div>
+                        {item.product.cost > 0 && (
+                          <div>
+                            {item.product.cost.toLocaleString('ru')}<small>&nbsp;руб</small>
+                          </div>
+                        )}
                       </div>
                     </div>
                   </AutocompleteItem>
@@ -131,8 +131,8 @@ export default function ProductSearchInput({ mobile = false }: { mobile?: boolea
                   <AutocompleteItem
                     key={`${item.section}:${item.label}`}
                     value={item}
-                    onClick={item.section === 'sts' ? () => router.push(`/search/?${new URLSearchParams({ text: item.label })}`) : undefined}>
-                    {item.section === 'sts' && <IconSearch size={14} stroke={1.5} className="me-2 align-[-2px] text-muted" />}
+                    onClick={() => router.push(`/search/?${new URLSearchParams({ text: item.label })}`)}>
+                    {item.section === 'queries' && <IconSearch size={14} stroke={1.5} className="me-2 align-[-2px] text-muted" />}
                     <Highlighter search={searchText}>{item.label}</Highlighter>
                   </AutocompleteItem>
                 )}

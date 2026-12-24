@@ -7,9 +7,8 @@ import Tooltip from '@/components/ui/tooltip'
 import useFavorites from '@/lib/favorites'
 import { ProductInfo } from '@/lib/types'
 
-import { SearchProduct } from '.'
 
-export default function FavoriteIcon({ product }: { product: ProductInfo | SearchProduct }) {
+export default function FavoriteIcon({ product }: { product: ProductInfo }) {
   const { favorites, favoritize, unfavoritize } = useFavorites()
 
   const handleFavoritesClick = () => {

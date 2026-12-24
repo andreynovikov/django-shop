@@ -4,11 +4,10 @@ import { useMemo, useState } from 'react'
 import { ParsedUrlQuery } from 'querystring'
 import { ReadonlyURLSearchParams, useSearchParams } from 'next/navigation'
 import { useQuery, keepPreviousData } from '@tanstack/react-query'
-import { useQueryStates, parseAsString, parseAsBoolean, parseAsInteger, parseAsArrayOf } from 'nuqs'
+import { useQueryStates, parseAsString, parseAsInteger, parseAsNativeArrayOf } from 'nuqs'
 
 import { pageContentWrapper } from '@/components/layout/page-content-wrapper'
-import { productImageSizes } from '@/components/product/card'
-import ProductSearchCard from '@/components/product/search-card'
+import ProductCard, { productImageSizes } from '@/components/product/card'
 import MultipleChoiceFilter from '@/components/product/filters/multiple-choice-filter'
 import PriceFilter from '@/components/product/filters/price-filter'
 import PageSelector, { SmallPageSelector } from '@/components/page-selector'
@@ -20,10 +19,9 @@ import { handheldIconClass, handheldItemClass, handheldLabelClass } from '@/comp
 import { widgetTitleClass } from '@/components/ui/widget'
 import { IconAdjustmentsHorizontal } from '@tabler/icons-react'
 
-import { productKeys, loadProducts as loadBackendProducts } from '@/lib/queries'
-import { ProductSearchParamsType } from '@/lib/search-params'
-import { loadProducts } from '@/lib/diginetica'
-import { ProductInfo } from '@/lib/types'
+import { productKeys, loadProducts } from '@/lib/queries'
+import { searchFilters } from '@/lib/catalog'
+import { productSearchParams } from '@/lib/search-params'
 import { useToolbar } from '@/lib/toolbar'
 import { useCatalog } from '@/lib/catalog/hooks'
 import rupluralize from '@/lib/rupluralize'
@@ -43,9 +41,9 @@ function convertSearchParams(searchParams: ReadonlyURLSearchParams): ParsedUrlQu
 
 const searchParams = {
   text: parseAsString,
-  price: parseAsArrayOf(parseAsInteger, '-'),
-  manufacturer: parseAsArrayOf(parseAsString, ';'),
-  available: parseAsBoolean.withDefault(false),
+  cost: productSearchParams.cost,
+  manufacturer: parseAsNativeArrayOf(parseAsInteger),
+  instock: productSearchParams.instock,
   page: parseAsInteger.withDefault(1),
 }
 
@@ -61,7 +59,7 @@ export function SearchResultsLoading() {
   })
 }
 
-// Results come straight from Diginetica in the browser, so reading search params needs a Suspense boundary
+// Products are searched on the backend in the browser, so reading search params needs a Suspense boundary
 export default function SearchResults() {
   const [showFilters, setShowFilters] = useState(false)
   const [filters, setFilters] = useQueryStates(searchParams)
@@ -80,43 +78,26 @@ export default function SearchResults() {
 
   useToolbar(toolbarItem)
 
+  // the checkbox asks for the products in stock only, the backend's instock=0 would find those out of stock
+  const inStock = (filters.instock ?? 0) > 0
+  const productFilters = { ...filters, ...searchFilters, instock: inStock ? 1 : null }
+
   const { data: result, error, refetch } = useQuery({
-    // Diginetica filters differ from the backend ones, the key only needs to tell them apart
-    queryKey: productKeys.search(filters.text ?? '', filters as unknown as ProductSearchParamsType, ''),
-    queryFn: () => loadProducts(filters.text ?? '', filters.page, pageSize, filters),
+    // no ordering: the backend puts the best matches of the text first
+    queryKey: productKeys.list(filters.page || 1, pageSize, productFilters, ''),
+    queryFn: () => loadProducts(filters.page || 1, pageSize, productFilters, ''),
     placeholderData: keepPreviousData // required for filters not to loose choices and attributes
   })
 
-  // The backend's data of the page's hits, in one request: the cards show the hits until it arrives, and those it
-  // doesn't have (a product gone from the site) for good
-  const ids = useMemo(() => result?.products.map((product) => Number(product.id)) ?? [], [result])
-  const productFilters = { id: ids }
-  const { data: backendProducts } = useQuery({
-    queryKey: productKeys.list(1, pageSize, productFilters, 'id'),
-    queryFn: () => loadBackendProducts(1, pageSize, productFilters, 'id'),
-    enabled: ids.length > 0,
-  })
-  const products = useMemo(
-    () => new Map<number, ProductInfo>(backendProducts?.results.map((product) => [product.id, product])),
-    [backendProducts]
-  )
-
-  const pages = Math.ceil((result?.totalHits ?? 0) / pageSize)
-
-  // The values of Diginetica's price slider are its bounds, their ids make PriceFilter's min_value and max_value
-  const priceFilter = useMemo(() => {
-    const priceFacet = result?.facets?.find((facet) => facet.name === 'price')
-    if (priceFacet !== undefined)
-      return Object.fromEntries(priceFacet.values.map((value) => [`${value.id}_value`, value.value]))
-    return undefined
-  }, [result])
-
-  const brandsFilter = useMemo(() => {
-    const brandsFacet = result?.facets?.find((facet) => facet.name === 'brands')
-    if (brandsFacet !== undefined && brandsFacet.values.length > 1)
-      return brandsFacet.values.map((value): [string, string] => [value.id, value.name])
-    return undefined
-  }, [result])
+  // A text search brings the manufacturers and prices of the products it finds. Each is counted without its own
+  // filter, so picking one keeps the others offered.
+  const facets = result?.filters
+  const found = result !== undefined && result.count > 0
+  // the range of a search that finds nothing is a placeholder, it is shown only to change a price picked
+  const priceFilter = found || filters.cost !== null ? facets?.cost?.attrs : undefined
+  // a single manufacturer is no choice, but the list stays while one is picked, so it can be unpicked
+  const brandsFilter = (facets?.manufacturer?.choices?.length ?? 0) > 1 || filters.manufacturer.length > 0
+    ? facets?.manufacturer?.choices : undefined
 
   const handleFilterChanged = (field: string, value: unknown) => {
     setFilters({
@@ -146,8 +127,8 @@ export default function SearchResults() {
                 {priceFilter && <div className="mb-6 border-b pb-6">
                   <h3 className={widgetTitleClass}>Цена</h3>
                   <PriceFilter
-                    filter={{ name: 'price', unit: 'руб', attrs: priceFilter }}
-                    filterValue={filters.price}
+                    filter={{ name: 'cost', unit: 'руб', attrs: priceFilter }}
+                    filterValue={filters.cost}
                     onFilterChanged={handleFilterChanged} />
                 </div>}
                 <div>
@@ -155,10 +136,10 @@ export default function SearchResults() {
                     <input
                       className={checkInputClass()}
                       type="checkbox"
-                      id="sw-awailable-check"
-                      checked={filters.available}
-                      onChange={(e) => handleFilterChanged('available', e.currentTarget.checked)} />
-                    <label className={checkLabelClass} htmlFor="sw-awailable-check">Доступно к покупке</label>
+                      id="sw-instock-check"
+                      checked={inStock}
+                      onChange={(e) => handleFilterChanged('instock', e.currentTarget.checked ? 1 : null)} />
+                    <label className={checkLabelClass} htmlFor="sw-instock-check">Доступно к покупке</label>
                   </div>
                 </div>
               </OffcanvasBody>
@@ -166,35 +147,31 @@ export default function SearchResults() {
           </aside>
 
           <section className="min-w-0 lg:col-span-2">
-            <div className="flex items-center justify-center pt-2 pb-6 sm:justify-between sm:pb-12">
+            <div className="flex items-center justify-center gap-4 pt-2 pb-6 sm:justify-between sm:pb-12">
               <div className="flex pb-4">
-                {result.totalHits > 0 && (
+                {result.count > 0 && (
                   <span className="whitespace-nowrap text-white opacity-75">
-                    {rupluralize(result.totalHits, ['Найден', 'Найдены', 'Найдены'])}
-                    {' '}{result.totalHits}{' '}
-                    {rupluralize(result.totalHits, ['товар', 'товара', 'товаров'])}
+                    {rupluralize(result.count, ['Найден', 'Найдены', 'Найдены'])}
+                    {' '}{result.count}{' '}
+                    {rupluralize(result.count, ['товар', 'товара', 'товаров'])}
                   </span>
                 )}
               </div>
-              {pages > 1 && (
+              {result.totalPages > 1 && (
                 <SmallPageSelector
                   pathname={pathname}
                   query={query}
-                  totalPages={pages}
+                  totalPages={result.totalPages}
                   currentPage={filters.page} />
               )}
             </div>
 
             <div className="grid gap-x-4 sm:grid-cols-2 md:grid-cols-3" itemScope itemType="http://schema.org/OfferCatalog">
               <meta itemProp="name" content="Результаты поиска" />
-              {result.totalHits > 0 ? (
-                result.products.map((product, index) => (
+              {result.count > 0 ? (
+                result.results.map((product, index) => (
                   <div className="mb-6" key={product.id}>
-                    <ProductSearchCard
-                      result={product}
-                      product={products.get(Number(product.id))}
-                      position={index}
-                      sizes={productImageSizes.search} />
+                    <ProductCard product={product} sizes={productImageSizes.search} gtmList="Результаты поиска" gtmPosition={index} />
                     <hr className="sm:hidden" />
                   </div>
                 ))
@@ -207,13 +184,13 @@ export default function SearchResults() {
               )}
             </div>
 
-            {pages > 1 && (
+            {result.totalPages > 1 && (
               <>
                 <hr className="my-4" />
                 <PageSelector
                   pathname={pathname}
                   query={query}
-                  totalPages={pages}
+                  totalPages={result.totalPages}
                   currentPage={filters.page} />
               </>
             )}
@@ -231,8 +208,13 @@ export default function SearchResults() {
     content = <PageLoading className="pt-12" />
   }
 
+  // what the backend made of the text: typing errors corrected, or the closest products when none is just what it says
+  const notice = result?.correction ? `Показаны результаты по запросу «${result.correction}»`
+    : result?.partial ? 'Точно таких товаров не нашлось, показаны похожие' : undefined
+
   return pageContentWrapper({
     title: searchTitle(filters.text),
+    titleAddon: notice && <p className="mt-2 mb-0 text-white opacity-75" role="status">{notice}</p>,
     dark: true,
     // the results are pulled up over the page header, the error is below it
     overlapped: result !== undefined || !error,

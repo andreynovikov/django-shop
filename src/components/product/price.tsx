@@ -1,6 +1,5 @@
 import { Product, ProductInfo } from "@/lib/types"
 
-import { SearchProduct } from "./card"
 
 const delSizes = {
   xs: 'text-xs',
@@ -9,7 +8,7 @@ const delSizes = {
 }
 
 interface ProductPriceProps {
-  product: Product | ProductInfo | SearchProduct
+  product: Product | ProductInfo
   delFs?: keyof typeof delSizes  // size of the crossed out full price
   microdata?: boolean  // price properties of the enclosing schema.org Offer
 }

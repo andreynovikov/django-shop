@@ -9,9 +9,8 @@ import { buttonClass } from '@/components/ui/button'
 import useBasket from '@/lib/basket'
 import { ProductInfo } from '@/lib/types'
 
-import { SearchProduct } from '.'
 
-export default function BasketButton({ product }: { product: ProductInfo | SearchProduct }) {
+export default function BasketButton({ product }: { product: ProductInfo }) {
   const { basket, addItem, addingProductId, isSuccess, isEmpty } = useBasket()
   const isAdding = addingProductId === product.id
 
