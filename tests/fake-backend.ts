@@ -1,12 +1,13 @@
 import { APIRequestContext, Page, Route } from '@playwright/test'
 
-import type { AnonymousUser, Basket, BasketItem, BasketItemProduct, CdekCity, CdekPoint, DeliveryOption, Order, OrderInfo, OrderItem, PaginatedResult, ProductInfo, Reservation,
+import type { AnonymousUser, Basket, BasketItem, BasketItemProduct, CdekCity, CdekPoint, CdekQuotes, DeliveryOption, Order, OrderInfo, OrderItem, PaginatedResult, ProductInfo, Reservation,
   ReserveAvailability, StoreInfo, StoreReservations, User } from '@/lib/types'
 import {
   DELIVERY_CDEK,
   DELIVERY_SELF,
   DELIVERY_UNKNOWN,
   PAYMENT_CARD,
+  PAYMENT_COD,
   PAYMENT_CREDIT,
   PAYMENT_TRANSFER,
   PAYMENT_UNKNOWN,
@@ -58,6 +59,10 @@ const DELIVERY_NEEDED = 'Выберите способ доставки'
 const NAME_NEEDED = 'Укажите имя получателя'
 const CITY_NEEDED = 'Укажите город'
 const ADDRESS_NEEDED = 'Укажите адрес доставки'
+const TARIFF_NEEDED = 'Выберите срок и стоимость доставки'
+const TARIFF_GONE = 'Стоимость доставки изменилась, выберите её ещё раз'
+const PAYMENT_NEEDED = 'Выберите способ оплаты'
+const PAYMENT_NOT_OFFERED = 'Этот способ оплаты недоступен, выберите другой'
 const QUERY_TOO_SHORT = 'Введите хотя бы две буквы названия'
 const POSTCODE_INVALID = 'Индекс состоит из 6 цифр'
 // the ways of delivery that bring the order to the buyer's address: courier, transport company, Russian Post
@@ -65,9 +70,9 @@ const TO_ADDRESS = [1, 4, 8]
 
 // The checkout's options of a site without pickup stores, as the migration seeds them
 export const DEFAULT_DELIVERY_OPTIONS: DeliveryOption[] = [
-  { delivery: 1, title: 'Курьер', description: 'Стоимость и время доставки согласует менеджер', stores: [], cdek: false },
-  { delivery: DELIVERY_CDEK, title: 'СДЭК', description: 'В пункт выдачи или до двери, стоимость сообщит менеджер', stores: [], cdek: true },
-  { delivery: 8, title: 'Почта России', description: 'Стоимость доставки сообщит менеджер', stores: [], cdek: false },
+  { delivery: 1, title: 'Курьер', description: 'Стоимость и время доставки согласует менеджер', stores: [], cdek: false, notice: '' },
+  { delivery: DELIVERY_CDEK, title: 'СДЭК', description: 'В пункт выдачи или до двери', stores: [], cdek: true, notice: '' },
+  { delivery: 8, title: 'Почта России', description: 'Стоимость доставки сообщит менеджер', stores: [], cdek: false, notice: '' },
 ]
 
 export const CDEK_CITIES: CdekCity[] = [
@@ -85,6 +90,18 @@ export const CDEK_POINTS: CdekPoint[] = [
   cdekPoint('KLG2', 'ул. Кирова, 1', 54.52),
 ]
 
+// The fields of a shipment whose delivery has no price yet, and no CDEK order
+export const UNPRICED = { tariff_code: null, period_min: null, period_max: null, cdek_number: '' }
+
+// The cheapest tariff and the fastest, by either payment
+export const CDEK_QUOTES: CdekQuotes = {
+  tariffs: [
+    { tariff_code: 234, price_card: 460, price_cod: 460, period_min: 5, period_max: 6 },
+    { tariff_code: 62, price_card: 1010, price_cod: 1010, period_min: 2, period_max: 2 },
+  ],
+  notice: '',
+}
+
 const STATUS_TEXTS: Record<number, string> = {
   [STATUS_NEW]: 'новый заказ',
   [STATUS_COLLECTED]: 'собран',
@@ -96,6 +113,7 @@ const STATUS_TEXTS: Record<number, string> = {
 const PAYMENT_TEXTS: Record<number, string> = {
   [PAYMENT_UNKNOWN]: 'уточняется',
   [PAYMENT_CARD]: 'банковская карта',
+  [PAYMENT_COD]: 'наложенный платёж',
 }
 
 const PAGE_SIZE = 20
@@ -128,7 +146,7 @@ export interface LoggedRequest {
 type FakeOrder = Omit<Order, 'payable'> & { user: number, unpayable?: boolean }
 
 // The checkout's choice of the delivery that PUT orders/{id}/delivery/ takes
-type FakeChoice = { delivery?: unknown, store?: unknown, mode?: unknown, city_code?: unknown, point_code?: unknown }
+type FakeChoice = { delivery?: unknown, store?: unknown, mode?: unknown, city_code?: unknown, point_code?: unknown, tariff_code?: unknown, payment?: unknown }
 
 type Body = Record<string, unknown>
 
@@ -260,6 +278,7 @@ export class FakeBackend {
   // the checkout's ways of delivery and CDEK's cities and points, see setDeliveryOptions()
   private deliveryOptions: DeliveryOption[] = DEFAULT_DELIVERY_OPTIONS
   private cdekPlaces = { cities: CDEK_CITIES, points: CDEK_POINTS }
+  private cdekQuotes: CdekQuotes | null = CDEK_QUOTES
 
   constructor(private request: APIRequestContext) { }
 
@@ -342,6 +361,11 @@ export class FakeBackend {
 
   setCdekPlaces(cities: CdekCity[], points: CdekPoint[]) {
     this.cdekPlaces = { cities, points }
+  }
+
+  // The prices of CDEK's delivery to any place, null while CDEK doesn't answer
+  setCdekQuotes(quotes: CdekQuotes | null) {
+    this.cdekQuotes = quotes
   }
 
   setAssistantStores(stores: StoreInfo[]) {
@@ -1260,7 +1284,36 @@ export class FakeBackend {
         return { status: 400, body: { detail: 'Неверное значение' } }
       return ok(this.cdekPlaces.points.filter(point => point.city_code === city))
     }
+    if (path === 'delivery/cdek/quotes' && method === 'GET') {
+      if (!query.get('mode') || !query.get('city_code'))
+        return { status: 400, body: { mode: [CDEK_NEEDED] } }
+      if (this.cdekQuotes === null)
+        return { status: 503, body: { detail: 'СДЭК не отвечает. Попробуйте ещё раз или выберите другой способ доставки.' } }
+      return ok(this.cdekQuotes)
+    }
     return undefined
+  }
+
+  // Follows chosen_offer() and void_price(): the price is the backend's, and that of another place is void
+  private choosePrice(order: FakeOrder, shipment: NonNullable<FakeOrder['shipment']>, choice: FakeChoice) {
+    if (choice.tariff_code === undefined && choice.payment === undefined) {
+      const { mode, city_code, point_code, tariff_code, period_min, period_max } = order.shipment ?? shipment
+      if (tariff_code !== null && mode === shipment.mode && city_code === shipment.city_code && point_code === shipment.point_code)
+        return { fields: { shipment: { ...shipment, tariff_code, period_min, period_max }, delivery_price: order.delivery_price, payment: order.payment } }
+      return { fields: {} }
+    }
+    if (choice.tariff_code === undefined)
+      return { errors: { tariff_code: [TARIFF_NEEDED] } }
+    if (choice.payment === undefined)
+      return { errors: { payment: [PAYMENT_NEEDED] } }
+    const tariff = this.cdekQuotes?.tariffs.find(tariff => tariff.tariff_code === choice.tariff_code)
+    if (tariff === undefined)
+      return { errors: { tariff_code: [TARIFF_GONE] } }
+    const price = choice.payment === PAYMENT_CARD ? tariff.price_card : choice.payment === PAYMENT_COD ? tariff.price_cod : null
+    if (price === null)
+      return { errors: { payment: [PAYMENT_NOT_OFFERED] } }
+    const { tariff_code, period_min, period_max } = tariff
+    return { fields: { shipment: { ...shipment, tariff_code, period_min, period_max }, delivery_price: price, payment: choice.payment as number } }
   }
 
   // Follows CheckoutMixin.delivery's PUT: the point is CDEK's, never the buyer's text
@@ -1269,6 +1322,7 @@ export class FakeBackend {
     if (option === undefined)
       return { status: 400, body: { delivery: [NOT_OFFERED] } }
     const fields: Partial<FakeOrder> = { delivery: option.delivery, store: null, delivery_info: '', shipment: null }
+    const priced: Partial<FakeOrder> = {}
     if (option.delivery === DELIVERY_SELF) {
       const store = option.stores.find(store => store.id === choice.store)
       if (store === undefined)
@@ -1292,7 +1346,7 @@ export class FakeBackend {
         const name = city.name.split(',')[0]
         Object.assign(fields, {
           city: name, delivery_info: `СДЭК до двери, ${name}`,
-          shipment: { mode: 'door', point_code: '', point_address: '', city_code: city.code, city: name, cdek_number: '' },
+          shipment: { mode: 'door', point_code: '', point_address: '', city_code: city.code, city: name, ...UNPRICED },
         })
       } else {
         const point = this.cdekPlaces.points.find(point => point.code === choice.point_code)
@@ -1301,11 +1355,20 @@ export class FakeBackend {
         const address = `${point.city}, ${point.address}`
         Object.assign(fields, {
           delivery_info: `СДЭК, пункт выдачи ${point.code}: ${address}`,
-          shipment: { mode: point.mode, point_code: point.code, point_address: address, city_code: point.city_code, city: point.city, cdek_number: '' },
+          shipment: { mode: point.mode, point_code: point.code, point_address: address, city_code: point.city_code, city: point.city, ...UNPRICED },
         })
       }
+      const price = this.choosePrice(order, fields.shipment!, choice)
+      if (price.errors)
+        return { status: 400, body: price.errors }
+      Object.assign(priced, price.fields)
     }
-    Object.assign(order, fields)
+    // the price of the choice before is void with it, and the payment chosen with it
+    if (order.shipment !== null && order.shipment.tariff_code !== null)
+      Object.assign(fields, { delivery_price: 0, payment: PAYMENT_UNKNOWN })
+    Object.assign(order, fields, priced)
+    order.payment_text = PAYMENT_TEXTS[order.payment] ?? order.payment_text
+    order.total = order.items.reduce((total, item) => total + item.price, 0) + order.delivery_price
     return ok(this.orderJson(order))
   }
 }

@@ -29,7 +29,7 @@ export function CheckoutFrame({ step, order, error, retry, children }: {
           <PageLoading />
         )}
       </section>
-      {order !== undefined && <OrderSummary order={order} />}
+      {order !== undefined && <OrderSummary step={step} order={order} />}
     </>
   )
 }

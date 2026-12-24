@@ -112,6 +112,7 @@ test('signed in buyer orders right away', async ({ page, request, backend }) => 
   await page.getByRole('button', { name: 'Калуга, Калужская обл., Россия' }).click()
   await expect(page.getByRole('radio', { name: 'Пункт выдачи' })).toBeChecked()
   await page.getByRole('radio', { name: /ул\. Кирова, 1/ }).check()
+  await page.getByRole('radio', { name: 'При получении' }).check()
   await page.getByRole('button', { name: 'Проверить заказ' }).click()
   await expect(page.getByText('Пункт выдачи: Калуга, ул. Кирова, 1')).toBeVisible()
   await page.getByRole('button', { name: 'Завершить оформление' }).click()
@@ -119,7 +120,7 @@ test('signed in buyer orders right away', async ({ page, request, backend }) => 
 
   const order = backend.lastOrder()
   expect(orderedItems(order)).toEqual([{ product: product.id, quantity: 1 }])
-  expect(order).toMatchObject({ delivery: 12, delivery_info: 'СДЭК, пункт выдачи KLG2: Калуга, ул. Кирова, 1' })
+  expect(order).toMatchObject({ delivery: 12, delivery_info: 'СДЭК, пункт выдачи KLG2: Калуга, ул. Кирова, 1', payment: 4 })
   expect(order?.shipment).toMatchObject({ mode: 'office', point_code: 'KLG2', city_code: 438 })
   expect(backend.requestsTo('POST', /\/check\/$/)).toEqual([])
   expect(backend.smsLog).toEqual([])
