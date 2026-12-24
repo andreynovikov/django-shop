@@ -27,7 +27,7 @@ import datetime
 import re
 import unicodedata
 from functools import reduce
-from itertools import combinations
+from itertools import chain, combinations
 from operator import and_, or_
 
 from django.contrib.postgres.search import SearchQuery, SearchRank, TrigramSimilarity, quote_lexeme
@@ -336,6 +336,7 @@ class Search:
         self.correction = None  # the query as it was understood, when some words were corrected
         self.partial = False  # no product is just what the query says, those found are the closest
         self.query = self.ranked_by = None
+        self.segments = []  # what the products are found by
         self.thing = []  # what the query names, without brands, models and what it is for: segments
         self.general = False  # the query is one word that names many things, such as 'нитки'
 
@@ -413,7 +414,8 @@ class Search:
         # In an AND ts_rank counts pairs of different words, so it must not have the terms of the thing twice: a product
         # with one of the synonyms has no pair and ranks at zero
         self.ranked_by = ' | '.join(' & '.join(map(anywhere, segments)) for segments in ways)
-        self.thing = list({segment: None for segments in ways for segment in segments if segment.names_thing})
+        self.segments = list({segment: None for segments in ways for segment in segments})
+        self.thing = [segment for segment in self.segments if segment.names_thing]
         self.general = len(ways) == 1 and list(ways[0]) == self.thing and len(self.thing) == 1
         return True
 
@@ -497,6 +499,22 @@ class Search:
             turn = Window(RowNumber(), partition_by=F('type_prefix'), order_by=[rank.desc(), 'pk'])
             rank = ExpressionWrapper(rank / Power(Cast(turn, FloatField()), Value(TAKE_TURNS)), output_field=FloatField())
         return found.annotate(rank=rank).order_by('-enabled', '-rank')
+
+    def matched_words(self, titles):
+        """
+        The words of the titles that the query means and doesn't begin itself: other forms of its words, 'лапка' for
+        'лапки', and synonyms, 'janome' for 'джаноме'
+        """
+        titles = [WORD.findall(normalize(title)) for title in titles]
+        stems = stems_of(unmix(word) for words in titles for word in words)
+        typed = tuple(word for segment in self.segments for word in segment.words)
+        meant = [set(found) for segment in self.segments for found in [*segment.alternatives, *((form,) for form in segment.forms)]]
+        matched = {}
+        for words in titles:
+            have = {word: stems[unmix(word)] for word in words}
+            found = {stem for phrase in meant if phrase.issubset(chain.from_iterable(have.values())) for stem in phrase}
+            matched.update({word: None for word in words if not found.isdisjoint(have[word]) and not word.startswith(typed)})
+        return list(matched)
 
     def is_the_thing(self):
         """ Whether a product's type says no more than the query, or all that it names: 'нитки' for 'нитки швейные' """

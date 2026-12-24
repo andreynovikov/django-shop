@@ -194,6 +194,8 @@ class ProductViewSet(viewsets.ReadOnlyModelViewSet):
             suggestions['correction'] = found.correction
         if found.partial:
             suggestions['partial'] = True
+        if matched := found.matched_words([product['title'] for product in suggestions['products']]):
+            suggestions['matched'] = matched
         return Response(suggestions)
 
     @action(detail=False)

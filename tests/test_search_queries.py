@@ -289,6 +289,27 @@ class SuggestionsTests(Base):
         self.assertEqual(set(self.found('l;fyj')), {2, 7})
         self.assertEqual(self.suggestions('l;fyj')['correction'], 'джано')
 
+    def test_matched_words(self):
+        SearchSynonym.objects.create(words='джаноме', meanings='janome')
+        SearchSynonym.objects.create(words='строчилка', meanings='швейная машина')
+        add_product(10, title='Стенд, швейная МАШИНА', enabled=True, sites=[self.site])
+        add_product(11, title='Стол, машина большая', type_prefix='Швейная машина', enabled=True, sites=[self.site])
+        add_product(12, title='Замок для сумки', enabled=True, sites=[self.site])
+        self.index()
+        for text, matched in (
+            ('игла', {'иглы'}),
+            ('игла джинсы', {'иглы'}),  # the storefront has the words typed
+            ('шпулька джаноме', {'шпульки', 'janome'}),
+            ('шпульку janomr', {'шпульки'}),  # those of the corrected text too
+            ('замки', {'замок'}),
+            ('стенд строчилка', {'швейная', 'машина'}),
+        ):
+            with self.subTest(text):
+                self.assertEqual(set(self.suggestions(text)['matched']), matched)
+        for text in ('шпульки', 'шпул', 'family', 'стол строчилка', 'щщщщщ'):  # 'машина' alone is no 'швейная машина'
+            with self.subTest(text):
+                self.assertNotIn('matched', self.suggestions(text))
+
     def test_unfinished_word_that_looks_like_a_stop_word(self):
         add_product(10, title='Ножницы портновские', enabled=True, sites=[self.site])
         add_product(11, title='Лапка для молнии', enabled=True, sites=[self.site])

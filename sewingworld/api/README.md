@@ -31,7 +31,9 @@ tests check this API's schema.
   `logs/`, out of the repository.
 - `products/suggestions/` is for the search box: popular `queries` and the best `products` for a text whose last word may
   be unfinished, with `correction` and `partial` as in the list. It takes the list's parameters: a storefront sends the
-  same flags, so that it suggests only what its search page finds. The list keeps taking words as they are.
+  same flags, so that it suggests only what its search page finds. The list keeps taking words as they are. To highlight
+  what was found, mark the words that begin with the typed (or corrected) ones, and the whole words of `matched`: other
+  forms and synonyms, 'лапка' for 'лапки'.
 - The list counts the searches with nothing but a text (`ProductFilterSet.only_text`, first page, no `ta`) for the staff's
   list of queries and the popular ones, see `shop/search_queries.py`. Keep it free of who searched: no user, address or
   session, and no text that looks like a phone number or an e-mail address.
