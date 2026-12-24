@@ -1,6 +1,5 @@
 import { Product, ProductInfo } from "@/lib/types"
 
-
 const delSizes = {
   xs: 'text-xs',
   sm: 'text-sm',

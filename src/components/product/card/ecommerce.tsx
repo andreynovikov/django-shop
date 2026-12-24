@@ -6,7 +6,6 @@ import Link from 'next/link'
 import { eCommerce } from '@/lib/ymec'
 import { Category, ProductInfo } from '@/lib/types'
 
-
 interface ProductCardImpressionProps {
   product: ProductInfo
   gtmList?: string

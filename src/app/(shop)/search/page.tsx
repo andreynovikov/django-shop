@@ -1,7 +1,8 @@
 import { Suspense } from 'react'
 import { Metadata } from 'next'
 
-import SearchResults, { SearchResultsLoading } from '@/components/product/search-results'
+import { SearchResults } from '@/components/product/search'
+import { SearchResultsLoading } from '@/components/product/search-results'
 
 // The page is static, the query is read and the products are loaded in the browser
 export const metadata: Metadata = {

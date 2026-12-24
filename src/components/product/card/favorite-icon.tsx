@@ -7,7 +7,6 @@ import Tooltip from '@/components/ui/tooltip'
 import useFavorites from '@/lib/favorites'
 import { ProductInfo } from '@/lib/types'
 
-
 export default function FavoriteIcon({ product }: { product: ProductInfo }) {
   const { favorites, favoritize, unfavoritize } = useFavorites()
 

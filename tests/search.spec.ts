@@ -45,6 +45,12 @@ test('failed search says so and offers to search again', async ({ page }) => {
 })
 
 test('search lists what the backend finds, best first, with the products off the catalog', async ({ page, request }) => {
+  // only sewing-world.ru itself still asks it, see search-diginetica.spec.ts
+  const digineticaRequests: string[] = []
+  page.on('request', request => {
+    if (new URL(request.url()).hostname.endsWith('.diginetica.net'))
+      digineticaRequests.push(request.url())
+  })
   const response = await request.get('/api/v0/products/?text=janome&enabled=true&page_size=15')
   const found = await response.json() as PaginatedResult<ProductInfo>
   expect(found.results.length).toBeGreaterThan(1)
@@ -59,6 +65,7 @@ test('search lists what the backend finds, best first, with the products off the
   expect(params.has('show_on_sw')).toBe(false)
   // an ordering would replace the backend's
   expect(params.get('ordering') ?? '').toBe('')
+  expect(digineticaRequests).toEqual([])
 })
 
 test('search filters by manufacturer and stock', async ({ page, isMobile, request }) => {
