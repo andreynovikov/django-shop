@@ -7,7 +7,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("shop", "0313_cdek_registration"),
+        ("shop", "0315_cdek_payouts"),
         ("sites", "0002_alter_domain_unique"),
     ]
 
