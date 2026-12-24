@@ -1178,6 +1178,47 @@ class IntegrationNumberTests(Base):
         self.assertEqual(list(inputs), ['delivery_tracking_number'])
 
 
+class DeliveryChoiceTests(Base):
+    """ The ways of delivery in an order's form: a service that is no more is there only for the orders that went by it """
+    open = IntegrationNumberTests.open
+
+    def setUp(self):
+        super().setUp()
+        Contractor.objects.filter(pk=self.seller.pk).update(is_seller=True)  # else the form can't show it
+        mock.patch('sewingworld.notifications.publish').start()
+        self.addCleanup(mock.patch.stopall)
+
+    def offered(self, order):
+        """ The gone services that the order's page offers """
+        form = self.admin.change_view(self.request(query={}), str(order.pk)).context_data['adminform'].form
+        choices = [value for value, _ in form.fields['delivery'].widget.choices]
+        self.assertEqual(len(choices), len(set(choices)))
+        self.assertLessEqual({Order.DELIVERY_UNKNOWN, Order.DELIVERY_CDEK, Order.DELIVERY_POST}, set(choices))
+        return {value for value in choices if value in Order.DELIVERY_GONE}
+
+    def save(self, order, **fields):
+        _, _, data = self.open(order)
+        response = self.admin.change_view(self.request({**data, '_continue': 'yes', **fields}), str(order.pk))
+        order.refresh_from_db()
+        return response
+
+    def test_gone_services_are_not_offered(self):
+        order = self.order(delivery=Order.DELIVERY_COURIER)
+        self.assertEqual(self.offered(order), set())
+        for gone in Order.DELIVERY_GONE:
+            response = self.save(order, delivery=[str(gone)])
+            self.assertIn('delivery', response.context_data['adminform'].form.errors)
+            self.assertEqual(order.delivery, Order.DELIVERY_COURIER)
+
+    def test_an_old_order_keeps_its_service(self):
+        for gone in Order.DELIVERY_GONE:
+            with self.subTest(gone):
+                order = self.order(delivery=gone)
+                self.assertEqual(self.offered(order), {gone})
+                self.assertEqual(self.save(order, manager_comment=['Проверен']).status_code, 302)
+                self.assertEqual((order.delivery, order.manager_comment), (gone, 'Проверен'))
+
+
 class StaffIntegrationTests(Base):
     """
     Orders of an integration whose orders staff add (Integration.manual_orders), such as goods sent to a marketplace's

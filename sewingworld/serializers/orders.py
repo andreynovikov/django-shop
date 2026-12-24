@@ -78,13 +78,14 @@ class OrderSerializer(OrderReceiptMixin, OrderPaymentMixin, OrderCheckoutMixin, 
     total = NumberReadOnlyField()
     status_text = serializers.SerializerMethodField()
     payment_text = serializers.SerializerMethodField()
+    delivery_text = serializers.SerializerMethodField()
     store = StoreListSerializer(read_only=True, allow_null=True)
     shipment = serializers.SerializerMethodField(help_text='Where CDEK delivers the order, of delivery 12')
 
     class Meta:
         model = Order
         fields = ('id', 'created', 'status', 'status_text', 'payment', 'payment_text', 'paid', 'payable', 'total',
-                  'delivery', 'delivery_price', 'delivery_tracking_number', 'delivery_info',
+                  'delivery', 'delivery_text', 'delivery_price', 'delivery_tracking_number', 'delivery_info',
                   'delivery_dispatch_date', 'delivery_handing_date', 'delivery_time_from', 'delivery_time_till',
                   'store', 'shipment', 'name', 'phone', 'email', 'postcode', 'city', 'address', 'is_firm', 'firm_name',
                   'firm_address', 'firm_details', 'items', 'comment', 'receipt_url', 'in_checkout', 'checkout_completed')
@@ -105,6 +106,9 @@ class OrderSerializer(OrderReceiptMixin, OrderPaymentMixin, OrderCheckoutMixin, 
 
     def get_payment_text(self, obj) -> str:
         return obj.get_payment_display()
+
+    def get_delivery_text(self, obj) -> str:
+        return obj.get_delivery_display()
 
 
 class OrderItemFullSerializer(serializers.ModelSerializer):
