@@ -119,8 +119,8 @@ class OrderItemFullSerializer(serializers.ModelSerializer):
 
 class OrderFullSerializer(serializers.ModelSerializer):
     """
-    Any order as a whole, for the holder of the api_read_orders permission: all but the checkout's idempotency key and
-    the admin's lock. Related objects are ids.
+    Any order as a whole, for the holder of the api_read_orders permission: all but the checkout's idempotency key, the
+    admin's lock and the recipient for CDEK, which only the admin has. Related objects are ids.
     """
     items = OrderItemFullSerializer(many=True, read_only=True)
     products_price = NumberReadOnlyField()
@@ -133,7 +133,7 @@ class OrderFullSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Order
-        exclude = ('basket_checkout_key', 'owner', 'lock_token', 'locked_until')
+        exclude = ('basket_checkout_key', 'owner', 'lock_token', 'locked_until', 'recipient_name', 'recipient_phone')
         # Read only, so all required in the schema: a customer's order (OrderList, Order) then doesn't pass for this one
         read_only_fields = tuple(field.name for field in Order._meta.concrete_fields)
 
