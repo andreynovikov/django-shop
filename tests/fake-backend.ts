@@ -116,6 +116,18 @@ const PAYMENT_TEXTS: Record<number, string> = {
   [PAYMENT_COD]: 'наложенный платёж',
 }
 
+// Order.DELIVERY_CHOICES in shop/models/order.py
+const DELIVERY_TEXTS: Record<number, string> = {
+  1: 'курьер',
+  3: 'получу сам в магазине',
+  4: 'транспортная компания',
+  8: 'почта России',
+  9: 'OZON',
+  12: 'СДЭК',
+  98: 'экспресс',
+  99: 'уточняется',
+}
+
 const PAGE_SIZE = 20
 const MAX_QUANTITY = 32767  // the range of BasketItem.quantity
 const CODE_MAX_ATTEMPTS = 5
@@ -406,6 +418,7 @@ export class FakeBackend {
     const { items = [], ...fields } = order
     const status = fields.status ?? STATUS_NEW
     const payment = fields.payment ?? PAYMENT_UNKNOWN
+    const delivery = fields.delivery ?? DELIVERY_UNKNOWN
     const created: FakeOrder = {
       id: this.nextId.order++,
       created: new Date().toISOString(),
@@ -415,7 +428,8 @@ export class FakeBackend {
       payment_text: PAYMENT_TEXTS[payment] ?? '',
       paid: false,
       total: 0,
-      delivery: DELIVERY_UNKNOWN,
+      delivery,
+      delivery_text: DELIVERY_TEXTS[delivery] ?? '',
       delivery_price: 0,
       delivery_tracking_number: '',
       delivery_info: '',
@@ -1368,6 +1382,7 @@ export class FakeBackend {
       Object.assign(fields, { delivery_price: 0, payment: PAYMENT_UNKNOWN })
     Object.assign(order, fields, priced)
     order.payment_text = PAYMENT_TEXTS[order.payment] ?? order.payment_text
+    order.delivery_text = DELIVERY_TEXTS[order.delivery] ?? order.delivery_text
     order.total = order.items.reduce((total, item) => total + item.price, 0) + order.delivery_price
     return ok(this.orderJson(order))
   }

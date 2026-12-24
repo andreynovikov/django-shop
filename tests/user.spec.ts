@@ -7,6 +7,7 @@ import {
 } from '@/components/order/status-badge'
 
 import { findSewingMachines } from './api'
+import { UNPRICED } from './fake-backend'
 import { test, expect, gotoHydrated } from './fixtures'
 
 let order: Order
@@ -138,10 +139,40 @@ test('order shipped by CDEK shows its address and tracking code', async ({ page,
   })
   await page.goto(`/user/orders/${shipped.id}/`)
 
-  const delivery = page.getByRole('listitem').filter({ hasText: 'Доставка транспортной компанией по адресу:' })
+  const delivery = page.getByRole('listitem').filter({ hasText: 'Доставка СДЭК по адресу:' })
   await expect(delivery).toContainText('Калуга, ул. Глаголева, 2А')
   await expect(page.getByRole('listitem').filter({ hasText: 'Трек-код:' })).toContainText('1106000001')
   await expect(page.getByText('СДЭК, г. Калуга, ул. Глаголева, 2А')).toBeVisible()
+})
+
+test('order page names every way of delivery', async ({ page, backend }) => {
+  const info = (order: { id: number }) => gotoHydrated(page, `/user/orders/${order.id}/`)
+  const row = (text: string) => page.getByRole('listitem').filter({ hasText: text })
+
+  await info(backend.addOrder({
+    status: STATUS_SENT, delivery: 8, postcode: '248000', city: 'Калуга', address: 'ул. Ленина, 5', delivery_tracking_number: '80110000000001',
+  }))
+  await expect(row('Доставка Почтой России по адресу:')).toContainText('248000, Калуга, ул. Ленина, 5')
+  await expect(row('Трек-код:')).toContainText('80110000000001')
+
+  // a carrier the page has no text of its own for, with the pickup point in the managers' words
+  await info(backend.addOrder({ status: STATUS_SENT, delivery: 9, address: 'ул. Ленина, 5', delivery_info: 'ОЗОН, Калуга, ул. Кирова, 1' }))
+  await expect(row('Способ доставки:')).toContainText('OZON')
+  await expect(page.getByText('ОЗОН, Калуга, ул. Кирова, 1')).toBeVisible()
+  await expect(page.getByText('ул. Ленина, 5')).toHaveCount(0)
+
+  // the city isn't said twice
+  await info(backend.addOrder({ status: STATUS_SENT, delivery: 98, city: 'Москва', address: 'Москва, Тверская, 1' }))
+  await expect(row('Экспресс-доставка по адресу:')).toHaveText('Экспресс-доставка по адресу: Москва, Тверская, 1')
+
+  // nor what the checkout wrote of CDEK, while the managers' own line is there
+  await info(backend.addOrder({
+    status: STATUS_SENT, delivery: DELIVERY_CDEK, city: 'Калуга', address: 'ул. Ленина, 5', delivery_info: 'СДЭК до двери, Калуга\nПозвоните за час',
+    shipment: { mode: 'door', point_code: '', point_address: '', city_code: 438, city: 'Калуга', ...UNPRICED },
+  }))
+  await expect(row('Доставка СДЭК по адресу:')).toContainText('Калуга, ул. Ленина, 5')
+  await expect(page.getByText('Позвоните за час')).toBeVisible()
+  await expect(page.getByText('СДЭК до двери')).toHaveCount(0)
 })
 
 test('collected bank-transfer order links to its bill', async ({ page, backend }) => {
