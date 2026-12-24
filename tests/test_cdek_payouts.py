@@ -194,11 +194,22 @@ class RecordTests(PayoutTestCase):
     def test_the_order_is_paid_by_what_the_customer_paid(self):
         order = self.order()
         payout = self.record(order)
-        self.assertEqual((order.paid, order.alert, order.status), (True, '', Order.STATUS_DONE))
+        self.assertEqual((order.paid, order.alert, order.status), (True, '', Order.STATUS_FINISHED))
         self.assertEqual(LogEntry.objects.get(object_id=str(order.pk)).user.phone, '000')
         self.fetch.assert_called_once_with(payout.pk)
         self.assertIsNone(tasks.record_payout.run(payout.pk))  # once
         self.fetch.assert_called_once()
+
+    def test_finishes_an_order_in_work_and_leaves_the_others_to_staff(self):
+        for status_before, status_after in (
+            (Order.STATUS_SENT, Order.STATUS_FINISHED), (Order.STATUS_DELIVERED_STORE, Order.STATUS_FINISHED),
+            (Order.STATUS_FINISHED, Order.STATUS_FINISHED), (Order.STATUS_RETURNING, Order.STATUS_RETURNING),
+            (Order.STATUS_UNCLAIMED, Order.STATUS_UNCLAIMED), (Order.STATUS_PROBLEM, Order.STATUS_PROBLEM),
+        ):
+            with self.subTest(status=status_before):
+                order = self.order(status=status_before)
+                self.record(order, registry_number=status_before)
+                self.assertEqual((order.paid, order.status), (True, status_after))
 
     def test_a_difference_under_a_rouble_is_rounding(self):
         order = self.order(delivery_price=Decimal('4819.60'))
@@ -208,7 +219,7 @@ class RecordTests(PayoutTestCase):
     def test_another_sum_is_the_managers_to_decide(self):
         order = self.order(alert='Перезвонить')
         self.record(order, payment_sum=Decimal('4500.50'))
-        self.assertFalse(order.paid)
+        self.assertEqual((order.paid, order.status), (False, Order.STATUS_DONE))
         self.assertEqual(order.alert, 'СДЭК: покупатель заплатил 4500.5 ₽, а заказ стоит 4820 ₽\nПерезвонить')
         self.fetch.assert_not_called()
         # the rest comes with another registry
@@ -216,7 +227,7 @@ class RecordTests(PayoutTestCase):
         self.assertTrue(order.paid)
 
     def test_an_order_marked_paid_by_hand_stays_so(self):
-        order = self.order(paid=True)
+        order = self.order(paid=True, status=Order.STATUS_FINISHED)
         payout = self.record(order)
         self.assertEqual((order.paid, order.alert), (True, ''))
         self.assertFalse(LogEntry.objects.exists())
@@ -234,7 +245,7 @@ class RecordTests(PayoutTestCase):
     def test_money_for_a_canceled_order(self):
         order = self.order(status=Order.STATUS_CANCELED)
         self.record(order)
-        self.assertEqual((order.paid, order.alert), (True, payouts.CANCELED_ALERT))
+        self.assertEqual((order.paid, order.status, order.alert), (True, Order.STATUS_CANCELED, payouts.CANCELED_ALERT))
 
     def test_a_line_without_money_changes_nothing(self):
         order = self.order(status=Order.STATUS_UNCLAIMED)
@@ -327,7 +338,7 @@ class FlowTests(PayoutTestCase):
               self.captureOnCommitCallbacks(execute=True)):
             tasks.sync_payouts.run()
         order.refresh_from_db()
-        self.assertEqual((order.paid, order.meta['fiscalInfo']['fnDocNumber']), (True, '1234'))
+        self.assertEqual((order.paid, order.status, order.meta['fiscalInfo']['fnDocNumber']), (True, Order.STATUS_FINISHED, '1234'))
 
 
 @override_settings(ROOT_URLCONF='tests.test_order_admin')  # the admin's URLs

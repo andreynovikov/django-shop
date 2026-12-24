@@ -4,7 +4,7 @@ not when the parcel is handed over (tracking.py leaves `paid` alone).
 
 CDEK lists the registries it paid by their day, each with its CDEK orders and what their customers paid. tasks.sync_payouts()
 keeps each line as a CdekPayout and finds its order (payout_order()), and tasks.record_payout() applies it once: the
-order becomes paid when the customer paid what it costs, otherwise the managers get an alert and decide. CDEK shows only
+order becomes paid and "выполнен" when the customer paid what it costs, otherwise the managers get an alert and decide. CDEK shows only
 the registries made after the account's keys were first used, so the orders of earlier ones are marked by hand.
 
 CDEK gives the customer the receipt, from a cash register of its own: tasks.fetch_receipt() keeps its fiscal data in the
@@ -17,6 +17,7 @@ from decimal import Decimal, InvalidOperation
 from django.db.models import Sum
 from django.utils import timezone
 
+from integrations.orders import FULFILLMENT_STATUSES
 from shop.models import CdekPayout, Order, Shipment, ShopUser
 from shop.models.contractor import CARRIER_RECEIPT
 from shop.tasks.workflow import with_alert, write_order
@@ -32,6 +33,10 @@ ROUNDING = Decimal('1')
 # The type of a registry's line about an order; the other one, SAS, is of the services of CDEK's warehouses
 ORDER_BASIS = 'ORDER'
 RECEIPT = 'CASH_RECEIPT_IN'
+
+# The orders that a payout finishes: those in work, and those handed over. The others, such as canceled or returning
+# ones, are left to staff
+FINISHED_BY_PAYOUT = (*FULFILLMENT_STATUSES, Order.STATUS_DONE)
 
 PAID_TWICE_ALERT = 'СДЭК: покупатель заплатил при получении, а заказ уже оплачен'
 CANCELED_ALERT = 'СДЭК: пришла оплата за отменённый заказ'
@@ -122,6 +127,8 @@ def order_payment(order, received):
         text = f'СДЭК: покупатель заплатил {roubles(received)} ₽, а заказ стоит {roubles(total)} ₽'
         return {'alert': with_alert(order.alert, text)}
     fields = {'paid': True}
+    if order.status in FINISHED_BY_PAYOUT:
+        fields['status'] = Order.STATUS_FINISHED
     if order.status == Order.STATUS_CANCELED:
         fields['alert'] = with_alert(order.alert, CANCELED_ALERT)
     return fields
