@@ -4,8 +4,11 @@ import { useEffect } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 
+import { PAYMENT_CARD } from '@/components/order/status-badge'
+
 import { CheckoutFrame } from './frame'
 import { checkoutPath, useCheckoutOrder } from './order'
+import { pricedDelivery } from './price'
 
 // The end of the checkout, once it is completed or the managers have taken the order up
 export function CheckoutComplete() {
@@ -27,10 +30,17 @@ export function CheckoutComplete() {
           <p className="mb-4">
             Регистрационный номер Вашего заказа: <b>{order.id}</b>.
           </p>
-          <p className="mb-4">
-            Наш менеджер свяжется с Вами, уточнит состав заказа, согласует способ оплаты,
-            стоимость и время доставки.
-          </p>
+          {pricedDelivery(order) ? (
+            <p className="mb-4">
+              Наш менеджер проверит заказ и свяжется с Вами, если понадобится что-то уточнить.
+              {order.payment === PAYMENT_CARD && ' Когда заказ можно будет оплатить картой, мы Вам сообщим.'}
+            </p>
+          ) : (
+            <p className="mb-4">
+              Наш менеджер свяжется с Вами, уточнит состав заказа, согласует способ оплаты,
+              стоимость и время доставки.
+            </p>
+          )}
           {order.email && user && (
             user.email.toLowerCase() !== order.email.toLowerCase() ? (
               <p className="mb-4">

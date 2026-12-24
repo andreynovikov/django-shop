@@ -1,5 +1,5 @@
 import { orderSearchParamsSerializer } from '@/lib/search-params'
-import { CdekCity, CdekPoint, DeliveryChoice, DeliveryOption, Order, OrderInfo, PaginatedResult, ReservationOutcome, ReserveAvailability, ReserveRequest,
+import { CdekCity, CdekPlace, CdekPoint, CdekQuotes, DeliveryChoice, DeliveryOption, Order, OrderInfo, PaginatedResult, ReservationOutcome, ReserveAvailability, ReserveRequest,
   StoreReservations } from '@/lib/types'
 import { apiFetch, FormDataJson } from './fetch'
 
@@ -16,6 +16,7 @@ export const orderKeys = {
   delivery: (id: number) => [...orderKeys.detail(id), 'delivery'],
   cdekCities: (id: number, query: string) => [...orderKeys.delivery(id), 'cities', query],
   cdekPoints: (id: number, city: number) => [...orderKeys.delivery(id), 'points', city],
+  cdekQuotes: (id: number, place: CdekPlace | null) => [...orderKeys.delivery(id), 'quotes', place],
   // under orderKeys.all, so it is reset with the user (userReferences)
   reserve: (product: number) => [...orderKeys.reserveAll(), product],
   reserveAll: () => [...orderKeys.all, 'reserve'],
@@ -96,7 +97,7 @@ export async function updateOrder(id: number, body: FormDataJson) {
 
 // The checkout steps of a new order placed from the cart. Each answers 409 once the order isn't in checkout any more.
 
-// The ways of delivery the order's site offers, in their order, without prices
+// The ways of delivery the order's site offers, in their order, without prices: CDEK's are in loadCdekQuotes()
 export async function loadDeliveryOptions(id: number) {
   return await apiFetch<DeliveryOption[]>(`orders/${id}/delivery/`)
 }
@@ -114,6 +115,12 @@ export async function loadCdekCities(id: number, query: string) {
 // The city's CDEK pickup points where the buyer can take the order
 export async function loadCdekPoints(id: number, city: number) {
   return await apiFetch<CdekPoint[]>(`orders/${id}/delivery/cdek/points/?` + new URLSearchParams({ city: String(city) }))
+}
+
+// What CDEK's delivery to the place costs the buyer. The backend keeps the prices for half an hour.
+export async function loadCdekQuotes(id: number, place: CdekPlace) {
+  const params = Object.entries(place).map(([name, value]) => [name, String(value)])
+  return await apiFetch<CdekQuotes>(`orders/${id}/delivery/cdek/quotes/?` + new URLSearchParams(params))
 }
 
 // Completes the checkout: the notices of the new order that still wait go now. A completed order answers as it is.

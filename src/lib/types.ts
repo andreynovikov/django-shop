@@ -455,25 +455,52 @@ export interface OrderShipment {
   point_address: string
   city_code: number | null
   city: string
+  tariff_code: number | null // once the delivery is priced: the order's delivery_price is of this tariff
+  period_min: number | null // working days on the way
+  period_max: number | null
   cdek_number: string
 }
 
-// A way of delivery that the order's site offers at checkout, without a price: the managers agree on it
+// A way of delivery that the order's site offers at checkout, without a price: the managers agree on it, or CDEK's are
+// in CdekQuotes
 export interface DeliveryOption {
   delivery: number
   title: string
   description?: string
   stores: StoreInfo[] // where the order can be picked up, of pickup (delivery 3)
   cdek: boolean // the buyer chooses a CDEK pickup point or the door
+  notice: string // why only a manager can price CDEK's delivery of the order; empty when CdekQuotes has the prices
 }
 
-// The buyer's choice of the delivery: one of the options, with the store of pickup or where CDEK brings the order
-export interface DeliveryChoice {
+// Where CDEK brings the order, by its codes: the point is for the pickup point only
+export interface CdekPlace {
+  mode: CdekChoiceMode
+  city_code: number
+  point_code?: string
+}
+
+// CDEK's delivery to a place: the cheapest tariff and the fastest, one when it is both. A price is null for a payment
+// that the order can't have there.
+export interface CdekTariff {
+  tariff_code: number
+  price_card: number | null // paid by card on the site once managers have collected the order
+  price_cod: number | null // paid on delivery
+  period_min: number // working days on the way
+  period_max: number
+}
+
+export interface CdekQuotes {
+  tariffs: CdekTariff[] // empty when only a manager can price the delivery
+  notice: string // what to tell the buyer then
+}
+
+// The buyer's choice of the delivery: one of the options, with the store of pickup or where CDEK brings the order, and
+// one of its tariffs with the payment when it has the prices
+export interface DeliveryChoice extends Partial<CdekPlace> {
   delivery: number
   store?: number
-  mode?: CdekChoiceMode
-  city_code?: number
-  point_code?: string
+  tariff_code?: number
+  payment?: number
 }
 
 export interface CdekCity {
