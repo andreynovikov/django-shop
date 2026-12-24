@@ -8,9 +8,10 @@ __all__ = ['DeliveryOption']
 
 class DeliveryOption(models.Model):
     """
-    A way of delivery that a site's checkout offers the buyer of a new order, in their order, without a price: the
-    managers agree on it. Pickup offers the site's stores that have a warehouse, and CDEK, while the order's seller
-    has an enabled CDEK account, its pickup points, parcel lockers or the door (sewingworld/api/checkout.py).
+    A way of delivery that a site's checkout offers the buyer of a new order, in their order. Pickup offers the site's
+    stores that have a warehouse, and CDEK, while the order's seller has an enabled CDEK account, its pickup points or
+    the door (sewingworld/api/checkout.py). The managers agree on the price, except for the CDEK orders that
+    integrations/cdek/offers.py prices.
     """
     site = models.ForeignKey(Site, verbose_name='сайт', related_name='delivery_options', on_delete=models.CASCADE)
     delivery = models.SmallIntegerField('доставка', choices=Order.DELIVERY_CHOICES)
