@@ -36,11 +36,12 @@ MOSCOW = 44
 KALUGA_REGION = 40
 FAR = 23  # Новосибирская область
 TARIFFS = '/v2/calculator/tarifflist'
-TARIFF = '/v2/calculator/tariff'
+PRICES = '/v2/calculator/tariffAndService'
 POINTS = '/v2/deliverypoints'
 CITIES = '/v2/location/cities'
 OFFICE = {'mode': Shipment.MODE_OFFICE, 'point_code': 'KLG1', 'point_address': 'Калуга, ул. Глаголева, 2А', 'city_code': KALUGA, 'city': 'Калуга'}
 DOOR = {'mode': Shipment.MODE_DOOR, 'point_code': '', 'point_address': '', 'city_code': KALUGA, 'city': 'Калуга'}
+NOT_INSURED = 'Доп услуга "Страхование" недоступна'
 PLACE = {'weight': 5000, 'length': 50, 'width': 40, 'height': 30}
 
 
@@ -128,16 +129,23 @@ class ShippingTestCase(CdekTestCase):
         ], query={'code': [str(KALUGA)], 'country_codes': ['RU']})
 
     def expect_quotes(self, *tariffs, priced=(), insured='10000', place=PLACE, **route):
-        """ The list of tariffs, then the prices of those chosen: [(code, price with VAT and insurance)] """
+        """
+        The list of tariffs, then their prices, [(code, price with VAT and insurance)], unless none is to be asked
+        for. A tariff without one can't be insured.
+        """
         body = {'type': 1, 'shipment_point': 'MSK660', 'from_location': {'code': MOSCOW}, 'to_location': {'code': KALUGA},
                 'packages': [place], 'delivery_point': 'KLG1', **route}
         body = {name: value for name, value in body.items() if value is not None}
         self.cdek.expect(SPEC, TARIFFS, 'POST', {'tariff_codes': list(tariffs)}, body=body)
-        for code, price in priced:
-            days = next(listed['period_max'] for listed in tariffs if listed['tariff_code'] == code)
-            self.cdek.expect(SPEC, TARIFF, 'POST', {
-                'delivery_sum': price / 2, 'period_min': days - 1, 'period_max': days, 'weight_calc': 5000, 'currency': 'RUB', 'total_sum': price,
-            }, body={**body, 'tariff_code': code, 'services': [{'code': 'INSURANCE', 'parameter': insured}]})
+        if priced is None:
+            return
+        prices = dict(priced)
+        refused = {'errors': [{'code': 've_additional_service_unavailable', 'additional_code': '0x1', 'message': NOT_INSURED}]}
+        self.cdek.expect(SPEC, PRICES, 'POST', {'tariff_codes': [{
+            'tariff_code': str(listed['tariff_code']), 'status': str(listed['tariff_code'] in prices).lower(),
+            'result': {**{field: listed[field] for field in ('delivery_sum', 'period_min', 'period_max')}, 'weight_calc': 5000,
+                       'currency': 'RUB', 'total_sum': prices[listed['tariff_code']]} if listed['tariff_code'] in prices else refused,
+        } for listed in tariffs]}, body={**body, 'services': [{'code': 'INSURANCE', 'parameter': insured}]})
 
 
 class PricingTests(ShippingTestCase):
@@ -277,36 +285,33 @@ class BoxTests(ShippingTestCase):
 
 
 class QuoteTests(ShippingTestCase):
-    def quotes(self, order, destination=OFFICE, **kwargs):
-        return quotes.quotes(self.account, order, destination, KALUGA_REGION, **kwargs)
+    def quotes(self, order, destination=OFFICE):
+        return quotes.quotes(self.account, order, destination, KALUGA_REGION)
 
-    def test_the_cheapest_and_the_fastest_of_the_mode(self):
+    def test_every_tariff_of_the_mode_the_cheapest_first(self):
         self.expect_token()
         self.expect_sender()
-        self.expect_quotes(tariff(136, 300, 4), tariff(234, 250, 6), tariff(62, 900, 2), tariff(137, 100, 1, mode=3), tariff(368, 90, 1, mode=7),
-                           priced=[(234, 451.2), (62, 1200)])
-        cheapest, fastest = self.quotes(self.order())
-        self.assertEqual((cheapest.tariff_code, cheapest.quoted_cost, cheapest.price_prepaid, cheapest.price_cod, cheapest.period_min, cheapest.period_max),
-                         (234, Decimal('451.2'), 460, 460, 5, 6))
-        self.assertEqual((fastest.tariff_code, fastest.price_prepaid), (62, 1200))
+        self.expect_quotes(tariff(62, 900, 2), tariff(136, 300, 4), tariff(234, 250, 6), tariff(483, 300, 3), tariff(137, 100, 1, mode=3),
+                           tariff(368, 90, 1, mode=7), priced=[(62, 1200), (136, 500), (234, 451.2), (483, 500), (137, 200), (368, 190)])
+        found = self.quotes(self.order())
+        self.assertEqual([(quote.tariff_code, quote.price_prepaid) for quote in found], [(234, 460), (483, 500), (136, 500), (62, 1200)])
+        self.assertEqual((found[0].quoted_cost, found[0].price_cod, found[0].period_min, found[0].period_max), (Decimal('451.2'), 460, 5, 6))
 
-    def test_one_that_is_both(self):
+    def test_a_tariff_that_cannot_be_insured(self):
         self.expect_token()
         self.expect_sender()
-        self.expect_quotes(tariff(136, 250, 3), tariff(234, 300, 3), priced=[(136, 451)])
+        self.expect_quotes(tariff(751, 100, 9), tariff(136, 250, 3), priced=[(136, 451)])
         self.assertEqual([quote.tariff_code for quote in self.quotes(self.order())], [136])
+        self.expect_quotes(tariff(751, 100, 9), tariff(752, 100, 9))
+        with self.assertRaisesMessage(CdekError, NOT_INSURED) as raised:
+            self.quotes(self.order())
+        self.assertEqual(str(raised.exception), NOT_INSURED)  # once
 
     def test_to_the_door(self):
         self.expect_token()
         self.expect_sender()
         self.expect_quotes(tariff(136, 250, 3), tariff(137, 400, 3, mode=3), priced=[(137, 600)], delivery_point=None)
         self.assertEqual([quote.tariff_code for quote in self.quotes(self.order(), DOOR)], [137])
-
-    def test_the_tariff_of_a_code(self):
-        self.expect_token()
-        self.expect_sender()
-        self.expect_quotes(tariff(136, 250, 3), tariff(234, 300, 5), priced=[(234, 600)])
-        self.assertEqual([quote.tariff_code for quote in self.quotes(self.order(), tariff_code=234)], [234])
 
     def test_boxes_yet_to_be_told_are_not_asked_about(self):
         with self.assertRaises(ShippingError):
@@ -315,7 +320,7 @@ class QuoteTests(ShippingTestCase):
     def test_no_tariff(self):
         self.expect_token()
         self.expect_sender()
-        self.expect_quotes(tariff(137, 400, 3, mode=3))
+        self.expect_quotes(tariff(137, 400, 3, mode=3), priced=None)
         with self.assertRaises(ShippingError):
             self.quotes(self.order())
 
@@ -879,10 +884,10 @@ class PopupTests(AdminTestCase):
         return {'mode': 'office', 'city': KALUGA, 'city_name': 'Калуга', 'point': 'KLG1', 'point_name': 'KLG1', 'priced_for': 'office KLG1', **fields}
 
     def expect_saving(self, order, **route):
-        self.expect_opening((136, 451), **route)
+        self.expect_opening((136, 451), (62, 1000), **route)
 
     def expect_opening(self, *priced, **route):
-        """ The questions about the destination and the tariffs, of which those in priced are priced """
+        """ The questions about the destination and the tariffs, with their prices """
         self.expect_token()
         self.expect_point(office())
         self.expect_sender()
@@ -1080,9 +1085,18 @@ class PopupTests(AdminTestCase):
         page = self.open(order, self.data(order, _register='1', tariff=136))
         self.assertContains(page, 'Заказ не оплачен')
         self.assertContains(page, 'value="136" data-price="460" checked')
+        self.assertContains(page, 'value="62" data-price="1000"')  # another may still be chosen
         order.refresh_from_db()
         self.assertEqual((order.delivery, order.shipments.count(), order.boxes.count()), (Order.DELIVERY_UNKNOWN, 0, 0))
         self.register.assert_not_called()
+
+    def test_a_tariff_that_cdek_no_longer_has(self):
+        order = self.order()
+        self.expect_saving(order)
+        page = self.open(order, self.data(order, _save='1', tariff=234))
+        self.assertContains(page, 'СДЭК больше не предлагает этот тариф, выберите другой')
+        self.assertContains(page, 'value="136" data-price="460"')
+        self.assertFalse(order.shipments.exists())
 
     def test_wrong_fields(self):
         order = self.order()

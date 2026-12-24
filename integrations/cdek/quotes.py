@@ -1,7 +1,7 @@
 """
-What CDEK charges for an order's delivery: the cheapest and the fastest of the tariffs, whatever their group, that
-bring its boxes from the point where the seller hands parcels over to the pickup point or the door. The tariff list
-leaves VAT and insurance out, so the tariffs chosen are priced one by one, insured for the whole price of the goods.
+What CDEK charges for an order's delivery by each of the tariffs, whatever their group, that bring its boxes from the
+point where the seller hands parcels over to the pickup point or the door. The tariff list has their names and modes but
+leaves VAT and insurance out, so CDEK is also asked for the prices with the insurance for the whole price of the goods.
 """
 from decimal import Decimal
 from typing import NamedTuple
@@ -9,7 +9,7 @@ from typing import NamedTuple
 from shop.models import Shipment
 
 from . import places
-from .client import ShippingError, request
+from .client import CdekError, ShippingError, request
 from .packages import measures, packed
 from .pricing import buyer_prices
 
@@ -58,30 +58,33 @@ def tariffs(account, fields, mode):
     return [tariff for tariff in places.listed(found) if tariff.get('delivery_mode') == DELIVERY_MODES[mode]]
 
 
-def chosen(found):
-    """ The cheapest tariff and the fastest, one when it is both """
-    cheapest = min(found, key=lambda tariff: (tariff['delivery_sum'], tariff['period_max'], tariff['tariff_code']))
-    fastest = min(found, key=lambda tariff: (tariff['period_max'], tariff['delivery_sum'], tariff['tariff_code']))
-    return [cheapest] if fastest['period_max'] == cheapest['period_max'] else [cheapest, fastest]
+def insured(account, order, fields):
+    """ {a tariff's code: its price and days with VAT and the insurance, or the "errors" that keep it from the order} """
+    insurance = [{'code': 'INSURANCE', 'parameter': f'{order.products_price:.0f}'}]
+    reply = request(account, 'POST', '/v2/calculator/tariffAndService', data={**fields, 'services': insurance})
+    found = reply.get('tariff_codes') if isinstance(reply, dict) else None
+    return {int(tariff['tariff_code']): tariff['result'] for tariff in places.listed(found)}  # codes in this reply are text
 
 
-def quotes(account, order, destination, region_code, tariff_code=None):
+def quotes(account, order, destination, region_code):
     """
-    The quotes of the cheapest and the fastest tariff, or of the tariff of the code alone, for the destination, the
-    fields of a shipment, in the region
+    The quotes of every tariff for the destination, the fields of a shipment, in the region, the cheapest first. A
+    tariff that can't be insured, as that of groupage, isn't one of them.
     """
     fields = route(account, order, destination)
     found = tariffs(account, fields, destination['mode'])
-    if tariff_code is not None:
-        found = [tariff for tariff in found if tariff['tariff_code'] == tariff_code]
     if not found:
         raise ShippingError('СДЭК не возит такие места по этому направлению')
-    insurance = [{'code': 'INSURANCE', 'parameter': f'{order.products_price:.0f}'}]
-    result = []
-    for tariff in found if tariff_code is not None else chosen(found):
-        priced = request(account, 'POST', '/v2/calculator/tariff',
-                         data={**fields, 'tariff_code': tariff['tariff_code'], 'services': insurance})
+    prices = insured(account, order, fields)
+    result, refusals = [], []
+    for tariff in found:
+        priced = prices.get(tariff['tariff_code'], {})
+        if priced.get('total_sum') is None:
+            refusals.extend(error['message'] for error in places.listed(priced.get('errors')) if error.get('message'))
+            continue
         cost = Decimal(str(priced['total_sum']))
         result.append(Quote(tariff['tariff_code'], tariff['tariff_name'], cost, *buyer_prices(order, cost, region_code),
                             priced['period_min'], priced['period_max']))
-    return result
+    if not result:
+        raise CdekError('; '.join(dict.fromkeys(refusals)) or 'нет цены ни одного тарифа')
+    return sorted(result, key=lambda quote: (quote.quoted_cost, quote.period_max, quote.tariff_code))

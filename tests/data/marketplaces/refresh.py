@@ -36,7 +36,7 @@ SOURCES = {
             '/v2/orders': ('get', 'post'),
             '/v2/orders/{uuid}': ('get', 'delete'),
             '/v2/calculator/tarifflist': 'post',
-            '/v2/calculator/tariff': 'post',
+            '/v2/calculator/tariffAndService': 'post',
             '/v2/print/orders': 'post',
             '/v2/print/orders/{uuid}': 'get',
             '/v2/print/orders/{uuid}.pdf': 'get',
@@ -178,7 +178,7 @@ def cdek_date_times(node):
 
 
 def normalize_cdek(spec):
-    """ What CDEK's test environment answered on 2026-12-22 and 2026-12-23, where its schema differs """
+    """ What CDEK's test environment answered from 2026-12-22 to 2026-12-24, where its schema differs """
     cdek_date_times(spec)
     token = spec['components']['schemas'].get('AuthResponseDto', {}).get('properties', {}).get('access_token', {})
     if token.get('format') == 'uuid':
@@ -203,6 +203,10 @@ def normalize_cdek(spec):
     if print_status.get('enum') == ['', '']:
         # The schema lost the names of the printed forms' statuses
         print_status['enum'] = ['ACCEPTED', 'PROCESSING', 'READY', 'INVALID', 'REMOVED']
+    priced = spec['components']['schemas'].get('CalculatorTariffWithServiceResultResponseDto', {})
+    if 'errors' in priced.get('properties', {}):
+        # A tariff that the services don't go with has the errors alone
+        priced.pop('required', None)
     for path in ('/v2/location/suggest/cities', '/v2/location/cities', '/v2/deliverypoints'):
         response = spec['paths'].get(path, {}).get('get', {}).get('responses', {}).get('200', {})
         content = response.get('content', {}).get('application/json', {})
