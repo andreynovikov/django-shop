@@ -417,6 +417,7 @@ export interface Order {
   payable: boolean // as OrderInfo's
   total: number
   delivery: number
+  delivery_text: string
   delivery_price: number
   delivery_tracking_number: string
   delivery_info: string
