@@ -18,8 +18,8 @@ snapshot records its source URL and SHA-256 or its upstream commit.
   from the [Wildberries product schema](https://dev.wildberries.ru/api/swagger/yaml/en/02-items.yaml).
 - `wb_orders.json` contains new orders, order listing, and status polling
   from the [Wildberries FBS orders schema](https://dev.wildberries.ru/api/swagger/yaml/en/03-orders-fbs.yaml).
-- `cdek.json` contains CDEK's token, order, tariff, printed form, webhook, city search, city and delivery point
-  operations from the [CDEK API v2 schema](https://gateway.cdek.ru/api-cdek-docs/web/docs/merged/file/openapi_api_v2_integration.json)
+- `cdek.json` contains CDEK's token, order, tariff, printed form, webhook, city search, city, delivery point,
+  payout registry and receipt operations from the [CDEK API v2 schema](https://gateway.cdek.ru/api-cdek-docs/web/docs/merged/file/openapi_api_v2_integration.json)
   behind [apidoc.cdek.ru](https://apidoc.cdek.ru).
 
 The Ozon extractor keeps RFC 3339 validation for posting dates and removes

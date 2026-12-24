@@ -48,6 +48,8 @@ SOURCES = {
             '/v2/location/suggest/cities': 'get',
             '/v2/location/cities': 'get',
             '/v2/deliverypoints': 'get',
+            '/v2/registries': 'get',
+            '/v2/check': 'get',
         },
     ),
 }

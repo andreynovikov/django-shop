@@ -18,10 +18,11 @@ from celery import shared_task
 from integrations.orders import RETRYABLE_ERRORS
 from shop import order_lock
 from shop.health import monitor
-from shop.models import CdekAccount, Order, Shipment, ShopUser
-from shop.tasks.workflow import change_locked_order, with_alert, write_order
+from shop.models import CdekAccount, CdekPayout, Order, Shipment, ShopUser
+from shop.tasks.workflow import change_locked_order, update_order, with_alert, write_order
 
 from .client import CdekError, ShippingError, reply_errors, request, seller_account
+from .payouts import apply_payout, payout_order, read_payouts, receipt_data, wants_receipt
 from .registration import (
     ALERT, UNPAID, active_shipment, alert_shipping, awaits_registration, payload, problems, queue_registration, shipping_alert, unanswered,
 )
@@ -43,6 +44,10 @@ READ_STATES = (Shipment.STATE_PENDING, Shipment.STATE_REGISTERED, Shipment.STATE
 FOLLOWED_AFTER = (5, 10, 15, 30, 60, 120, 300, 600, 600, 600, 1200, 1200)
 # How long CDEK may not know an order that it has just taken
 NEW_ORDER = timedelta(minutes=10)
+# The payouts of this many days are read again at each run, so that a while without CDEK or our worker loses none
+PAYOUT_DAYS = 14
+# How long after its day a payout without an order waits for one to get its number
+PAYOUT_WAITS = timedelta(days=60)
 # CDEK's order numbers are digits, an int64 in its API; ours have 10 or 11
 CDEK_NUMBER = re.compile(r'[0-9]{1,18}')
 
@@ -473,3 +478,76 @@ def update_shipping_alert(self, order_id):
     """ Writes the order's alert as registration.shipping_alert() has it when the order is free, as alert_order() does """
     return change_locked_order(
         self, order_id, lambda order: write_order(order, {'alert': shipping_alert(order)}, {}, ShopUser.objects.system_user(), BY))
+
+
+def queue_payouts():
+    """ Finds the orders of the payouts not applied yet, and queues the payouts that have one; returns their number """
+    queued = 0
+    waiting = CdekPayout.objects.filter(applied__isnull=True, payment_date__gte=timezone.localdate() - PAYOUT_WAITS)
+    for payout in waiting.select_related('account'):
+        if payout.order_id is None:
+            payout.order_id = payout_order(payout)
+            if payout.order_id is None:
+                logger.info('No order has the CDEK number %s of payout %s', payout.cdek_number, payout.pk)
+                continue
+            payout.save(update_fields=['order'])
+        record_payout.delay(payout.pk)
+        queued += 1
+    return queued
+
+
+@shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, retry_backoff=300, retry_jitter=False, max_retries=3)
+def sync_payouts(self):
+    """
+    Run by beat: reads the cash on delivery that CDEK paid out in the latest days (payouts.py), and has each payout pay
+    its order. CDEK's refusal of a day or an account holds up none of the others: the first is raised at the end, as
+    the run's failure.
+    """
+    today = timezone.localdate()
+    refused = []
+    with monitor(None, self.name):
+        for account in CdekAccount.objects.filter(enabled=True).order_by('pk'):
+            for days in range(PAYOUT_DAYS):
+                try:
+                    read_payouts(account, today - timedelta(days=days))
+                except CdekError as error:
+                    refused.append(error)
+                    if error.status in KEYS_REFUSED:
+                        break
+        queued = queue_payouts()
+        if refused:
+            raise refused[0]
+    return queued
+
+
+@shared_task(bind=True, autoretry_for=(DatabaseError,), max_retries=12, retry_backoff=300, retry_jitter=False)
+def record_payout(self, payout_id):
+    """ Applies the payout to its order when the order is free, as alert_order() does; then its receipt is asked for """
+    def change(order):
+        message = apply_payout(order, payout_id)
+        if wants_receipt(order):
+            fetch_receipt.delay_on_commit(payout_id)
+        return message
+    order_id = CdekPayout.objects.filter(pk=payout_id, applied__isnull=True).values_list('order_id', flat=True).first()
+    return change_locked_order(self, order_id, change) if order_id is not None else None
+
+
+@shared_task(bind=True, autoretry_for=RETRYABLE_ERRORS, retry_backoff=300, retry_jitter=False, max_retries=6)
+def fetch_receipt(self, payout_id):
+    """ Keeps the fiscal data of the receipt that CDEK gave the customer in the order that the payout paid """
+    payout = CdekPayout.objects.select_related('account', 'order').filter(pk=payout_id, account__enabled=True, order__isnull=False).first()
+    if payout is None or not wants_receipt(payout.order):
+        return None
+    with monitor(None, self.name):
+        try:
+            reply = request(payout.account, 'GET', '/v2/check', query={'cdek_number': payout.cdek_number})
+        except CdekError as error:
+            if not error.not_found:
+                raise
+            reply = None
+    fiscal = receipt_data(reply)
+    if fiscal is None:
+        logger.info('CDEK has no receipt of order %s, its number %s', payout.order_id, payout.cdek_number)
+        return None
+    update_order.delay(payout.order_id, {'meta': {'fiscalInfo': fiscal}})
+    return fiscal['fnDocNumber']

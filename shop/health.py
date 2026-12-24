@@ -141,7 +141,8 @@ METRIKA_OPERATIONS = {'shop.tasks.ym_upload_user', 'shop.tasks.ym_upload_order'}
 # CDEK's tasks, of its accounts as a whole rather than of an integration
 CDEK_OPERATIONS = {'integrations.cdek.tasks.sync_shipment', 'integrations.cdek.tasks.sync_open_shipments',
                    'integrations.cdek.tasks.ensure_webhooks', 'integrations.cdek.tasks.attach_shipment',
-                   'integrations.cdek.tasks.register_shipment'}
+                   'integrations.cdek.tasks.register_shipment', 'integrations.cdek.tasks.sync_payouts',
+                   'integrations.cdek.tasks.fetch_receipt'}
 # The sites' TLS certificates, one check for all of them: those named in the enabled nginx sites, as the Ansible role
 # reads them (deploy/ansible/roles/server/tasks/certificates.yml), each asked for by its name, which is its first domain,
 # from nginx on this server. certbot renews a certificate with a third of its lifetime left (30 of 90 days, and Let's
@@ -169,6 +170,8 @@ OPERATIONS = {
     'integrations.cdek.tasks.ensure_webhooks': Operation('подписка на уведомления СДЭК', timedelta(hours=13)),
     'integrations.cdek.tasks.attach_shipment': Operation('поиск отправлений СДЭК по номеру'),
     'integrations.cdek.tasks.register_shipment': Operation('регистрация отправлений СДЭК'),
+    'integrations.cdek.tasks.sync_payouts': Operation('получение выплат СДЭК', timedelta(hours=13)),
+    'integrations.cdek.tasks.fetch_receipt': Operation('получение чеков СДЭК'),
     'integrations.ozon.tasks.get_integration_unfulfilled_orders': Operation('получение заказов', timedelta(minutes=30)),
     'integrations.ozon.tasks.sync_integration_posting': Operation('уведомления о заказах'),
     'integrations.ozon.tasks.notify_product_stocks': Operation('передача остатков'),

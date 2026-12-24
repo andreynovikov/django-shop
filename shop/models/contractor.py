@@ -58,6 +58,9 @@ class Contractor(models.Model):
 # The keys of order.meta['fiscalInfo'] that every source of fiscal data (YooKassa's receipts, the ModulPOS terminals'
 # cash documents) fills, and receipt links are built of
 FISCAL_KEYS = ('sum', 'fnNumber', 'fnDocNumber', 'fnDocMark')
+# The 'issuer' of the fiscal data of a receipt that the carrier gave for the cash on delivery, from its own cash
+# register (integrations/cdek/payouts.py): the fiscal data operators of the shops' terminals don't have it
+CARRIER_RECEIPT = 'cdek'
 
 
 class PosTerminal(models.Model):
@@ -109,13 +112,16 @@ class PosTerminal(models.Model):
         The receipt of a paid order at the fiscal data operator, from its fiscal data (order.meta['fiscalInfo'] unless
         given). A receipt printed by a courier's ModulPOS terminal is at that terminal's operator, any other (YooKassa's,
         which has its registration status) at the operator of the seller's terminal. The seller's terminals are read
-        with all(), so that a prefetch of seller__posterminal_set serves an order list.
+        with all(), so that a prefetch of seller__posterminal_set serves an order list. A carrier's receipt has no link,
+        as its operator isn't known.
         """
         if not order.paid:
             return None
         if fiscal is None:
             fiscal = (order.meta or {}).get('fiscalInfo')
         if not isinstance(fiscal, dict) or fiscal.get('registration', 'succeeded') != 'succeeded':
+            return None
+        if fiscal.get('issuer') == CARRIER_RECEIPT:
             return None
         terminal = None
         if 'registration' not in fiscal and order.courier_id and order.courier.pos_terminal_id:
