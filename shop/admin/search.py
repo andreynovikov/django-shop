@@ -34,6 +34,13 @@ class FoundFilter(admin.SimpleListFilter):
         return queryset
 
 
+class CatalogSiteFilter(admin.RelatedFieldListFilter):
+    """ The sites with a catalog to search in, not those that only orders belong to, as the marketplaces' """
+    def field_choices(self, field, request, model_admin):
+        return field.get_choices(include_blank=False, limit_choices_to={'profile__root_category__isnull': False},
+                                 ordering=self.field_admin_ordering(field, request, model_admin))
+
+
 @admin.register(SearchQueryStat)
 class SearchQueryStatAdmin(admin.ModelAdmin):
     """
@@ -42,9 +49,10 @@ class SearchQueryStatAdmin(admin.ModelAdmin):
     """
     list_display = ['query', 'count', 'days', 'last_day', 'found', 'site', 'actions_with_query']
     list_display_links = None
-    list_filter = [FoundFilter, 'site', 'last_day']
+    list_filter = [FoundFilter, ('site', CatalogSiteFilter), 'last_day']
     list_select_related = ['site__profile']
     search_fields = ['query']
+    search_help_text = 'Сегодняшние запросы появятся здесь завтра: они добавляются ночью, когда день закончится'
 
     def has_add_permission(self, request):
         return False

@@ -16,12 +16,14 @@ from django.test import TestCase, override_settings
 from django.urls import path, reverse
 from django.utils import timezone
 
+from sewingworld.models import SiteProfile
+from shop.admin.search import CatalogSiteFilter
 from shop.models import SearchQueryStat, SearchSynonym
 from shop.search_queries import COUNTS_KEY, count_query, save_queries, suggest_queries
 from shop.tasks.workflow import update_search_index
 
 from .clients import add_storefront_key
-from .fixtures import add_product
+from .fixtures import add_catalog, add_product
 from .test_product_admin import AdminPageTests
 from .test_search import Base
 
@@ -338,6 +340,20 @@ class QueryAdminTests(AdminPageTests):
     def test_filter(self):
         for found, query in (('nothing', 'бернина & co'), ('closest', 'атласный шнур'), ('exact', 'оверлок')):
             self.assertEqual([stat.query for stat in self.page(found=found).context_data['cl'].result_list], [query])
+
+    def test_sites_with_a_catalog(self):
+        other = Site.objects.create(domain='other.example.com', name='Другой')
+        SiteProfile.objects.create(site=other, root_category=add_catalog())
+        SiteProfile.objects.create(site=Site.objects.create(domain='orders.example.com', name='Только заказы'))
+        add_query(other, 'иглы')
+        # ozon.ru and wildberries.ru have no profile at all
+        sites = next(spec for spec in self.page().context_data['cl'].filter_specs if isinstance(spec, CatalogSiteFilter))
+        self.assertEqual(sorted(sites.lookup_choices), sorted((site.pk, str(site)) for site in (self.site, other)))
+        self.assertEqual([stat.query for stat in self.page(site__id__exact=other.pk).context_data['cl'].result_list], ['иглы'])
+
+    def test_empty_list_tells_when_searches_appear(self):
+        SearchQueryStat.objects.all().delete()
+        self.assertContains(self.page().render(), 'Сегодняшние запросы появятся здесь завтра')
 
     def test_synonym_starts_with_the_query(self):
         page = admin_site._registry[SearchSynonym].add_view(self.request(path=f"/?{urlencode({'words': 'бернина & co'})}"))
