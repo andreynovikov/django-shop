@@ -53,15 +53,17 @@ def order_saved(sender, **kwargs):
     """
     order = kwargs['instance']
 
-    if order.tracker.has_changed('status'):
-        # A reservation holds stock of its supplier alone (Product.get_stocks()), so taking it or releasing it changes
-        # the stock of its products, which is counted again. A new one has no items yet; they reset it themselves.
-        if not kwargs.get('created') and Order.STATUS_RESERVED in (order.status, order.tracker.previous('status')):
-            products = list(Product.objects.filter(pk__in=order.items.values('product')).only('num'))
-            revalidate_stock({product.pk: product.num for product in products})
-            for product in products:
-                product.save_stock(-1)
+    # A reservation holds stock of its supplier alone (Product.get_stocks()), so taking it, releasing it or moving it to
+    # another supplier changes the stock of its products, which is counted again. A new one has no items yet; they reset
+    # it themselves.
+    if (not kwargs.get('created') and Order.STATUS_RESERVED in (order.status, order.tracker.previous('status'))
+            and (order.tracker.has_changed('status') or order.tracker.has_changed('reserve_supplier_id'))):
+        products = list(Product.objects.filter(pk__in=order.items.values('product')).only('num'))
+        revalidate_stock({product.pk: product.num for product in products})
+        for product in products:
+            product.save_stock(-1)
 
+    if order.tracker.has_changed('status'):
         # a new order, or a reservation, which a store assistant makes in that status (OrderViewSet.reserve())
         if order.status == Order.STATUS_NEW or (kwargs.get('created') and order.status == Order.STATUS_RESERVED):
             channels = StaffNotification.channels(StaffNotification.order_event(order))
