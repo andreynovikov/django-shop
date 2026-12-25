@@ -78,6 +78,23 @@ class WordsTests(SimpleTestCase):
             with self.subTest(word):
                 self.assertEqual(search.other_forms(word, stem), [])
 
+    def test_part_numbers_of_a_product(self):
+        for field, codes in (
+            ('412 67 40-01', {'412674001'}),
+            ('4125730-45 (920077-096)', {'412573045', '920077096'}),
+            ('41682700 (Q6G0325000, Q6A0764000)', {'41682700', 'q6g0325000', 'q6a0764000'}),
+            ('12494621/12450755', {'12494621', '12450755', '1249462112450755'}),
+            ('40/365 101', {'40365101', '365101'}),
+            ('Babylock D13-4-12E', {'d13412e', 'babylockd13412e'}),  # with the brand and without
+            ('Janome797261002', {'797261002', 'janome797261002'}),
+            ('413286545 кат.1-9', {'413286545kat19'}),
+            ('В4471-02А', {'b447102a'}),  # in Cyrillic letters
+            ("'; \\ 412'674", {'412674'}),
+            ('A-12', set()), ('4082', set()), ('', set()),  # words will do
+        ):
+            with self.subTest(field):
+                self.assertEqual(search.codes_of(field), codes)
+
     def test_long_query_is_cut(self):
         self.assertLessEqual(len(search.normalize('нитки ' * 1000)), search.MAX_LENGTH)
 
@@ -154,6 +171,54 @@ class SearchTests(Base):
         for text in ('mo654', 'mo-654de', 'MO 654 DE', 'mo654de'):
             with self.subTest(text):
                 self.assertEqual(self.ids(text), [10])
+
+    def test_part_number_divided_in_any_way(self):
+        for pk, partnumber in enumerate((
+            '797261002 (2992499381668)', '200-347-008', '4125730-45 (920077-096)', 'B4471-02A', 'V901 4082 (415082)', '412026902s',
+            '41682700 (Q6G0325000, Q6A0764000)', '12494621/12450755', 'Babylock D13-4-12E', '647121 Col.141', '200-200-105',
+        ), 20):
+            add_product(pk, title='Лапка', partnumber=partnumber, enabled=True, sites=[self.site])
+        self.index()
+        for pk, texts in (
+            (20, ('797261002', '797-261-002', '2992499381668', '797261002 (2992499381668)')),
+            (21, ('200347008', '200-347-008', '200 347 008', '200.347.008', '200–347–008', '200-347')),
+            (22, ('412573045', '412 57 30-45', '4125730-45', '4125730', '920077096', '920077-096', '920077', '4125730-45 (920077-096)')),
+            (23, ('B4471-02A', 'b447102a', 'B 4471 02 A', 'B4471', 'В4471-02А', 'и4471-02ф')),  # and in Cyrillic, and in the other layout
+            (24, ('V9014082', 'V901 4082', 'v 901-4082', '415082', '415 082', 'V901 4082 (415082)')),
+            (25, ('412026902', '412 02 69-02', '4120269-02', '4120269', '412026902s')),
+            (26, ('41682700', 'Q6G0325000', 'q6a 0764 000', '41682700 (Q6G0325000, Q6A0764000)')),
+            (27, ('12494621', '12450755', '12494621/12450755')),
+            (28, ('D13-4-12E', 'D13412E', 'Babylock D13-4-12E')),
+            (29, ('647121', '141', '647121 141', '647121 Col.141')),
+            (30, ('200-200-105', '200200105')),  # with a word twice
+        ):
+            for text in (*texts, f'лапка {texts[1]}', f'{texts[1]} лапка'):
+                with self.subTest(text):
+                    data = self.get(text)
+                    self.assertEqual([product['id'] for product in data['results']], [pk])
+                    self.assertNotIn('partial', data)
+
+    def test_numbers_that_are_no_part_number(self):
+        add_product(20, title='Лапка', partnumber='200-203-104', enabled=True, sites=[self.site])
+        add_product(21, title='Стол 200 203 см', enabled=True, sites=[self.site])
+        add_product(22, title='Стол', partnumber='777-888-999', enabled=False, sites=[self.site])
+        self.index()
+        self.assertEqual(self.ids('2002'), [])  # a model, not the beginning of 200-203-104
+        self.assertEqual(self.ids('200 203'), [20, 21])  # may be either
+        self.assertEqual(self.ids('стол 203 200'), [21])
+        self.assertEqual(self.ids('777-888-999', enabled=1), [])
+        self.assertEqual(self.ids('777888999', enabled=1), [])
+
+    def test_very_part_number_first(self):
+        """ Though those that only begin so are ordered more and it is out of stock """
+        for pk, partnumber, num in ((20, '744506-127', 5), (21, '744506-1', 0), (22, '744506-13', 5)):
+            add_product(pk, title='Нитки', partnumber=partnumber, num=num, enabled=True, sites=[self.site])
+        self.index()
+        ProductSearchData.objects.filter(product__in=[20, 22]).update(popularity=500)
+        for text in ('744506-1', '7445061', '744 506 1', 'нитки 744506-1'):
+            with self.subTest(text):
+                found = self.ids(text)
+                self.assertEqual((found[0], set(found)), (21, {20, 21, 22}))
 
     def test_machines_before_their_accessories(self):
         for text in ('швейная машина', 'швейная машинка', 'швейные машины'):

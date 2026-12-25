@@ -8,8 +8,9 @@ categories and brands, orders, products changed by an import.
 
 Search finds the products that have every word of the query, in any form, or a synonym of it (SearchSynonym). What the
 query names, such as 'лампа' in 'лампа для janome 550e', must be in the product's name, type, categories or given words: a
-description that mentions a lamp doesn't make the machine one. What it is for, brands and models may be anywhere. When
-there is no such product, the search goes on until something is found:
+description that mentions a lamp doesn't make the machine one. What it is for, brands and models may be anywhere.
+Part numbers are found however they are divided: '412 67 40-01', '4126740-01' and '412674001' are the same one, and its
+beginning is enough. When there is no such product, the search goes on until something is found:
 1. a query typed in the other keyboard layout is read in the right one ('l;fyjvt' is 'джаноме');
 2. words that no product has are corrected to the closest ones of the catalog (SearchWord) or taken apart when a space is
    missing, see Search.correction;
@@ -54,6 +55,7 @@ ALL_NAMED, ONE_NAMED = 'all', 'one'  # how many of the words that name the thing
 POPULARITY = 0.5  # how much a product's orders lift it, on a logarithmic scale
 TYPE_BOOST = 3.0  # of a product whose type the query names: machines before their accessories
 OUT_OF_STOCK = 0.2
+CODE_BOOST = 100.0  # of the very part number typed, ahead of the longer ones however popular, even out of stock
 TAKE_TURNS = 0.5  # how much each next product of a type goes down when the query is one general word, the root of its number
 
 # Typing errors that are corrected: two in a word of that many letters, one in a shorter one. The first letter is seldom
@@ -100,6 +102,17 @@ LATIN = re.compile('[a-z]')
 MODEL = re.compile(r'[a-z\d]')
 NAME_AND_NUMBER = re.compile(r'([^\W\d]{4,})(\d\w*)')
 MIXED = '[a-zA-Z][а-яА-ЯёЁ]|[а-яА-ЯёЁ][a-zA-Z]'
+
+# Part numbers have lexemes of their own, see codes_of(). The mark keeps words from finding them: 'janome 2002' is no
+# beginning of 200-203-104.
+CODE_MARK = '#'
+CODE_LENGTH, CODE_DIGITS = 5, 3  # shorter ones are only looked up as words
+JOINED_DIGITS = 6  # of a part number typed in parts, fewer may be anything: '40 100'
+JOINED_PARTS = 6
+CODE_LIST = re.compile('[(),;+]+')  # between the part numbers of a field
+CODE_BRAND = re.compile(r'^\s*(?:[^\W\d]+[\W_]+|[^\W\d]{4,}(?=\d))+')  # before a number: 'Madeira 9431P', 'Janome797261002'
+CODE_DIVIDER = re.compile(r'[\s./–—-]+')
+CODE_PART = re.compile(r'\w*\d\w*|[^\W\d]{1,3}')
 
 
 def unmix(word):
@@ -166,6 +179,24 @@ def other_forms(word, stem):
     return [f'{start}{last}', f'{start}ь{last}']
 
 
+def code_of(text):
+    """
+    A part number as the index has it, without what divides it and with Latin letters for the Cyrillic ones that look the
+    same: 'b447102a' for 'В4471-02А'. Empty when it is too short to be told from other numbers.
+    """
+    code = ''.join(filter(str.isalnum, normalize(text))).translate(TO_LATIN)
+    return code if len(code) >= CODE_LENGTH and sum(map(str.isdigit, code)) >= CODE_DIGITS else ''
+
+
+def codes_of(*fields):
+    """
+    The part numbers in the fields of a product, each with and without the brand before it. '12494621/12450755' are two,
+    but '40/365 101' is one, so what has a slash is taken both ways.
+    """
+    parts = {part for field in fields for piece in CODE_LIST.split(field) for part in (piece, *piece.split('/'))}
+    return {code for part in parts for code in (code_of(part), code_of(CODE_BRAND.sub('', part, count=1))) if code}
+
+
 def phrases(text):
     """ The phrases of a synonym's field, separated by commas, as the words that a query has """
     return [' '.join(words) for words in map(split_words, text.split(',')) if words]
@@ -201,6 +232,11 @@ def term(stem, weights=''):
     return quote_lexeme(stem) + (f':{options}' if options else '')
 
 
+def code_term(code, whole=False):
+    """ The lexeme of a part number, or of all that begin so """
+    return quote_lexeme(CODE_MARK + code) + ('' if whole else ':*')
+
+
 class ParsedQuery(SearchQuery):
     """ A tsquery of lexemes as the index has them, which a configuration would stem once more """
     template = '%(expressions)s::tsquery'
@@ -216,6 +252,7 @@ class Segment:
         self.unfinished = unfinished  # a number that may go on: '71' finds 710 too, in the products' names only
         self.alternatives = list(dict.fromkeys(alternatives))  # tuples of stems
         self.forms = [form for form in forms if (form,) not in self.alternatives]  # stems, see other_forms()
+        self.codes = list(filter(None, map(code_of, words)))
         # Brands and models, which have Latin letters or digits here, say which thing or what it fits, not what it is
         self.names_thing = names_thing and not any(MODEL.search(stem) for stems in self.alternatives for stem in stems)
 
@@ -224,6 +261,7 @@ class Segment:
         found += [term(form, form_weights) for form in self.forms]
         if self.unfinished:
             found += [f'{quote_lexeme(stem)}:*{IN_NAME}' for stem in self.stems]
+        found += map(code_term, self.codes)
         return f"({' | '.join(found)})"
 
     @property
@@ -244,14 +282,16 @@ def completions(words):
                 .values_list('word', flat=True)[:COMPLETIONS])
 
 
-def segments_of(words, typing=False):
+def segments_of(words, typing=False, codes=None):
     """
     The words that mean something to the search, each with its synonyms, the longest phrases first. While the customer is
     typing, the last word may be any that begins so, and the last number too: 'pfaff 71' is on the way to 'pfaff 710'.
-    A number alone is taken as it is, too many begin with it.
+    A number alone is taken as it is, too many begin with it. `codes` has the parts of the part numbers that were
+    typed in parts, for products that have them as words.
     """
+    codes = codes or {}
     endings = completions(words) if typing else []
-    stems = stems_of([*words, *endings])
+    stems = stems_of([*words, *endings, *chain.from_iterable(codes.values())])
     synonyms = load_synonyms()
     longest = max(map(len, synonyms), default=1)
     endings = [found for ending in endings if stems[ending] for found in (stems[ending], *synonyms.get(stems[ending], ()))]
@@ -271,6 +311,8 @@ def segments_of(words, typing=False):
                 alternatives += [found for form in forms for found in synonyms.get((form,), ())]
                 if taken == [last]:
                     alternatives += endings
+                if length == 1 and taken[0] in codes:
+                    alternatives.append(tuple(stem for part in codes[taken[0]] for stem in stems[part]))
                 unfinished = typing and 0 < start == len(words) - 1 and any(map(str.isdigit, words[-1]))
                 segments.append(Segment(taken, alternatives, forms, names_thing=start < named, unfinished=unfinished))
                 start += length
@@ -339,9 +381,10 @@ class Search:
         self.segments = []  # what the products are found by
         self.thing = []  # what the query names, without brands, models and what it is for: segments
         self.general = False  # the query is one word that names many things, such as 'нитки'
+        self.codes = {}  # part numbers that were typed in parts, with these
 
-        words = query_words(text)
-        segments = segments_of(words, typing)
+        words = query_words(self.join_codes(text))
+        segments = self.segments_of(words)
         if not segments or self.find(segments):
             return
         known = self.known(segments)
@@ -352,7 +395,7 @@ class Search:
             known = segments
         if corrected := self.correct(words, segments, known):
             words = corrected
-            segments = segments_of(words, typing)
+            segments = self.segments_of(words)
             if self.find(segments):
                 return
             known = self.known(segments)
@@ -361,6 +404,38 @@ class Search:
         self.partial = self.find_closest(segments, known)
         if not self.partial:
             self.correction = None
+
+    def segments_of(self, words):
+        return segments_of(words, self.typing, self.codes)
+
+    def join_codes(self, text):
+        """ The text with each part number of these products that is typed in parts, such as '412 67 40-01', as one word """
+        text = normalize(text)
+        parts = list(re.finditer(r'\w+', text))[:MAX_WORDS * 2]
+        ways = {}
+        for start in range(len(parts)):
+            for end in range(start, min(start + JOINED_PARTS, len(parts))):
+                part = parts[end].group()
+                if not CODE_PART.fullmatch(part) or part in PREPOSITIONS \
+                        or end > start and not CODE_DIVIDER.fullmatch(text, parts[end - 1].end(), parts[end].start()):
+                    break
+                code = code_of(text[parts[start].start():parts[end].end()])
+                if end > start and sum(map(str.isdigit, code)) >= JOINED_DIGITS:
+                    ways[start, end] = code
+        if not ways or not self.has_code(*ways.values()):
+            return text
+        joined = []
+        for start, end in sorted(ways, key=lambda way: (way[0] - way[1], way)):  # the longest first
+            if all(end < other_start or start > other_end for other_start, other_end in joined) and self.has_code(ways[start, end]):
+                joined.append((start, end))
+        for start, end in sorted(joined, reverse=True):
+            code = ways[start, end]
+            self.codes[code] = [unmix(part.group()) for part in parts[start:end + 1]]
+            text = f'{text[:parts[start].start()]}{code}{text[parts[end].end():]}'
+        return text
+
+    def has_code(self, *codes):
+        return self.products.filter(fts_vector=ParsedQuery(' | '.join(map(code_term, codes)))).exists()
 
     def find(self, segments):
         """ Whether any products are just what the query says """
@@ -433,8 +508,8 @@ class Search:
             # counted as they were meant: 'юбка' is typed as '.,rf'
             if typed == text or sum(char.isalnum() for char in typed) < MIN_OTHER_LAYOUT:
                 continue
-            words = query_words(typed)
-            segments = segments_of(words, self.typing)
+            words = query_words(self.join_codes(typed))
+            segments = self.segments_of(words)
             if segments and all(map(self.is_known, segments)):
                 self.correction = ' '.join(words)
                 return words, segments
@@ -472,7 +547,7 @@ class Search:
         mistyped, = unknown[0].words
         for right in closest_words(mistyped, confirmed=True):
             guessed = [right if word == mistyped else word for word in words]
-            if self.find(segments_of(guessed, self.typing)):
+            if self.find(self.segments_of(guessed)):
                 self.correction = ' '.join(guessed)
                 return True
         return False
@@ -492,6 +567,9 @@ class Search:
             * Case(When(num=0, then=Value(OUT_OF_STOCK)), default=Value(1.0), output_field=FloatField())
             * Case(When(self.is_the_thing(), then=Value(TYPE_BOOST)), default=Value(1.0), output_field=FloatField()),
             output_field=FloatField())
+        if codes := [code_term(code, whole=True) for segment in self.segments for code in segment.codes]:
+            typed = Case(When(fts_vector=ParsedQuery(' | '.join(codes)), then=Value(CODE_BOOST)), default=Value(1.0), output_field=FloatField())
+            rank = ExpressionWrapper(rank * typed, output_field=FloatField())
         found = queryset.filter(fts_vector=query)
         if self.general and not self.partial:
             # 'нитки' shows sewing, overlock and bobbin threads, and not the many colors of the most popular ones
@@ -532,7 +610,8 @@ class Search:
 
 # The index of the products. A: what names the product; B: its type and what its title says after a preposition; C: the
 # words given to it and its categories; D: its descriptions, the short one too: 'японская сборка' names no machine. Customers write codes and models with spaces, hyphens or neither, so those of the name
-# are there in each way: 'SK840/SRP-60N' also as sk840 and srp60n, and taken apart into sk, 840, srp, 60 and n.
+# are there in each way: 'SK840/SRP-60N' also as sk840 and srp60n, and taken apart into sk, 840, srp, 60 and n. Part numbers
+# are there once more as a whole, see codes_of().
 UPDATE_VECTORS = r"""
 WITH paths AS (
     SELECT category.id, string_agg(parent.name, ' ' ORDER BY parent.level) AS names
@@ -552,15 +631,17 @@ WITH paths AS (
                                                     product.partnumber, manufacturer.name, product.whatisit)), 'A')
         || setweight(to_tsvector(%(config)s, concat_ws(' ', product.title, unmixed.title, product.type_prefix, product.whatis, product.runame,
             regexp_replace(regexp_replace(names.title, '(?<=[[:alpha:]])-(?=\d)', '', 'g'), '[/\\_-]+', ' ', 'g'),
-            regexp_replace(names.title, '[/\\_-]+|(?<=[[:alpha:]])(?=\d)|(?<=\d)(?=[[:alpha:]])', ' ', 'g'))), 'B')
+            regexp_replace(names.title, '[/\\_-]+|\.(?!\d)|(?<!\d)\.|(?<=[[:alpha:]])(?=\d)|(?<=\d)(?=[[:alpha:]])', ' ', 'g'))), 'B')
         || setweight(to_tsvector(%(config)s, concat_ws(' ', data.keywords, categories.names)), 'C')
-        || setweight(to_tsvector(%(config)s, concat_ws(' ', product.shortdescr, product.descr, product.spec)), 'D') AS vector
+        || setweight(to_tsvector(%(config)s, concat_ws(' ', product.shortdescr, product.descr, product.spec)), 'D')
+        || COALESCE(codes.vector, '')::tsvector AS vector
     FROM shop_product product
     CROSS JOIN LATERAL (SELECT concat_ws(' ', product.title, product.partnumber) AS title) AS names
     JOIN shop_manufacturer manufacturer ON manufacturer.id = product.manufacturer_id
     LEFT JOIN shop_productsearchdata data ON data.product_id = product.id
     LEFT JOIN categories ON categories.product_id = product.id
     LEFT JOIN unnest(%(unmixed_ids)s::int[], %(unmixed_titles)s::text[]) AS unmixed(id, title) ON unmixed.id = product.id
+    LEFT JOIN unnest(%(code_ids)s::int[], %(code_vectors)s::text[]) AS codes(id, vector) ON codes.id = product.id
     WHERE product.id = ANY(%(ids)s)
 )
 UPDATE shop_product SET fts_vector = vectors.vector
@@ -611,14 +692,17 @@ def update_index(ids=None):
     products = Product.objects.order_by('pk')
     if ids is not None:
         products = products.filter(pk__in=ids)
-    ids = list(products.values_list('pk', flat=True))
+    codes = {pk: codes_of(*fields) for pk, *fields in products.values_list('pk', 'code', 'article', 'partnumber')}
+    ids = list(codes)
     unmixed = [(pk, ' '.join(split_words(title))) for pk, title in products.filter(title__regex=MIXED).values_list('pk', 'title')]
     params = {'config': CONFIG, 'preposition': rf"\s({'|'.join(PREPOSITIONS)})\s.*$",
               'since': timezone.now() - datetime.timedelta(days=365), 'canceled': Order.STATUS_CANCELED,
               'unmixed_ids': [pk for pk, _ in unmixed], 'unmixed_titles': [title for _, title in unmixed]}
     changed = 0
     for start in range(0, len(ids), INDEX_CHUNK):
-        params['ids'] = ids[start:start + INDEX_CHUNK]
+        params['ids'] = params['code_ids'] = ids[start:start + INDEX_CHUNK]
+        # as a tsvector is written: codes have letters and digits only
+        params['code_vectors'] = [' '.join(f"'{CODE_MARK}{code}':1A" for code in sorted(codes[pk])) for pk in params['ids']]
         with connection.cursor() as cursor:
             cursor.execute(UPDATE_DATA, params)
             cursor.execute(UPDATE_VECTORS, params)
