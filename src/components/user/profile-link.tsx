@@ -37,6 +37,9 @@ export default function UserProfileLink() {
           <Link className={menuItemClass} href="/user/orders">
             Заказы
           </Link>
+          <Link className={menuItemClass} href="/user/watches">
+            Хочу дешевле
+          </Link>
           <Link className={menuItemClass} href="/user/profile">
             Профиль
           </Link>

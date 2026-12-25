@@ -1,4 +1,4 @@
-import { Product, ProductInfo } from "@/lib/types"
+import { Product } from "@/lib/types"
 
 const delSizes = {
   xs: 'text-xs',
@@ -7,7 +7,7 @@ const delSizes = {
 }
 
 interface ProductPriceProps {
-  product: Product | ProductInfo
+  product: Pick<Product, 'enabled' | 'cost' | 'price'>
   delFs?: keyof typeof delSizes  // size of the crossed out full price
   microdata?: boolean  // price properties of the enclosing schema.org Offer
 }

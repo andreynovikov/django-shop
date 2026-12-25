@@ -1,6 +1,6 @@
 import { APIRequestContext, Page, Route } from '@playwright/test'
 
-import type { AnonymousUser, Basket, BasketItem, BasketItemProduct, CdekCity, CdekPoint, CdekQuotes, DeliveryOption, Order, OrderInfo, OrderItem, PaginatedResult, ProductInfo, Reservation,
+import type { AnonymousUser, Basket, BasketItem, BasketItemProduct, CdekCity, CdekPoint, CdekQuotes, DeliveryOption, Order, OrderInfo, OrderItem, PaginatedResult, PriceWatch, PriceWatchPeriod, ProductInfo, Reservation,
   ReserveAvailability, StoreInfo, StoreReservations, User } from '@/lib/types'
 import {
   DELIVERY_CDEK,
@@ -48,6 +48,9 @@ const PAST_DATE = 'Дата резерва уже прошла'
 const RESERVATION_CLOSED = 'Резерв уже снят'  // sewingworld/api/orders.py
 const RESERVATION_OUTCOME = 'Укажите, выдан резерв или отменён'
 const REQUIRED = 'Обязательное поле.'
+// sewingworld/api/shopping.py
+const PHONE_NOT_VERIFIED = 'Подтвердите телефон: войдите на сайт с кодом из СМС'
+const NOT_WATCHED = 'Вы больше не следите за ценой этого товара'
 // sewingworld/api/checkout.py and common.py
 const ORDER_IN_WORK = 'Заказ уже в работе, изменить его может только менеджер'
 const NOT_OFFERED = 'Этот способ доставки недоступен, выберите другой'
@@ -136,6 +139,7 @@ const CODES_PER_PHONE = 5 // check_phone throttle, smsLog holds what it counts, 
 const EMAIL_LINKS_PER_USER = 3 // email_link throttle
 const PASSWORD_MIN_LENGTH = 8 // AUTH_PASSWORD_VALIDATORS
 const PASSWORD_FAILURES_PER_PHONE = 10 // login_phone throttle, wrong permanent passwords only
+const WATCH_DAYS: Record<PriceWatchPeriod, number> = { '2weeks': 14, month: 30, '3months': 91, halfyear: 183 } // PriceWatch.PERIODS
 
 interface LoginCode {
   code: string
@@ -153,6 +157,8 @@ export interface LoggedRequest {
   path: string // relative to /api/v0/, e.g. "users/+79161234567/check/"
   body: unknown
 }
+
+type FakeWatch = Omit<PriceWatch, 'product'> & { user: number, product: FakeProduct }
 
 // payable is worked out, as the backend does; unpayable stands for what else the backend checks, see refusal below
 type FakeOrder = Omit<Order, 'payable'> & { user: number, unpayable?: boolean }
@@ -196,6 +202,8 @@ const payable = (order: FakeOrder) => refusal(order) === null
 const inCheckout = (order: FakeOrder) => order.in_checkout && order.status === STATUS_NEW && order.checkout_completed === null
 
 const retryAfter = ({ issued }: LoginCode) => Math.max(0, Math.ceil((issued - Date.now()) / 1000) + CODE_RESEND_DELAY)
+
+const inDays = (days: number, from = Date.now()) => new Date(from + days * 24 * 60 * 60 * 1000).toISOString()
 
 const newCode = () => String(100000 + Math.floor(Math.random() * 900000))
 
@@ -244,7 +252,7 @@ function itemPrices(product: FakeProduct, quantity: number) {
 }
 
 /*
-In-memory stand-in for the user part of the backend: session, basket, favorites and orders.
+In-memory stand-in for the user part of the backend: session, basket, favorites, price watches and orders.
 Requests it does not handle fall through, so GET requests still read the real backend
 (catalog, products, stores), and other methods are blocked by the blockApiWrites fixture.
 Only browser requests are faked: server-rendered pages still see an anonymous visitor.
@@ -265,6 +273,7 @@ export class FakeBackend {
   private favorites = new Map<number, number[]>()
   // an anonymous visitor's favorites, which signing in adds to the account's, see sign_in()
   private sessionFavorites: number[] = []
+  private priceWatches: FakeWatch[] = []
   private orders: FakeOrder[] = []
   // orders made at checkout by the basket id, which useCreateOrder sends as the Idempotency-Key
   private checkoutOrders = new Map<string, number>()
@@ -472,6 +481,17 @@ export class FakeBackend {
       this.favorites.set(user.id, [...this.favorites.get(user.id) ?? [], ...ids])
   }
 
+  // Seeds a watch of the product's price for the given user, by default the signed in one, from now on for that many days
+  addPriceWatch(product: ProductInfo | FakeProduct, { days = 30, cost = product.cost, user = this.user! } = {}) {
+    this.priceWatches.unshift({
+      user: user.id,
+      product: toBasketProduct(product),
+      cost,
+      created: new Date().toISOString(),
+      expires: inDays(days),
+    })
+  }
+
   // Seeds the basket of the session
   addBasket(...items: { product: ProductInfo | FakeProduct, quantity?: number }[]) {
     this.basket = {
@@ -494,6 +514,11 @@ export class FakeBackend {
 
   get favoriteIds() {
     return this.sessionUserId === null ? this.sessionFavorites : this.favorites.get(this.sessionUserId) ?? []
+  }
+
+  // The session user's, the last added first
+  get watches() {
+    return this.priceWatches.filter(watch => watch.user === this.sessionUserId)
   }
 
   lastOrder() {
@@ -607,6 +632,8 @@ export class FakeBackend {
         return this.respondOrders(method, rest, query, body, headers['idempotency-key'])
       case 'favorites':
         return this.respondFavorites(method, rest, body)
+      case 'pricewatches':
+        return this.respondPriceWatches(method, rest, body)
       case 'serials':
         return this.respondSerials(method, rest, body)
     }
@@ -1138,6 +1165,7 @@ export class FakeBackend {
       return { status: 400, body: { detail: BASKET_EMPTY } }
     const order = this.addOrder({ items: this.basket.items, in_checkout: true })
     this.checkoutOrders.set(String(this.basket.id), order.id)
+    this.endPriceWatches(userId, this.basket.items.map(({ product }) => product.id))
     this.basket = null
     return ok(order)
   }
@@ -1179,6 +1207,47 @@ export class FakeBackend {
     else
       this.sessionFavorites = favorites
     return noContent()
+  }
+
+  // Follows PriceWatchViewSet
+  private async respondPriceWatches(method: string, [action]: string[], body: Body): Promise<FakeResponse | undefined> {
+    if (!this.user)
+      return notAuthenticated()
+    if (method === 'GET' && action === undefined)
+      return ok(this.watches.map(({ product, cost, created, expires }): PriceWatch =>
+        ({ product: { ...this.withPack(product), enabled: true }, cost, created, expires })))
+    if (method !== 'POST')
+      return undefined
+    const product = await this.product(Number(body.product))
+    if (product === undefined)
+      return { status: 400, body: { product: [NO_PRODUCT] } }
+    const watch = this.watches.find(watch => watch.product.id === product.id)
+    const days = WATCH_DAYS[body.period as PriceWatchPeriod]
+    if (action === 'add') {
+      if (!this.user.phone_verified)
+        return { status: 400, body: { non_field_errors: [PHONE_NOT_VERIFIED] } }
+      if (watch === undefined)
+        this.addPriceWatch(product, { days })
+      else if (watch.expires < inDays(days))
+        watch.expires = inDays(days)
+      return noContent()
+    }
+    if (action === 'prolong') {
+      if (watch === undefined)
+        return { status: 404, body: { detail: NOT_WATCHED } }
+      watch.expires = inDays(days, Date.parse(watch.expires))
+      return noContent()
+    }
+    if (action === 'remove') {
+      this.endPriceWatches(this.user.id, [product.id])
+      return noContent()
+    }
+    return undefined
+  }
+
+  // Follows order_item_saved(): what the customer orders is no longer watched
+  private endPriceWatches(user: number, products: number[]) {
+    this.priceWatches = this.priceWatches.filter(watch => watch.user !== user || !products.includes(watch.product.id))
   }
 
   // Answers like Serial.register for a number the backend has no orders with, so it waits for approval

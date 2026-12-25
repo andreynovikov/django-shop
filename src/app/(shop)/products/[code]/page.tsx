@@ -14,6 +14,7 @@ import ProductPrice from '@/components/product/price'
 import ProductUserActions from '@/components/product/user-actions'
 import ProductShopping from '@/components/product/shopping'
 import ProductPreorder from '@/components/product/preorder'
+import ProductPriceWatch from '@/components/product/price-watch'
 import RelatedProductsCarousel from '@/components/product/related'
 import ProductStockWrapper from '@/components/product/stock-wrapper'
 import ProductReserveWrapper from '@/components/product/reserve-wrapper'
@@ -236,6 +237,7 @@ export default async function ProductPage({ params }: PageProps<'/products/[code
                     </>
                   )}
                   {(product.enabled || product.kind) && <ProductUserActions product={product} />}
+                  {product.enabled && product.cost > 0 && <ProductPriceWatch product={product} />}
 
                   {product.enabled && product.cost > 0 && (
                     <div className="mb-6">

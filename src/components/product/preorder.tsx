@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 
 import { Toast } from '@base-ui/react/toast'
 import { IconBasket, IconSpeakerphone } from '@tabler/icons-react'
@@ -13,7 +13,7 @@ import { Modal, ModalBody } from '@/components/ui/modal'
 import { buttonClass } from '@/components/ui/button'
 
 import { errorMessage } from '@/lib/errors'
-import { createPreorder } from '@/lib/queries'
+import { createPreorder, priceWatchKeys } from '@/lib/queries'
 import { useSession } from '@/lib/session'
 import { Product } from '@/lib/types'
 
@@ -22,6 +22,7 @@ export default function ProductPreorder({ product }: { product: Product }) {
   const { user, status } = useSession()
 
   const toastManager = Toast.useToastManager()
+  const queryClient = useQueryClient()
 
   const showModal = () => {
     resetPreorder()
@@ -36,6 +37,7 @@ export default function ProductPreorder({ product }: { product: Product }) {
     mutationFn: () => createPreorder(product.id),
     onSuccess: () => {
       hideModal()
+      queryClient.invalidateQueries({ queryKey: priceWatchKeys.all }) // an order, which ends the product's
       toastManager.add({
         description: "Запрос зарегистрирован",
       })
