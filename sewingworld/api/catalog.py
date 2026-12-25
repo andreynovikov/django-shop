@@ -11,7 +11,7 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema, OpenApiParameter
 
 from shop.models import Category, ProductKind, Product, ProductSet, Stock, Basket, Order, Store
-from shop.search_queries import count_query, suggest_queries
+from shop.search_queries import count_query, from_page_of, suggest_queries
 
 from sewingworld.filters import ProductFilterSet, ProductSuggestionFilterSet
 from sewingworld.serializers.catalog import CategoryTreeSerializer, CategorySerializer, ProductSerializer, \
@@ -173,9 +173,10 @@ class ProductViewSet(viewsets.ReadOnlyModelViewSet):
         return response
 
     def is_new_search(self):
-        """ Whether the customer has just searched: the other pages, filters and orders of what was found are the same search """
+        """ Whether a customer has just searched: the other pages, filters and orders of what was found are the same search """
         params = self.request.query_params
-        return self.filterset.only_text and params.get('page', '1') == '1' and not params.get('ordering') and not params.get('for_xml')
+        return self.filterset.only_text and params.get('page', '1') == '1' and not params.get('ordering') and not params.get('for_xml') \
+            and from_page_of(self.request.site, self.request.META.get('HTTP_REFERER', ''))
 
     @extend_schema(filters=True, responses=SuggestionsSerializer, description=(
         'What the search box offers while the customer types: popular queries and the products that the text finds, the best first'))

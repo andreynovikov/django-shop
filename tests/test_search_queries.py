@@ -22,7 +22,7 @@ from shop.models import SearchQueryStat, SearchSynonym
 from shop.search_queries import COUNTS_KEY, count_query, save_queries, suggest_queries
 from shop.tasks.workflow import update_search_index
 
-from .clients import add_storefront_key
+from .clients import StorefrontClient, add_storefront_key
 from .fixtures import add_catalog, add_product
 from .test_product_admin import AdminPageTests
 from .test_search import Base
@@ -77,8 +77,14 @@ class Hashes:
 class Counted(Base):
     def setUp(self):
         super().setUp()
+        self.client = self.on_page(f'https://{self.site.domain}/search/?text=')
         self.redis = Hashes()
         self.enterContext(mock.patch('shop.search_queries.notifications.client', return_value=self.redis))
+
+    @staticmethod
+    def on_page(url):
+        """ A client whose requests are made by the page """
+        return StorefrontClient(headers={'Referer': url})
 
     def counted(self, day=None):
         """ The queries of the day, today unless given, with how many times each was searched for """
@@ -107,6 +113,15 @@ class CountTests(Counted):
         self.client.get('/api/v0/products/', {'enabled': 1})  # no search at all
         self.client.get('/api/v0/products/suggestions/', {'text': 'нитки'})
         self.assertEqual(self.counted(), {'машина': 1})
+
+    def test_only_customers_count(self):
+        for url in ('http://127.0.0.1:4004/search/?text=', f'https://stage.{self.site.domain}/search/', f'https://example.org/?{self.site.domain}', 'https://[', ''):
+            with self.subTest(url):
+                self.client = self.on_page(url)
+                self.assertEqual(self.ids('оверлок'), [4])
+        self.client = StorefrontClient()  # tells no page at all
+        self.get('оверлок')
+        self.assertEqual(self.counted(), {})
 
     def test_mistyped_query_counts_as_the_right_one(self):
         self.assertEqual(self.get('оверлог')['correction'], 'оверлок')

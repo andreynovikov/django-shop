@@ -9,6 +9,7 @@ or an e-mail address isn't counted. The counts are a convenience: without Redis 
 import datetime
 import logging
 import re
+from urllib.parse import urlsplit
 
 import redis
 
@@ -37,6 +38,17 @@ POPULAR_DAYS = 3
 POPULAR_SINCE = 90
 POPULAR_NUMBER = 2000
 POPULAR_TIMEOUT = 3600
+
+
+def from_page_of(site, referer):
+    """
+    Whether a request was made by a page of the site itself. The storefronts' tests, their stage and local copies use the
+    site's key and the same API, but nobody there is a customer.
+    """
+    try:
+        return urlsplit(referer).hostname == site.domain
+    except ValueError:  # no URL at all
+        return False
 
 
 def count_query(site, text, found, number):

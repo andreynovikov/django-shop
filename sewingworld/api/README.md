@@ -35,7 +35,8 @@ tests check this API's schema.
   what was found, mark the words that begin with the typed (or corrected) ones, and the whole words of `matched`: other
   forms and synonyms, 'лапка' for 'лапки'.
 - The list counts the searches with nothing but a text (`ProductFilterSet.only_text`, first page, no `ta`) for the staff's
-  list of queries and the popular ones, see `shop/search_queries.py`. Keep it free of who searched: no user, address or
+  list of queries and the popular ones, see `shop/search_queries.py`. Only those made by a page of the site's own domain
+  count, which the `Referer` that a storefront passes on tells: not its tests, stage or local copies. Keep it free of who searched: no user, address or
   session, and no text that looks like a phone number or an e-mail address.
 - `price` is list price, `cost` includes site discounts. Keep `Product.site_cost()` and SQL `Product.with_site_cost()`
   consistent for filtering, facets and ordering; keep `price` compatibility and price bounds in sitemap/XML feeds.
