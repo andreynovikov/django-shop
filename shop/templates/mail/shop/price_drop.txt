@@ -1,0 +1,12 @@
+Здравствуйте!
+
+{% if drops|length == 1 %}Снизилась цена на товар, за которым{% else %}Снизились цены на товары, за которыми{% endif %} Вы следите в интернет-магазине "{{ site_profile.title|default:"Швейный Мир" }}":
+{% autoescape off %}{% for drop in drops %}
+{{ drop.title }}
+{{ drop.cost|floatformat:"-2g" }} руб. вместо {{ drop.before|floatformat:"-2g" }} руб.
+{{ drop.url }}
+{% endfor %}{% endautoescape %}
+Если цена снизится ещё, мы сообщим Вам снова. Продлить срок или отказаться от уведомлений можно в "Личном кабинете":
+https://{{ site.domain }}/user/watches/
+
+С уважением, администрация магазина "{{ site_profile.title|default:"Швейный Мир" }}".

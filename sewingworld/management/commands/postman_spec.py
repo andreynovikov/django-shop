@@ -117,6 +117,9 @@ BODY_EXAMPLES = {
     ('post', '/baskets/clear/'): {'sign': ''},
     ('post', '/favorites/add/'): {'product': '{{productId}}'},
     ('post', '/favorites/remove/'): {'product': '{{productId}}'},
+    ('post', '/pricewatches/add/'): {'product': '{{productId}}', 'period': 'month'},
+    ('post', '/pricewatches/prolong/'): {'product': '{{productId}}', 'period': 'month'},
+    ('post', '/pricewatches/remove/'): {'product': '{{productId}}'},
     ('post', '/comparisons/add/'): {'product': '{{productId}}'},
     ('post', '/comparisons/remove/'): {'product': '{{productId}}'},
     ('post', '/orders/preorder/'): {'product': '{{productId}}'},
@@ -151,6 +154,7 @@ TAGS = [
     ('baskets', 'The basket of the session. It lives in the session cookie, so it needs `frontendKey`.'),
     ('favorites', 'Favorite products of the signed-in user, or of the session for an anonymous visitor; signing in adds '
                   'those to the account. It needs `frontendKey`.'),
+    ('pricewatches', 'Products whose price the signed-in user waits to drop, by SMS and mail.'),
     ('comparisons', 'Products compared in the session.'),
     ('orders', "The signed-in user's orders."),
     ('serials', 'Serial numbers registered to the signed-in user.'),

@@ -15,15 +15,17 @@ from unittest import mock
 from urllib.error import URLError
 from urllib.request import ProxyHandler, Request, build_opener
 
+from django.contrib.sites.models import Site
 from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 from django.views.debug import ExceptionReporter
 
 from shop import health
 from shop.admin.forms import OneSImportForm
-from shop.models import HealthCheck, ImportRun, Product, ProductSet, Stock, Supplier
+from shop.models import HealthCheck, ImportRun, PriceWatch, Product, ProductSet, ShopUser, Stock, Supplier
 from shop.tasks import stocks
 from shop.tasks.admin import notify_staff
+from shop.tasks.user_interaction import check_price_watches, send_message
 
 from .fixtures import add_product, mock_constance
 
@@ -84,6 +86,19 @@ class ImportStockTests(TransactionTestCase):
         self.assertFalse(os.path.exists(self.path(FILE)))
         with open(self.path('stock_last.csv')) as f:
             self.assertIn('a1;', f.read())
+
+    def test_a_lower_price_is_told_to_those_who_watch_it(self):
+        site = Site.objects.get_current()
+        self.product.sites.add(site)
+        Product.objects.update(enabled=True)
+        Supplier.objects.update(count_in_stock=Supplier.COUNT_STOCK)
+        user = ShopUser.objects.create(phone='+79161234567', phone_verified=True)
+        PriceWatch.objects.create(user=user, site=site, product=self.product, cost=1000, expires=timezone.now() + timedelta(days=1))
+        self.assertEqual(self.run_import(HEADER + 'a1;0;0;0;0;900;643;5\n').stage, ImportRun.DONE)
+        with mock.patch.object(send_message, 'delay_on_commit') as sms:
+            check_price_watches()
+        self.assertEqual([call.args[0] for call in sms.call_args_list], [user.phone])
+        self.assertIn('до 900 руб.: Товар 1.', sms.call_args.args[1])
 
     def test_an_export_without_the_shops_products_leaves_the_stock(self):
         self.assertFailed(self.run_import(WITH_UNKNOWN + 'чужой;0;0;0;0;0;0;5\n'), 'В выгрузке нет ни одного товара магазина')

@@ -2,30 +2,36 @@ from django.core import signing
 from django.db import transaction
 from django.db.models import Prefetch
 
-from rest_framework import viewsets, serializers, status
+from rest_framework import mixins, viewsets, serializers, status
 from rest_framework.decorators import action
-from rest_framework.exceptions import MethodNotAllowed, ValidationError
+from rest_framework.exceptions import MethodNotAllowed, NotFound, ValidationError
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema, extend_schema_view, inline_serializer, OpenApiParameter, OpenApiResponse
 
-from shop.models import Product, Basket, BasketItem, Favorites
+from shop.models import Product, Basket, BasketItem, Favorites, PriceWatch
 
 from sewingworld.serializers.common import validation_error_serializer
 from sewingworld.serializers.shopping import BasketSerializer, BasketItemActionSerializer, FavoritesSerializer, \
-    ComparisonSerializer
+    ComparisonSerializer, PriceWatchPeriodActionSerializer, PriceWatchProductActionSerializer, PriceWatchSerializer
 
-from .common import NOT_FOUND, ensure_session, id_params
+from .common import FORBIDDEN, NOT_FOUND, ensure_session, id_params
 
 # Built once, drf-spectacular expects one serializer class per component name
 BASKET_ITEM_ERRORS = validation_error_serializer(BasketItemActionSerializer)
 COMPARISON_ERRORS = validation_error_serializer(ComparisonSerializer)
 FAVORITE_ERRORS = validation_error_serializer(FavoritesSerializer)
+PRICE_WATCH_PRODUCT_ERRORS = validation_error_serializer(PriceWatchProductActionSerializer)
+PRICE_WATCH_PERIOD_ERRORS = validation_error_serializer(PriceWatchPeriodActionSerializer)
 
 BAD_BASKET_LINK = 'Ссылка недействительна'
 # A product that is disabled, not on sale on the site or free, see Product.orderable(); checkout names them
 PRODUCT_NOT_ORDERABLE = 'Товар снят с продажи'
+# Of an account made at checkout, whose owner hasn't signed in by SMS yet: the notices are SMS to its phone
+PHONE_NOT_VERIFIED = 'Подтвердите телефон: войдите на сайт с кодом из СМС'
+NOT_WATCHED = 'Вы больше не следите за ценой этого товара'
 
 BASKET_ITEM_ACTIONS = ('add_item', 'remove_item', 'update_item')
 MAX_QUANTITY = 32767  # the range of BasketItem.quantity, a PositiveSmallIntegerField
@@ -275,6 +281,89 @@ class FavoritesViewSet(viewsets.ModelViewSet):
             product_ids = request.session.get(SESSION_FAVORITES, [])
             if product.id in product_ids:
                 request.session[SESSION_FAVORITES] = [product_id for product_id in product_ids if product_id != product.id]
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@extend_schema_view(
+    list=extend_schema(responses={200: PriceWatchSerializer(many=True), 403: FORBIDDEN}),
+)
+class PriceWatchViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
+    """
+    The products whose price the signed-in user waits to drop on the site, those whose period isn't over. The user
+    gets an SMS, and a mail to a confirmed address, when one does, see PriceWatch.
+    """
+    serializer_class = PriceWatchSerializer
+    permission_classes = [IsAuthenticated]
+    queryset = PriceWatch.objects.none()  # model for the API schema, get_queryset() needs a request
+
+    def get_queryset(self):
+        return PriceWatch.active().filter(site=self.request.site, user=self.request.user).prefetch_related(
+            Prefetch('product', queryset=Product.shown_in_items()))
+
+    def requested(self, serializer_class):
+        serializer = serializer_class(data=self.request.data)
+        serializer.is_valid(raise_exception=True)
+        return serializer.validated_data
+
+    @extend_schema(
+        request=PriceWatchPeriodActionSerializer,
+        responses={
+            204: None,
+            400: PRICE_WATCH_PERIOD_ERRORS,
+            403: FORBIDDEN,
+        },
+        methods=['POST']
+    )
+    @action(detail=False, methods=['post'], url_path='add')
+    def add_item(self, request):
+        """
+        Watches the price of a product that can be ordered on the site for the period from now. One already watched
+        keeps the price it is to beat, and its end when that is later.
+        """
+        data = self.requested(PriceWatchPeriodActionSerializer)
+        if not request.user.phone_verified:
+            raise ValidationError({'non_field_errors': [PHONE_NOT_VERIFIED]})
+        products = Product.orderable(Product.objects.filter(pk=data['product'].pk), request.site)
+        if not products:
+            raise ValidationError({'product': [PRODUCT_NOT_ORDERABLE]})
+        PriceWatch.start(request.user, request.site, products[0], data['period'])
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @extend_schema(
+        request=PriceWatchPeriodActionSerializer,
+        responses={
+            204: None,
+            400: PRICE_WATCH_PERIOD_ERRORS,
+            403: FORBIDDEN,
+            404: NOT_FOUND,
+        },
+        methods=['POST']
+    )
+    @action(detail=False, methods=['post'], url_path='prolong')
+    def prolong_item(self, request):
+        """ Adds the period to the end of a watch """
+        data = self.requested(PriceWatchPeriodActionSerializer)
+        with transaction.atomic():
+            watch = PriceWatch.active().select_for_update().filter(site=request.site, user=request.user, product=data['product']).first()
+            if watch is None:
+                raise NotFound(NOT_WATCHED)
+            watch.expires += PriceWatch.PERIODS[data['period']]
+            watch.save(update_fields=['expires'])
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @extend_schema(
+        request=PriceWatchProductActionSerializer,
+        responses={
+            204: None,
+            400: PRICE_WATCH_PRODUCT_ERRORS,
+            403: FORBIDDEN,
+        },
+        methods=['POST']
+    )
+    @action(detail=False, methods=['post'], url_path='remove')
+    def remove_item(self, request):
+        product = self.requested(PriceWatchProductActionSerializer)['product']
+        PriceWatch.objects.filter(site=request.site, user=request.user, product=product).delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

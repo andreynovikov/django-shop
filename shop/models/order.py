@@ -14,7 +14,7 @@ from constance import config
 from model_utils import FieldTracker
 from colorfield.fields import ColorField
 
-from . import Product, ProductSet, Store, ShopUser, Integration, Contractor, PosTerminal, Supplier
+from . import PriceWatch, Product, ProductSet, Store, ShopUser, Integration, Contractor, PosTerminal, Supplier
 
 KOPECK = Decimal('0.01')
 
@@ -393,6 +393,8 @@ class Order(models.Model):
                                    quantity=item.quantity,
                                    meta=item.meta)
             else:
+                # Ordered as its parts, which end the customer's watches of their own prices (order_item_saved())
+                PriceWatch.objects.filter(user=user, product=item.product).delete()
                 # Fulfillment needs separate order lines for the components of a set. Each part's share of the set
                 # is what its own price, times how many come in a set, makes of the parts' sum; a repriced set
                 # charges each part its own price less its discount in the set, a set with a price of its own is

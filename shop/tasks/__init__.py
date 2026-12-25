@@ -1,7 +1,8 @@
 """
 Celery tasks of the shop, in bundles:
 
-- user_interaction: what customers get, SMS and mail about their accounts, orders, baskets and expiring bonuses
+- user_interaction: what customers get, SMS and mail about their accounts, orders, baskets, products that got cheaper
+  and expiring bonuses
 - admin: notices to the shop's staff
 - workflow: what keeps orders, products and baskets going, and the storefronts' caches up to date with them
 - stocks: stock and prices from 1C, through Yandex Disk

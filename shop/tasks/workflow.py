@@ -21,7 +21,7 @@ from celery.exceptions import Retry
 
 from sewingworld.notifications import notify_user
 from shop import order_lock, search, search_queries
-from shop.models import ShopUser, Product, Basket, Order
+from shop.models import ShopUser, Product, Basket, Order, PriceWatch
 from shop.revalidation import revalidate_products
 
 
@@ -253,3 +253,11 @@ def remove_outdated_baskets():
     SessionStore = import_module(settings.SESSION_ENGINE).SessionStore
     SessionStore.clear_expired()
     log.info('Cleared expired sessions')
+
+
+@shared_task(name='shop.tasks.remove_outdated_price_watches', autoretry_for=(EnvironmentError, DatabaseError), retry_backoff=60, retry_jitter=False)
+def remove_outdated_price_watches():
+    """ Run nightly by beat: the watches of prices whose period is over """
+    deleted, _ = PriceWatch.objects.filter(expires__lte=timezone.now()).delete()
+    log.info('Deleted %d price watches', deleted)
+    return deleted
