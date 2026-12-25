@@ -374,6 +374,12 @@ export interface PriceWatch {
 
 export type PriceWatchPeriod = '2weeks' | 'month' | '3months' | 'halfyear'
 
+// What is given free with a basket's item, as many as the item has: the order gets it at a discount of 100 %
+export interface BasketGift {
+  product: BasketItemProduct
+  quantity: number
+}
+
 export interface BasketItem {
   id: number
   product: BasketItemProduct
@@ -382,6 +388,7 @@ export interface BasketItem {
   cost: number
   discount: number
   discount_text: string
+  gifts?: BasketGift[]  // the basket's total and quantity don't count them; missing from older backends
 }
 
 export interface Basket {
