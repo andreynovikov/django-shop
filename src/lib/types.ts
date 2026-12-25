@@ -376,6 +376,16 @@ export interface BasketItemProduct {
   instock: number
 }
 
+// A product whose price the user watches: they are told when it costs less than `cost`, until the watch expires
+export interface PriceWatch {
+  product: BasketItemProduct & { enabled: boolean }
+  cost: number
+  created: string
+  expires: string
+}
+
+export type PriceWatchPeriod = '2weeks' | 'month' | '3months' | 'halfyear'
+
 export interface BasketItem {
   id: number
   product: BasketItemProduct
