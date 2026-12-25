@@ -54,6 +54,15 @@ class WordsTests(SimpleTestCase):
             with self.subTest(typed):
                 self.assertEqual(search.split_words(typed), [word])
 
+    def test_numbers_that_look_the_same_in_the_other_alphabet(self):
+        for typed, others in (
+            ('500е', ['500e']), ('500e', ['500е']), ('в92005', ['b92005']), ('100х100', ['100x100']),
+            ('sk840', []), ('ю100', []),  # no such letters there
+            ('500', []), ('мех', []),
+        ):
+            with self.subTest(typed):
+                self.assertEqual(search.look_alikes(typed), others)
+
     def test_words_of_a_query(self):
         """ Each word once, but every preposition: what follows one isn't what is asked for """
         self.assertEqual(search.query_words('для ткани лапка доя машины, лапка'), ['для', 'ткани', 'лапка', 'для', 'машины'])
@@ -171,6 +180,17 @@ class SearchTests(Base):
         for text in ('mo654', 'mo-654de', 'MO 654 DE', 'mo654de'):
             with self.subTest(text):
                 self.assertEqual(self.ids(text), [10])
+
+    def test_model_in_the_letters_of_the_other_alphabet(self):
+        add_product(10, title='Пяльцы для Janome 500E', enabled=True, sites=[self.site])  # Latin
+        add_product(11, title='Игловодитель Janome 500Е', enabled=True, sites=[self.site])  # Cyrillic
+        add_product(12, title='Пяльцы 100х100', enabled=True, sites=[self.site])
+        self.index()
+        for text, ids in (('500e', [10, 11]), ('500е', [10, 11]), ('janome 500е', [10, 11]), ('пяльцы 500е', [10]), ('550е', [2]), ('100x100', [12])):
+            with self.subTest(text):
+                data = self.get(text)
+                self.assertEqual(sorted(product['id'] for product in data['results']), ids)
+                self.assertNotIn('partial', data)
 
     def test_part_number_divided_in_any_way(self):
         for pk, partnumber in enumerate((

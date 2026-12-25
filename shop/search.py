@@ -127,6 +127,17 @@ def unmix(word):
     return word
 
 
+def look_alikes(word):
+    """
+    A model or a size in the letters of the other alphabet, when all of them look the same there: '500e' for '500е' and
+    back. Customers and titles have either, and unlike a word such a number doesn't tell which one is right.
+    """
+    if not any(map(str.isdigit, word)):
+        return []
+    ways = ((word.translate(table), stray) for table, stray in ((TO_LATIN, CYRILLIC), (TO_CYRILLIC, LATIN)))
+    return [other for other, stray in ways if other != word and not stray.search(other)]
+
+
 def normalize(text):
     """ The text in lower case, without control characters and extra spaces """
     text = unicodedata.normalize('NFC', text[:MAX_LENGTH]).lower().replace('_', ' ')
@@ -291,7 +302,8 @@ def segments_of(words, typing=False, codes=None):
     """
     codes = codes or {}
     endings = completions(words) if typing else []
-    stems = stems_of([*words, *endings, *chain.from_iterable(codes.values())])
+    others = {word: look_alikes(word) for word in words}
+    stems = stems_of([*words, *endings, *chain.from_iterable([*codes.values(), *others.values()])])
     synonyms = load_synonyms()
     longest = max(map(len, synonyms), default=1)
     endings = [found for ending in endings if stems[ending] for found in (stems[ending], *synonyms.get(stems[ending], ()))]
@@ -311,6 +323,8 @@ def segments_of(words, typing=False, codes=None):
                 alternatives += [found for form in forms for found in synonyms.get((form,), ())]
                 if taken == [last]:
                     alternatives += endings
+                if length == 1:
+                    alternatives += [stems[other] for other in others[taken[0]] if stems[other]]
                 if length == 1 and taken[0] in codes:
                     alternatives.append(tuple(stem for part in codes[taken[0]] for stem in stems[part]))
                 unfinished = typing and 0 < start == len(words) - 1 and any(map(str.isdigit, words[-1]))
