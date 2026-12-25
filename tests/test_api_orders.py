@@ -28,8 +28,8 @@ from sewingworld.api.orders import BASKET_EMPTY, BASKET_GONE, NOT_ORDERABLE_MANY
     NOT_WHOLE_PACKS_ONE, ORDER_FAILED, ORDER_IN_WORK, PAYMENT_FAILED, RESERVATION_CLOSED, RESERVATION_OUTCOME
 from sewingworld.api.shopping import PRODUCT_NOT_ORDERABLE
 from sewingworld.models import SiteProfile
-from shop.models import Basket, Contractor, Courier, Integration, Manufacturer, Order, PosTerminal, Product, ProductSet, Serial, ShopUser, \
-    Stock, Store, Supplier
+from shop.models import Basket, Contractor, Courier, Integration, Manufacturer, Order, PosTerminal, Product, ProductPrice, ProductRelation, \
+    ProductSet, Serial, ShopUser, Stock, Store, Supplier
 from shop.tasks.workflow import RESERVATION_EXPIRED_ALERT, alert_expired_reservations
 
 from .clients import StorefrontClient, add_storefront_key, api_reader, count_queries, signed_in, token_client
@@ -475,6 +475,85 @@ class CreateTests(Base):
 
     def test_anonymous(self):
         self.assertEqual(StorefrontClient().post('/api/v0/orders/').status_code, 403)
+
+
+class GiftOrderTests(Base):
+    """ The gifts that come with the products of a storefront's order, see BasketItem.gifts """
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.multiple('sewingworld.api.orders', notify_user_order_new_mail=mock.DEFAULT, notify_user_order_new_sms=mock.DEFAULT)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.gift = add_product(20, title='Зажимы', price=2880, sites=[self.site], enabled=True)
+        ProductRelation.objects.create(parent_product=self.machine, child_product=self.gift, kind=ProductRelation.KIND_GIFT)
+
+    def checkout(self, *lines):
+        """ Orders the (product, quantity) lines, returns the order and (product, quantity, product price, percent, cost) of its items """
+        basket = self.client.post('/api/v0/baskets/').json()['id']
+        for product, quantity in lines:
+            self.client.post(f'/api/v0/baskets/{basket}/add/', {'product': product.pk, 'quantity': quantity}, format='json')
+        response = self.client.post('/api/v0/orders/')
+        self.assertEqual(response.status_code, 200, response.content)
+        return self.lines(Order.objects.get(pk=response.json()['id']))
+
+    def lines(self, order):
+        return order, [(item.product_id, item.quantity, item.product_price, item.pct_discount, item.cost) for item in order.items.all()]
+
+    def test_gift_follows_its_product_free(self):
+        order, lines = self.checkout((self.machine, 2), (self.needles, 1))
+        self.assertEqual(lines, [(1, 2, 20000, 0, 20000), (20, 2, 2880, 100, 0), (2, 1, 300, 0, 300)])
+        self.assertEqual(order.total, 40300)
+        items = self.client.get(f'/api/v0/orders/{order.pk}/').json()['items']
+        self.assertEqual([(item['product']['id'], item['price'], item['discount_text']) for item in items],
+                         [(1, 40000, ''), (20, 0, '100%'), (2, 300, '')])
+
+    def test_gift_bought_as_well_is_paid_for(self):
+        order, lines = self.checkout((self.machine, 1), (self.gift, 3))
+        self.assertEqual(lines, [(1, 1, 20000, 0, 20000), (20, 1, 2880, 100, 0), (20, 3, 2880, 0, 2880)])
+        self.assertEqual(order.total, 20000 + 3 * 2880)
+
+    def test_gift_is_free_whatever_its_price_on_the_site(self):
+        ProductPrice.objects.bulk_create([ProductPrice(product=self.gift, site=self.site, price=Decimal('999.50'), cur_price=0, val_discount=100)])
+        _, lines = self.checkout((self.machine, 1))
+        self.assertEqual(lines[1], (20, 1, 1000, 100, 0))
+        Basket.objects.all().delete()
+        SiteProfile.objects.filter(site=self.site).update(wholesale=True)
+        Product.objects.update(ws_price=100)
+        order, lines = self.checkout((self.machine, 1))
+        self.assertEqual((lines[1], order.total), ((20, 1, Decimal('999.50'), 100, 0), 100))
+
+    def test_gift_of_a_set_follows_its_parts(self):
+        bundle = add_product(10, title='Набор', price=600, recalculate_price=True, sites=[self.site], enabled=True)
+        ProductSet.objects.create(declaration=bundle, constituent=add_product(11, price=600))
+        ProductSet.objects.create(declaration=bundle, constituent=self.machine, discount=100)  # its own gift isn't the set's
+        ProductRelation.objects.create(parent_product=bundle, child_product=self.needles, kind=ProductRelation.KIND_GIFT)
+        order, lines = self.checkout((bundle, 2))
+        self.assertEqual([line[:2] for line in lines], [(11, 2), (1, 2), (2, 2)])
+        self.assertEqual((lines[2], order.total), ((2, 2, 300, 100, 0), 1200))
+
+    def test_set_given_becomes_its_parts(self):
+        ProductSet.objects.create(declaration=self.gift, constituent=add_product(11, price=600))
+        ProductSet.objects.create(declaration=self.gift, constituent=add_product(12, price=200), quantity=3)
+        order, lines = self.checkout((self.machine, 2))
+        self.assertEqual(lines, [(1, 2, 20000, 0, 20000), (11, 2, 600, 100, 0), (12, 6, 200, 100, 0)])
+        self.assertEqual(order.total, 40000)
+
+    def test_gift_off_sale_is_left_out(self):
+        Product.objects.filter(pk=self.gift.pk).update(enabled=False)
+        self.assertEqual(self.checkout((self.machine, 1))[1], [(1, 1, 20000, 0, 20000)])
+
+    def test_preorder_has_the_gift(self):
+        self.assertEqual(self.client.post('/api/v0/orders/preorder/', {'product': 1}, format='json').status_code, 200)
+        self.assertEqual(self.lines(Order.objects.get())[1], [(1, 1, 20000, 0, 20000), (20, 1, 2880, 100, 0)])
+
+    def test_a_marketplaces_order_has_no_gifts(self):
+        integration = Integration.objects.create(name='Ozon', code='ozon', source_site=self.site, target_site=self.site,
+                                                 enabled=True, uses_api=True, seller=self.seller)
+        self.client.post('/api/v0/baskets/')
+        basket = Basket.objects.get()
+        basket.items.create(product=self.machine, quantity=1)
+        order = Order.register(basket, integration=integration, integration_number='1')
+        self.assertEqual([item.product_id for item in order.items.all()], [1])
 
 
 class SetOrderTests(Base):

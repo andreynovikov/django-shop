@@ -463,6 +463,13 @@ class EditingTests(Base):
         order.items.filter(product=self.needles).update(val_discount=150)
         self.assertEqual(self.discounts(order, discount=100, unit='val'), [(1, 0, 100), (2, 0, 150)])
 
+    def test_discount_takes_nothing_off_a_gift(self):
+        order = self.order((self.machine, 1), (self.needles, 1))
+        order.items.filter(product=self.needles).update(pct_discount=100)
+        # one bigger than the gift's price would make it cost less than nothing
+        self.assertEqual(self.discounts(order, discount=5000, unit='val'), [(1, 0, 5000), (2, 100, 0)])
+        self.assertEqual(self.discounts(order, discount=5, unit='pct'), [(1, 5, 5000), (2, 100, 0)])
+
 
 class ItemRowTests(Base):
     """ The rows of the order's items in its form """

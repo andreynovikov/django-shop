@@ -78,12 +78,17 @@ def awaiting_payment(queryset):
 
 
 def receipt_items(order):
-    """ The positions of the payment's receipt, which add up to the order's total to the kopeck """
+    """
+    The positions of the payment's receipt, which add up to the order's total to the kopeck. What the buyer gets free,
+    such as a gift, isn't among them: YooKassa's rules for receipts want every sum above zero.
+    """
     vat_code = order.seller.vat_rate
     items = []
     for item in order.items.select_related('product'):
         description = str(item.product)[:128]
         for quantity, price in item.receipt_positions():
+            if not price:
+                continue
             items.append({
                 'description': description,
                 'quantity': quantity,

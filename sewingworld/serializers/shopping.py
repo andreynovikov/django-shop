@@ -3,7 +3,7 @@ from django.db import transaction
 from rest_framework import serializers
 
 from drf_spectacular.extensions import OpenApiSerializerExtension
-from drf_spectacular.utils import Direction
+from drf_spectacular.utils import Direction, extend_schema_field
 
 from shop.models import Basket, BasketItem, Favorites, PriceWatch, Product
 
@@ -43,16 +43,29 @@ class BasketItemProductSerializer(NonNullModelSerializer):
         return obj.pack(self.priced_site())
 
 
+class BasketGiftSerializer(serializers.Serializer):
+    """ A product given free with an item of the basket """
+    product = BasketItemProductSerializer(read_only=True)
+    quantity = serializers.IntegerField(read_only=True, help_text='That of the item')
+
+
 class BasketItemSerializer(serializers.ModelSerializer):
     product = BasketItemProductSerializer(read_only=True)
     cost = NumberReadOnlyField()
     discount = NumberReadOnlyField()
     discount_text = serializers.ReadOnlyField()
     price = NumberReadOnlyField()
+    gifts = serializers.SerializerMethodField(help_text='What is given free with the item. The totals of the basket don\'t '
+                                                        'count it, and the order gets it at a discount of 100 %')
 
     class Meta:
         model = BasketItem
         exclude = ('basket', 'meta', 'ext_discount')
+
+    @extend_schema_field(BasketGiftSerializer(many=True))
+    def get_gifts(self, obj):
+        gifts = [{'product': gift, 'quantity': obj.quantity} for gift in obj.gifts]
+        return BasketGiftSerializer(gifts, many=True, context=self.context).data
 
 
 class BasketSerializer(serializers.ModelSerializer):

@@ -595,6 +595,16 @@ class ProductTests(Base):
         data = signed_in(user).get('/api/v0/products/1/price/').json()
         self.assertEqual(data, {'user': user.id, 'user_discount': 5, 'price': 20000, 'cost': 19000})
 
+    def test_gifts(self):
+        other = Site.objects.create(domain='other.test', name='other')
+        add_product(10, title='Б', enabled=True, num=0, sites=[self.site])  # promised in stock or not
+        add_product(11, title='А', enabled=True, sites=[self.site])
+        add_product(12, enabled=False, sites=[self.site])
+        add_product(13, enabled=True, sites=[other])
+        for pk in (10, 11, 11, 12, 13):
+            ProductRelation.objects.create(parent_product=self.product, child_product_id=pk, kind=ProductRelation.KIND_GIFT)
+        self.assertEqual([gift['id'] for gift in self.get('products/1/').json()['gifts']], [11, 10])
+
     def test_queries_do_not_grow_with_the_related_products(self):
         def relate(*pks):
             for pk in pks:
