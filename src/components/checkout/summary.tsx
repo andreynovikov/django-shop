@@ -21,8 +21,9 @@ export function OrderSummary({ step, order }: { step: CheckoutStep, order: Order
         <div className="py-2 xl:px-2">
           <div className="mb-4">
             <h2 className={`${widgetTitleClass} text-center`}>Заказ №{order.id}</h2>
+            {/* by index: a product may be in the order twice, given as a gift and bought */}
             {order.items.map((item, index) => (
-              <div className={`flex items-center border-b ${index === 0 ? "pb-4" : "py-4"}`} key={item.product.id}>
+              <div className={`flex items-center border-b ${index === 0 ? "pb-4" : "py-4"}`} key={index}>
                 <ProductLink className="relative block size-16 shrink-0" code={item.product.code}>
                   {item.product.image ? (
                     <SizedImage image={item.product.image} sizes="64px" loading="lazy" alt={productImageAlt(item.product)} />

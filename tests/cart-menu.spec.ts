@@ -46,6 +46,16 @@ test('cart menu lists the products and leads to them and to the cart', async ({ 
   await expect(page).toHaveURL('/cart/')
 })
 
+test('cart menu names the gifts of a product', async ({ page, backend }) => {
+  backend.addGift(product, other)
+  backend.addBasket({ product, quantity: 2 })
+  await gotoHydrated(page, '/favorites/')
+  await expect(cartLink(page)).toHaveText('2') // without the gifts
+  const menu = await openTopbarMenu(cartLink(page))
+  await expect(menuItem(menu, product)).toContainText(`Подарок:${other.title} x 2`)
+  await expect(menu.getByText('Всего:').locator('..')).toContainText(rubles(product.cost * 2))
+})
+
 test('products are removed in the cart menu', async ({ page, backend }) => {
   backend.addBasket({ product, quantity: 2 }, { product: other })
   await gotoHydrated(page, '/favorites/')

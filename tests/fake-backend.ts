@@ -290,6 +290,8 @@ export class FakeBackend {
   private phoneCodes = new Map<string, LoginCode>()
   // wrong permanent passwords by phone, see LoginSerializer.check_password
   private passwordFailures = new Map<string, number>()
+  // what is given free with a product, by its id, see addGift()
+  private gifts = new Map<number, FakeProduct[]>()
   // baskets of other sessions that a link in the abandoned basket email can clear, by the signed id
   private signedBaskets = new Map<string, number>()
   // what the store assistants' stores have of each product to reserve, see setReserveAvailability()
@@ -499,6 +501,11 @@ export class FakeBackend {
       items: items.map(({ product, quantity = 1 }) => ({ id: this.nextId.item++, product: toBasketProduct(product), quantity })),
     }
     return this.basket.id
+  }
+
+  // The gift comes with the product: the basket shows it with the product's item, the order gets it (BasketItem.gifts)
+  addGift(product: { id: number }, gift: ProductInfo | FakeProduct) {
+    this.gifts.set(product.id, [...this.gifts.get(product.id) ?? [], toBasketProduct(gift)])
   }
 
   // The signed id in the link that clears the basket, as the abandoned basket email has it
@@ -1163,7 +1170,10 @@ export class FakeBackend {
       return { status: 400, body: { detail: BASKET_GONE } }
     if (this.basket.items.length === 0)
       return { status: 400, body: { detail: BASKET_EMPTY } }
-    const order = this.addOrder({ items: this.basket.items, in_checkout: true })
+    // Order.register: the gifts follow the product they come with, at a discount of 100 %
+    const items = this.basket.items.flatMap(({ product, quantity }) =>
+      [{ product, quantity }, ...(this.gifts.get(product.id) ?? []).map(gift => ({ product: { ...gift, cost: 0 }, quantity }))])
+    const order = this.addOrder({ items, in_checkout: true })
     this.checkoutOrders.set(String(this.basket.id), order.id)
     this.endPriceWatches(userId, this.basket.items.map(({ product }) => product.id))
     this.basket = null
@@ -1292,7 +1302,10 @@ export class FakeBackend {
 
   private basketJson(): Basket {
     const items: BasketItem[] = this.basket!.items.map(({ id, product, quantity }) =>
-      ({ id, product: this.withPack(product), quantity, ...itemPrices(product, quantity) }))
+      ({
+        id, product: this.withPack(product), quantity, ...itemPrices(product, quantity),
+        gifts: (this.gifts.get(product.id) ?? []).map(gift => ({ product: this.withPack(gift), quantity })),
+      }))
     return {
       id: this.basket!.id,
       items,

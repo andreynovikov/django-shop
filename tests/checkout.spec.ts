@@ -188,3 +188,36 @@ test('cart puts a quantity of a product sold in packs that is not whole packs in
   await page.waitForTimeout(1500)
   expect(backend.requestsTo('POST', /^baskets\/\d+\/update\/$/).map(({ body }) => body)).toEqual([{ product: product.id, quantity: 12 }])
 })
+
+test('a gift follows the quantity of its product into the order', async ({ page, request, backend }) => {
+  const [product, gift] = await findSewingMachines(request, { instock: '1' })
+  backend.addProducts(product, gift)
+  backend.addGift(product, gift)
+  backend.signIn({ name: 'Анна Иванова' })
+  // the gift is bought as well, which is paid for
+  backend.addBasket({ product, quantity: 2 }, { product: gift })
+
+  await gotoHydrated(page, '/cart/')
+  const given = cartItem(page, product).filter({ hasText: 'Подарок' })
+  await expect(given.getByRole('link', { name: gift.title, exact: true })).toBeVisible()
+  await expect(given).toContainText('x 2')
+  await expect(cartItem(page, gift)).not.toContainText('Подарок')
+  const total = page.locator('aside h3')
+  await expect(total).toHaveText(rubles(product.cost * 2 + gift.cost))
+
+  const quantity = cartItem(page, product).getByRole('spinbutton')
+  await quantity.fill('3')
+  await quantity.press('Enter')
+  await expect(given).toContainText('x 3')
+  await expect(total).toHaveText(rubles(product.cost * 3 + gift.cost))
+
+  await page.locator('aside').getByRole('button', { name: 'Оформить заказ' }).click()
+  await expect(page).toHaveURL(/\/checkout\/details\/\?order=\d+$/)
+  const order = backend.lastOrder()
+  expect(orderedItems(order)).toEqual([{ product: product.id, quantity: 3 }, { product: gift.id, quantity: 3 }, { product: gift.id, quantity: 1 }])
+  expect(order?.total).toBe(product.cost * 3 + gift.cost)
+  const lines = page.locator('aside').getByRole('heading', { name: gift.title, exact: true }).locator('..')
+  await expect(lines).toHaveCount(2)
+  await expect(lines.first()).toHaveText(/0\sруб\s*x 3$/)
+  await expect(lines.last()).toHaveText(rubles(gift.cost))
+})

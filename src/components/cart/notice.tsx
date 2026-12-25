@@ -104,6 +104,11 @@ export default function CartNotice() {
                       <span className="text-muted">x {item.quantity}</span>
                       {item.product.instock < 1 && <span className="ms-1 text-lg"><sup><span className={`${badgeClass({ pill: true })} bg-warning text-white`}>нет в наличии</span></sup></span>}
                     </div>
+                    {item.gifts?.map(gift => (
+                      <div key={gift.product.id} className={widgetProductMetaClass}>
+                        <span className="me-1 text-success">Подарок:</span>{gift.product.title} <span className="text-muted">x&nbsp;{gift.quantity}</span>
+                      </div>
+                    ))}
                   </div>
                 </div>
               </div>
