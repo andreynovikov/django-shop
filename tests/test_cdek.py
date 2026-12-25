@@ -511,6 +511,22 @@ class AttachTests(CdekTestCase):
             tasks.attach_shipment.run(order.pk)
         self.alert_order.delay_on_commit.assert_called_once()
 
+    def test_a_number_of_another_contract_raises_an_alert(self):
+        order = self.order()
+        before = self.shipment(order, cdek_number='1106000009')  # of the number the order had before
+        self.expect_token()
+        self.cdek.expect(SPEC, ORDERS, 'GET', refusal('v2_entity_forbidden', f'Entity is forbidden {SECOND}'),
+                         query={'cdek_number': [NUMBER]}, status=400)
+        with self.assertLogs('cdek', 'INFO'):
+            self.assertEqual(tasks.attach_shipment.run(order.pk), 'not found')
+        self.alert_order.delay_on_commit.assert_called_once_with(
+            order.pk, NUMBER, f'СДЭК: заказ {NUMBER} не по нашему договору, статусы не отслеживаются')
+        before.refresh_from_db()
+        self.assertEqual(before.state, Shipment.STATE_CANCELLED)
+        self.assertFalse(order.shipments.exclude(state=Shipment.STATE_CANCELLED).exists())
+        check = HealthCheck.objects.get(integration=None, operation='integrations.cdek.tasks.attach_shipment')
+        self.assertEqual(check.failures, 0)  # the order's problem, not the exchange's
+
     def test_a_number_that_is_not_cdeks_raises_an_alert_without_asking_cdek(self):
         for number in ('RU123456789CN', '1' * 19):
             with self.subTest(number=number):
