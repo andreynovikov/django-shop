@@ -17,7 +17,7 @@ from django.utils import timezone
 from sewingworld.api.shopping import PRODUCT_NOT_ORDERABLE
 from sewingworld.models import SiteProfile
 from sewingworld.serializers.shopping import PRODUCT_NOT_FOUND
-from shop.models import Basket, BasketItem, Favorites, Product, ProductKind, ProductPrice, ProductSet, ShopUser
+from shop.models import Basket, BasketItem, Favorites, Product, ProductKind, ProductPrice, ProductRelation, ProductSet, ShopUser
 from shop.tasks.workflow import remove_outdated_baskets
 
 from .clients import StorefrontClient, add_storefront_key, count_queries, signed_in
@@ -131,6 +131,63 @@ class BasketTests(Base):
             add_product(pk, sites=[self.site], enabled=True)
             self.post('add', product=pk)
         ProductPrice.objects.bulk_create(ProductPrice(product_id=pk, site=self.site, price=900, cur_price=900) for pk in (1, 10))
+        self.assertEqual(queries(), few)
+
+    def gifts(self):
+        """ The gifts of the basket's items, (gift, quantity) by product """
+        data = self.client.get(f'/api/v0/baskets/{self.basket}/').json()
+        return {item['product']['id']: [(gift['product']['id'], gift['quantity']) for gift in item['gifts']] for item in data['items']}
+
+    def give(self, product, *gifts, kind=ProductRelation.KIND_GIFT):
+        ProductRelation.objects.bulk_create(ProductRelation(parent_product_id=product, child_product_id=gift, kind=kind) for gift in gifts)
+
+    def test_gifts_follow_the_quantity_of_their_product(self):
+        add_product(3, price=2880, sites=[self.site], enabled=True)
+        self.give(1, 3)
+        self.post('add', product=1, quantity=2)
+        self.post('add', product=2)
+        self.assertEqual(self.gifts(), {1: [(3, 2)], 2: []})
+        self.post('update', product=1, quantity=5)
+        self.assertEqual(self.gifts(), {1: [(3, 5)], 2: []})
+        # they are apart from what the customer pays for
+        data = self.client.get(f'/api/v0/baskets/{self.basket}/').json()
+        self.assertEqual((data['total'], data['quantity'], len(data['items'])), (5300, 6, 2))
+        self.assertEqual(data['items'][0]['gifts'][0]['product']['price'], 2880)
+        self.post('remove', product=1)
+        self.assertEqual(self.gifts(), {2: []})
+
+    def test_only_what_the_site_gives(self):
+        other = Site.objects.create(domain='other.test', name='other')
+        add_product(3, title='Б', sites=[self.site], enabled=True, num=0)  # promised in stock or not
+        add_product(4, title='А', sites=[self.site], enabled=True)
+        add_product(5, sites=[self.site], enabled=False)
+        add_product(6, sites=[other], enabled=True)
+        add_product(7, sites=[self.site], enabled=True)
+        self.give(1, 3, 4, 4, 5, 6)
+        self.give(1, 7, kind=ProductRelation.KIND_ACCESSORY)
+        self.give(7, 2)  # which nobody buys
+        self.post('add', product=1)
+        self.assertEqual(self.gifts(), {1: [(4, 1), (3, 1)]})
+
+    def test_a_gift_bought_as_well(self):
+        self.give(1, 2)
+        self.post('add', product=1)
+        self.post('add', product=2, quantity=3)
+        self.assertEqual((self.items(), self.gifts()), ({1: 1, 2: 3}, {1: [(2, 1)], 2: []}))
+        self.assertEqual(self.client.get(f'/api/v0/baskets/{self.basket}/').json()['total'], 1900)
+
+    def test_queries_do_not_grow_with_the_gifts(self):
+        def queries():
+            return count_queries(lambda: self.client.get('/api/v0/baskets/'), lambda: self.client.get(f'/api/v0/baskets/{self.basket}/'))
+
+        for pk in range(10, 20):
+            add_product(pk, sites=[self.site], enabled=True)
+        self.give(1, 10)
+        self.post('add', product=1)
+        self.post('add', product=2)
+        few = queries()
+        self.give(1, 11, 12, 13)
+        self.give(2, 14, 15)
         self.assertEqual(queries(), few)
 
     def test_update(self):

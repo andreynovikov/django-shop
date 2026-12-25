@@ -369,6 +369,14 @@ class PaymentTests(Base):
         self.assertEqual(self.details()['amount']['value'], '3300.00')
         self.assertEqual(Order.objects.get(pk=self.order.pk).total, Decimal('3300.00'))
 
+    def test_receipt_without_what_is_free(self):
+        """ YooKassa wants sums above zero, and a gift must not keep the buyer from paying """
+        self.order.items.create(product=add_product(11, title='Зажимы'), product_price=2880, pct_discount=100, quantity=2)
+        self.order.items.create(product=add_product(12, title='Иглы'), product_price=0)
+        self.pay()
+        self.assertEqual(self.receipt(), [('Janome 1225s', 1, '20000.00'), ('Доставка', 1, '500.00')])
+        self.assertEqual(self.details()['amount']['value'], '20500.00')
+
     def test_wholesale_kopecks_are_charged(self):
         Order.objects.filter(pk=self.order.pk).update(delivery_price=Decimal('500.40'))
         self.order.items.update(product_price=Decimal('19999.99'))

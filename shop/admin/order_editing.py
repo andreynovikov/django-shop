@@ -22,9 +22,12 @@ def combine_orders(order, other):
 def apply_discount(order, discount, unit):
     """
     Gives the discount to the items that have a smaller one: in percent ('pct'), no more than the product's
-    max_discount, or in roubles ('val'). Items that have a bigger discount keep it.
+    max_discount, or in roubles ('val'). Items that have a bigger discount keep it, and gifts, which are free already,
+    have nothing to take one from.
     """
     for item in order.items.all():
+        if item.pct_discount >= 100:
+            continue
         if unit == 'pct':
             pct_discount = int(discount)
             if pct_discount > item.pct_discount:

@@ -13,7 +13,7 @@ from django.contrib.sites.models import Site
 from django.core.files.images import get_image_dimensions
 from django.core.validators import MinValueValidator
 from django.db import models, transaction
-from django.db.models import Case, DecimalField, Exists, F, FilteredRelation, OuterRef, Q, When
+from django.db.models import Case, DecimalField, Exists, F, FilteredRelation, OuterRef, Prefetch, Q, When
 from django.db.models.functions import Ceil, Greatest, Round, Upper
 from django.db.utils import DatabaseError
 from django.utils.functional import cached_property
@@ -482,6 +482,19 @@ class Product(models.Model):
         products = queryset.filter(enabled=True, sites=site).prefetch_related('site_prices')
         return [product for product in products if product.site_price(site) > 0 and product.site_cost(site) > 0]
 
+    @classmethod
+    def gifts_with(cls, ids, site):
+        """
+        The gifts that the site gives with each of the products, {product id: [gift, ...]} without those that have none,
+        in a few queries however many products there are. The gifts are as shown_in_items() has them.
+        """
+        gifts = defaultdict(dict)  # by id: nothing keeps staff from linking a gift twice
+        relations = ProductRelation.gifts(site).filter(parent_product__in=ids).order_by('child_product__title', 'pk') \
+            .prefetch_related(Prefetch('child_product', queryset=cls.shown_in_items()))
+        for relation in relations:
+            gifts[relation.parent_product_id][relation.child_product_id] = relation.child_product
+        return {product: list(given.values()) for product, given in gifts.items()}
+
     def pack(self, site):
         """ How many of the product a basket of the site takes at a time: a wholesale site sells a pack-only one in packs """
         if hasattr(site, 'profile') and site.profile.wholesale and self.ws_pack_only:
@@ -750,6 +763,11 @@ class ProductRelation(models.Model):
     class Meta:
         verbose_name = 'связанный товар'
         verbose_name_plural = 'связанные товары'
+
+    @classmethod
+    def gifts(cls, site):
+        """ The relations to the gifts that the site gives: those enabled and among its products, in stock or not """
+        return cls.objects.filter(kind=cls.KIND_GIFT, child_product__enabled=True, child_product__sites=site)
 
 
 class ProductSet(models.Model):

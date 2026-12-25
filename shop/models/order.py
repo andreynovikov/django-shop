@@ -332,7 +332,8 @@ class Order(models.Model):
         integration, which only the caller gives (a marketplace's exchange), makes it cash on delivery, supplies the
         1C contractors and warehouse, and places an API's order on its source site.
         Wholesale prices are kept in kopecks, retail ones in whole roubles, and a set becomes an item for each of its
-        parts.
+        parts. The gifts of a storefront's basket (BasketItem.gifts) follow the product they come with, at a discount of
+        100 %; a marketplace's order gets none, as the marketplace doesn't promise them.
         """
         session_data = basket.session.get_decoded()
         uid = session_data.get('_auth_user_id')
@@ -460,6 +461,14 @@ class Order(models.Model):
                                        quantity=item.quantity * itm.quantity,
                                        total=item_total,
                                        meta=item.meta)
+            gifts = item.gifts if integration is None else []
+            for gift in gifts:
+                parts = [(itm.constituent, itm.quantity) for itm in gift.set_constituents.select_related('constituent').order_by('pk')]
+                for product, quantity in parts or [(gift, 1)]:
+                    order.items.create(product=product,
+                                       product_price=product.site_price(order.site).quantize(qnt, rounding=ROUND_UP),
+                                       pct_discount=100,
+                                       quantity=item.quantity * quantity)
         return order
 
     @staticmethod

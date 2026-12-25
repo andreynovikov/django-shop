@@ -405,11 +405,7 @@ class ProductSerializer(NonNullModelSerializer):
     @extend_schema_field(ProductListSerializer(many=True))
     def get_gifts(self, obj):
         request = self.context.get('request')
-        gifts = obj.related.filter(
-            child_products__child_product__enabled=True,
-            child_products__child_product__sites=request.site,
-            child_products__kind=ProductRelation.KIND_GIFT
-        )
+        gifts = Product.objects.filter(pk__in=ProductRelation.gifts(request.site).filter(parent_product=obj).values('child_product'))
         return ProductListSerializer(ProductListSerializer.prefetch(gifts), many=True, context=self.context).data
 
     @extend_schema_field(SalesActionSerializer(many=True))

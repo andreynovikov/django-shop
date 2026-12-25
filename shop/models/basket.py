@@ -163,6 +163,11 @@ class Basket(models.Model):
             pass
         return discount
 
+    @cached_property
+    def gifts(self):
+        """ The gifts that come with the products of the basket, {product id: [gift, ...]}, see Product.gifts_with() """
+        return Product.gifts_with([item.product_id for item in self.items.all()], self.site)
+
     def update_session(self, session_key):
         if self.session_id != session_key:
             self.session_id = session_key
@@ -212,6 +217,14 @@ class BasketItem(models.Model):
     def discount_text(self) -> str:
         """ Provides human readable discount string. """
         return self.basket.product_discount_text(self.product)
+
+    @property
+    def gifts(self):
+        """
+        The products given free with this one, as many of each as the item has. They aren't kept in the basket, so they
+        always follow the item, and neither its total nor its quantity counts them; Order.register() orders them.
+        """
+        return self.basket.gifts.get(self.product_id, [])
 
 
 class Favorites(models.Model):

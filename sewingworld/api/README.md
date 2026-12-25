@@ -57,6 +57,13 @@ tests check this API's schema.
   the basket, preorder and checkout apply it, and restore leaves such products out. An item already in a basket can
   still change or go, so that a cart never gets stuck on it; checkout names the items to remove. Marketplace imports
   build their baskets directly, without it.
+- Gifts are related products of the kind «подарок» that are enabled and among the site's products, in stock or not
+  (`ProductRelation.gifts()`): the product page, the basket and the order take them by this one rule. A basket doesn't
+  keep them. Each of its items tells its `gifts`, as many of each as the item has, apart from `items`, `total` and
+  `quantity`, so nothing can change them but the item. `Order.register()` orders them after the product they come
+  with, at a discount of 100 %, a preorder's too, but not for a marketplace's order. A store assistant's reservation
+  has none, as the product page promises gifts to those who buy online. Staff who change the quantity of a product in
+  an order change its gifts' themselves. YooKassa's receipt leaves out what is free, the other documents have it.
 - On a wholesale site a pack-only product goes into baskets in whole packs (`Product.whole_packs()`), and a basket
   item's product tells its `pack` (`Product.pack()`), which the storefronts' cart steps by. A cart that rounds by
   another rule resends its own quantity after every refetch. The product list tells `pack` too, and `pack_instock`,
