@@ -6,7 +6,7 @@ import { usePathname, useRouter } from 'next/navigation'
 import { useQuery } from '@tanstack/react-query'
 
 import { Collapsible } from '@base-ui/react/collapsible'
-import { IconCalendarCheck, IconHeart, IconLogout2, IconMenu2, IconShoppingBag, IconUser } from '@tabler/icons-react'
+import { IconCalendarCheck, IconEyeDiscount, IconHeart, IconLogout2, IconMenu2, IconShoppingBag, IconUser } from '@tabler/icons-react'
 
 import { buttonClass } from '@/components/ui/button'
 import { navLinkClass } from '@/components/ui/nav'
@@ -16,6 +16,7 @@ import UserAvatar from '@/components/user/avatar'
 
 import { formatPhone } from '@/lib/format'
 import useFavorites from '@/lib/favorites'
+import usePriceWatches from '@/lib/price-watches'
 import { useSession, SIGN_OUT_FAILED } from '@/lib/session'
 import { useSite } from '@/lib/site'
 import { orderKeys, loadOrders, loadReservations } from '@/lib/queries'
@@ -54,6 +55,7 @@ export default function UserSidebar() {
 
   const { site } = useSite()
   const { favorites } = useFavorites()
+  const { watches } = usePriceWatches()
 
   // counts the orders made on this site only, the site is the same for every query of the storefront
   // eslint-disable-next-line @tanstack/query/exhaustive-deps
@@ -125,6 +127,14 @@ export default function UserSidebar() {
                 <Link className={`${navLinkClass()} ${menuLinkClass}`} href="/favorites/">
                   <IconHeart {...menuIcon} />Избранное
                   {favorites.length > 0 && <span className="ms-auto text-sm text-muted">{favorites.length}</span>}
+                </Link>
+              </li>
+            )}
+            {storefront.priceWatches && (
+              <li className="border-b">
+                <Link className={`${navLinkClass({ active: pathname === '/user/watches/' })} ${menuLinkClass}`} href="/user/watches/" aria-current={pathname === '/user/watches/' ? 'page' : undefined}>
+                  <IconEyeDiscount {...menuIcon} />Хочу дешевле
+                  {watches !== undefined && watches.length > 0 && <span className="ms-auto text-sm text-muted">{watches.length}</span>}
                 </Link>
               </li>
             )}
