@@ -3,7 +3,7 @@ import { useRouter } from 'next/navigation'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 
 import { basketScope } from '@/lib/basket'
-import { basketKeys, orderKeys, createOrder, HttpError } from '@/lib/queries'
+import { basketKeys, orderKeys, priceWatchKeys, createOrder, HttpError } from '@/lib/queries'
 import { getSessionItem, setSessionItem } from '@/lib/session-storage'
 import { eCommerce } from '@/lib/ymec'
 
@@ -21,6 +21,7 @@ export function useCreateOrder({ inlineError = false }: { inlineError?: boolean 
     retry: (failureCount, error) => failureCount < 1 && (!(error instanceof HttpError) || error.status >= 500),
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: orderKeys.lists() })
+      queryClient.invalidateQueries({ queryKey: priceWatchKeys.all }) // the backend ends those of the products ordered
       queryClient.setQueryData(orderKeys.detail(data.id), data)
       // Metrika counts each order once. The tab's storage keeps the order for the old confirmation page's address.
       if (getSessionItem('lastOrder') !== String(data.id)) {
