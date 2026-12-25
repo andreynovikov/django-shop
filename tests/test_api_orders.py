@@ -528,8 +528,8 @@ class GiftOrderTests(Base):
         ProductSet.objects.create(declaration=bundle, constituent=self.machine, discount=100)  # its own gift isn't the set's
         ProductRelation.objects.create(parent_product=bundle, child_product=self.needles, kind=ProductRelation.KIND_GIFT)
         order, lines = self.checkout((bundle, 2))
-        self.assertEqual([line[:2] for line in lines], [(11, 2), (1, 2), (2, 2)])
-        self.assertEqual((lines[2], order.total), ((2, 2, 300, 100, 0), 1200))
+        self.assertCountEqual([line[:2] for line in lines[:2]], [(11, 2), (1, 2)])  # the parts of a set have no order
+        self.assertEqual((lines[2:], order.total), ([(2, 2, 300, 100, 0)], 1200))
 
     def test_set_given_becomes_its_parts(self):
         ProductSet.objects.create(declaration=self.gift, constituent=add_product(11, price=600))

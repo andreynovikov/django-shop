@@ -463,7 +463,7 @@ class Order(models.Model):
                                        meta=item.meta)
             gifts = item.gifts if integration is None else []
             for gift in gifts:
-                parts = [(itm.constituent, itm.quantity) for itm in gift.set_constituents.select_related('constituent')]
+                parts = [(itm.constituent, itm.quantity) for itm in gift.set_constituents.select_related('constituent').order_by('pk')]
                 for product, quantity in parts or [(gift, 1)]:
                     order.items.create(product=product,
                                        product_price=product.site_price(order.site).quantize(qnt, rounding=ROUND_UP),
