@@ -27,6 +27,7 @@ else:
     router.register(r'baskets', shopping.BasketViewSet, basename='basket')
     router.register(r'orders', orders.OrderViewSet, basename='order')
     router.register(r'favorites', shopping.FavoritesViewSet, basename='favorite')
+    router.register(r'pricewatches', shopping.PriceWatchViewSet, basename='pricewatch')
     router.register(r'comparisons', shopping.ComparisonsViewSet, basename='comparison')
     router.register(r'categories', catalog.CategoryViewSet, basename='category')
     router.register(r'products', catalog.ProductViewSet, basename='product')

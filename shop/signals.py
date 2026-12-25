@@ -17,8 +17,8 @@ from sewingworld.models import SiteProfile
 from reviews import get_review_model
 from reviews.signals import review_was_posted
 
-from shop.models import Advert, Category, Currency, Manufacturer, News, Order, OrderItem, Product, ProductPrice, \
-    ProductRelation, ProductSet, SalesAction, SearchSynonym, ServiceCenter, StaffNotification, Store
+from shop.models import Advert, Category, Currency, Manufacturer, News, Order, OrderItem, PriceWatch, Product, \
+    ProductPrice, ProductRelation, ProductSet, SalesAction, SearchSynonym, ServiceCenter, StaffNotification, Store
 from shop.checkout import MANAGER_MAIL_DELAY
 from shop.models.integration import manager_phones
 from shop.revalidation import CATEGORY_TREE_FIELDS, category_listing_tags, category_sites, revalidate, \
@@ -35,9 +35,12 @@ from integrations.yookassa.tasks import notify_unpayable
 def order_item_saved(sender, **kwargs):
     """
     A new quantity of an item changes the stock of its product: it is reset to be counted again, and the storefronts
-    get the product's pages again if the stock they show changes
+    get the product's pages again if the stock they show changes. The customer who ordered a product no longer waits
+    for it to get cheaper, on any site.
     """
     order_item = kwargs['instance']
+    if kwargs.get('created') and not kwargs.get('raw'):
+        PriceWatch.objects.filter(user=order_item.order.user_id, product=order_item.product_id).delete()
     if order_item.tracker.has_changed('quantity'):
         product = order_item.product
         revalidate_stock({product.pk: product.num})  # counted again once the order is saved

@@ -5,7 +5,7 @@ from rest_framework import serializers
 from drf_spectacular.extensions import OpenApiSerializerExtension
 from drf_spectacular.utils import Direction
 
-from shop.models import Basket, BasketItem, Favorites, Product
+from shop.models import Basket, BasketItem, Favorites, PriceWatch, Product
 
 from .catalog import SizedImageField
 from .common import NumberReadOnlyField, IntegerReadOnlyField, NonNullModelSerializer, public_stock
@@ -105,6 +105,34 @@ class FavoritesSerializerExtension(OpenApiSerializerExtension):
         return {
             'type': 'integer',
         }
+
+
+class PriceWatchProductSerializer(BasketItemProductSerializer):
+    class Meta(BasketItemProductSerializer.Meta):
+        fields = (*BasketItemProductSerializer.Meta.fields, 'enabled')
+
+
+class PriceWatchSerializer(serializers.ModelSerializer):
+    product = PriceWatchProductSerializer(read_only=True)
+    cost = NumberReadOnlyField(help_text='The price that the next notice is to beat: when the watch began, or the last one told of')
+
+    class Meta:
+        model = PriceWatch
+        fields = ('product', 'cost', 'created', 'expires')
+
+
+class PriceWatchProductActionSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PriceWatch
+        fields = ('product',)
+        extra_kwargs = {'product': {'error_messages': {'does_not_exist': PRODUCT_NOT_FOUND}}}
+
+
+class PriceWatchPeriodActionSerializer(PriceWatchProductActionSerializer):
+    period = serializers.ChoiceField(choices=list(PriceWatch.PERIODS))
+
+    class Meta(PriceWatchProductActionSerializer.Meta):
+        fields = ('product', 'period')
 
 
 class ComparisonSerializer(serializers.Serializer):

@@ -12,6 +12,7 @@ from .manager import ManagerAdmin  # NOQA
 from .manufacturer import ManufacturerAdmin  # NOQA
 from .news import NewsAdmin  # NOQA
 from .order import OrderAdmin  # NOQA
+from .price_watch import PriceWatchAdmin  # NOQA
 from .product import ProductAdmin  # NOQA
 from .sales_action import SalesActionAdmin  # NOQA
 from .search import SearchQueryStatAdmin, SearchSynonymAdmin  # NOQA

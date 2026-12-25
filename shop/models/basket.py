@@ -1,20 +1,21 @@
 import datetime
 import re
 
+from collections import defaultdict
 from decimal import Decimal, ROUND_UP, ROUND_HALF_EVEN
 
 from django.contrib import admin
 from django.contrib.humanize.templatetags.humanize import intcomma
 from django.contrib.sessions.models import Session
 from django.contrib.sites.models import Site
-from django.db import models
+from django.db import models, transaction
 from django.utils import timezone
 from django.utils.functional import cached_property
 
 from . import Product, ShopUser
 
 __all__ = [
-    'Basket', 'BasketItem', 'Favorites'
+    'Basket', 'BasketItem', 'Favorites', 'PriceWatch'
 ]
 
 
@@ -223,3 +224,94 @@ class Favorites(models.Model):
         verbose_name_plural = 'избранные'
         unique_together = ('product', 'user', 'site')
         ordering = ['id']
+
+
+class PriceWatch(models.Model):
+    """
+    A customer waiting for the product to get cheaper on the site, «Хочу дешевле» on its page. The hourly task
+    shop.tasks.check_price_watches tells them of a drop of the price, which becomes the cost to beat. The watch ends
+    when its period does or when the customer orders the product (order_item_saved() in shop/signals.py).
+    """
+    PERIODS = {
+        '2weeks': datetime.timedelta(days=14),
+        'month': datetime.timedelta(days=30),
+        '3months': datetime.timedelta(days=91),
+        'halfyear': datetime.timedelta(days=183),
+    }
+    # A drop to tell of, 1% of the cost or more; smaller ones add up
+    MIN_DROP = Decimal('0.01')
+
+    user = models.ForeignKey(ShopUser, verbose_name='покупатель', on_delete=models.CASCADE, related_name='price_watches')
+    site = models.ForeignKey(Site, verbose_name='сайт', on_delete=models.PROTECT, related_name='+')
+    product = models.ForeignKey(Product, verbose_name='товар', on_delete=models.CASCADE, related_name='price_watches')
+    # What the product cost on the site (Product.site_cost()) when the watch began, then the price last told of
+    cost = models.DecimalField('цена', max_digits=10, decimal_places=2)
+    created = models.DateTimeField('создан', default=timezone.now, editable=False)
+    expires = models.DateTimeField('действует до', db_index=True)
+
+    class Meta:
+        verbose_name = 'запрос «Хочу дешевле»'
+        verbose_name_plural = 'запросы «Хочу дешевле»'
+        ordering = ['-created', '-id']
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'site', 'product'], name='shop_pricewatch_once'),
+        ]
+
+    def __str__(self):
+        return f'{self.product} – {self.user}'
+
+    @classmethod
+    def active(cls):
+        """ The watches whose period isn't over; the others stay until the nightly task removes them """
+        return cls.objects.filter(expires__gt=timezone.now())
+
+    @classmethod
+    def start(cls, user, site, product, period):
+        """
+        Watches the product for the period, one of PERIODS, from now on. A watch still active keeps its cost, and its
+        end when that is later.
+        """
+        now = timezone.now()
+        begun = {'cost': product.site_cost(site), 'created': now, 'expires': now + cls.PERIODS[period]}
+        with transaction.atomic():
+            watch, created = cls.objects.select_for_update().get_or_create(user=user, site=site, product=product, defaults=begun)
+            if not created:
+                if watch.expires > now:
+                    begun = {'expires': max(watch.expires, begun['expires'])}
+                for field, value in begun.items():
+                    setattr(watch, field, value)
+                watch.save(update_fields=begun)
+        return watch
+
+    def is_drop(self, cost):
+        """ Whether the cost is so much lower than the watch's that the customer is told """
+        return cost <= self.cost * (1 - self.MIN_DROP)
+
+    @classmethod
+    def dropped(cls):
+        """
+        The active watches to tell of a drop, a list of (watch, cost now) for each customer and site: the product
+        costs less on the watch's site, can be ordered there and is in stock, which is counted if it was reset. The
+        notice is an SMS, so customers whose phone isn't proven to be theirs are left out.
+        """
+        watches = defaultdict(list)
+        for watch in cls.active().filter(user__is_active=True, user__phone_verified=True).select_related('user'):
+            watches[watch.site_id].append(watch)
+        found = []
+        for site in Site.objects.filter(pk__in=watches).select_related('profile'):
+            queryset = Product.objects.filter(pk__in={watch.product_id for watch in watches[site.pk]}).only(
+                'code', 'title', 'price', 'pct_discount', 'val_discount', 'ws_price', 'ws_pct_discount')
+            products = {product.pk: product for product in Product.orderable(queryset, site)}
+            for watch in watches[site.pk]:
+                product = products.get(watch.product_id)
+                if product is not None and watch.is_drop(product.site_cost(site)):
+                    watch.site, watch.product = site, product
+                    found.append((watch, product.site_cost(site)))
+        products = Product.objects.filter(pk__in={watch.product_id for watch, _ in found})
+        Product.count_reset_stocks(products)
+        in_stock = set(products.filter(num__gt=0).values_list('pk', flat=True))
+        dropped = defaultdict(list)
+        for watch, cost in found:
+            if watch.product_id in in_stock:
+                dropped[watch.user_id, watch.site_id].append((watch, cost))
+        return list(dropped.values())

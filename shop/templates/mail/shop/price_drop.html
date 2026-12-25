@@ -1,0 +1,11 @@
+<p>Здравствуйте!</p>
+
+<p>{% if drops|length == 1 %}Снизилась цена на товар, за которым{% else %}Снизились цены на товары, за которыми{% endif %} Вы следите в интернет-магазине <a href="https://{{ site.domain }}">"{{ site_profile.title|default:"Швейный Мир" }}"</a>:</p>
+
+{% for drop in drops %}<p><a href="{{ drop.url }}">{{ drop.title }}</a><br>
+<b>{{ drop.cost|floatformat:"-2g" }} руб.</b> вместо <s>{{ drop.before|floatformat:"-2g" }} руб.</s></p>
+
+{% endfor %}<p>Если цена снизится ещё, мы сообщим Вам снова. Продлить срок или отказаться от уведомлений можно в
+"<a href="https://{{ site.domain }}/user/watches/">Личном кабинете</a>".</p>
+
+<p>С уважением, администрация магазина "{{ site_profile.title|default:"Швейный Мир" }}".</p>

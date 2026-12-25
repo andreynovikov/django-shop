@@ -22,7 +22,7 @@ TECHNICAL = re.compile(r'^\d{1,9}$')
 TRANSIENT = {'shop.LoginCode', 'shop.PhoneCode'}
 # What an account with an unreal phone may lose. Reviews and comments stay without the user, the rest goes with it.
 # Any other relation, such as one added later, keeps the account.
-DISPOSABLE = {'canceled orders', 'shop.Favorites', 'reviews.Review', 'shop.ProductReview',
+DISPOSABLE = {'canceled orders', 'shop.Favorites', 'shop.PriceWatch', 'reviews.Review', 'shop.ProductReview',
               'django_comments.Comment', 'django_comments.CommentFlag'}
 
 

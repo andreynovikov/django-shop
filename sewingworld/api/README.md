@@ -86,6 +86,16 @@ tests check this API's schema.
   the checkout and the delayed notices both read the order under its lock, so each notice goes once
   (`shop/checkout.py`); keep that when changing either.
 
+## Price watches
+
+- «Хочу дешевле» (`PriceWatch`, `pricewatches/`) tells a signed-in customer when a product costs less on the site: by
+  SMS, and by mail to a confirmed address. An account made at checkout signs in by SMS first (`phone_verified`), so
+  that nobody subscribes a stranger's phone. The price is `Product.site_cost()`, without the personal discount.
+- Nothing but the hourly task `shop.tasks.check_price_watches` looks for drops, from 9:00 to 20:00 Moscow time: don't
+  add receivers for prices. It covers product saves, imports, currencies, sets and products back in stock alike, tells
+  of a drop of 1% or more, and lowers the watch's `cost` to the price it told of.
+- An order that holds the product ends the watch, on every site, whoever places it, preorders included.
+
 ## Serializers
 
 - `NonNullModelSerializer` omits null, empty-string and empty-list fields; account for it in types and consumers.

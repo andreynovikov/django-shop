@@ -1,7 +1,9 @@
 import logging
 
 from datetime import datetime, timedelta
+from decimal import Decimal
 from importlib import import_module
+from urllib.parse import quote
 
 from django.core import signing
 from django.core.exceptions import ValidationError
@@ -9,10 +11,12 @@ from django.core.mail import send_mail
 from django.core.validators import EmailValidator
 from django.views.decorators.debug import sensitive_variables
 from django.conf import settings
-from django.db import Error as DatabaseError
+from django.db import Error as DatabaseError, transaction
+from django.template.defaultfilters import floatformat
 from django.template.loader import render_to_string
 from django.utils import dateparse, timezone
 from django.utils.formats import date_format
+from django.utils.text import Truncator
 from django.contrib.sites.models import Site
 
 from celery import shared_task
@@ -27,7 +31,7 @@ from sewingworld.rupluralize import rupluralize
 
 from shop import email_confirmation
 from shop.checkout import completed_within
-from shop.models import ShopUser, Basket, Order, Shipment
+from shop.models import ShopUser, Basket, ImportRun, Order, PriceWatch, Product, Shipment
 
 from .common import SINGLE_DATE_FORMAT, SINGLE_DATE_FORMAT_WITH_YEAR, existing_order, limited_retry
 
@@ -409,6 +413,87 @@ def notify_abandoned_baskets(first_try=True):
             num = num + 1
     log.info('Sent notifications for %d abandoned baskets' % num)
     return num
+
+
+# Two SMS in Cyrillic, in which each has 67 characters
+PRICE_DROP_SMS = 134
+
+
+def product_url(site, product):
+    """ The product's page on the storefront of the site; 1C gives some products codes in Cyrillic """
+    return f'https://{site.domain}/products/{quote(product.code)}/'
+
+
+def price_drop_message(site, drops):
+    """ The SMS about the drops, [(product, cost before, cost now)]: the product or, of several, how many there are """
+    if len(drops) > 1:
+        goods = rupluralize(len(drops), 'товар,товара,товаров')
+        return f'Снизились цены на {len(drops)} {goods}, за которыми Вы следите: https://{site.domain}/user/watches/'
+    [(product, _, cost)] = drops
+    price = floatformat(cost, '-2g').replace('\xa0', ' ')
+    beginning, ending = f'Цена снизилась до {price} руб.: ', f'. {product_url(site, product)}'
+    return beginning + Truncator(product.title).chars(max(20, PRICE_DROP_SMS - len(beginning) - len(ending))) + ending
+
+
+@shared_task(name='shop.tasks.check_price_watches', autoretry_for=(DatabaseError,), retry_backoff=60, retry_jitter=False)
+def check_price_watches():
+    """
+    Run by beat every hour of the day: tells the customers who watch prices («Хочу дешевле», PriceWatch) of the
+    products that got cheaper, whatever changed the price or brought the product back in stock. A customer gets one SMS
+    and one mail for all of a site's products. The mail is a task of its own, so that its failure doesn't repeat the SMS.
+
+    While the 1C import runs, prices are new and stock still old: the next run tells of them.
+    """
+    if ImportRun.running():
+        return None
+    told = 0
+    for found in PriceWatch.dropped():
+        user, site = found[0][0].user, found[0][0].site
+        with transaction.atomic():
+            # Those whose row is held, by the customer ordering the product or another run of the task, are left for
+            # the next hour. The cost is read again under the lock: another run may have told of it already.
+            locked = PriceWatch.objects.select_for_update(skip_locked=True).in_bulk([watch.pk for watch, _ in found])
+            drops = []
+            for watch, cost in found:
+                current = locked.get(watch.pk)
+                if current is not None and current.is_drop(cost):
+                    drops.append((watch.product, current.cost, cost))
+                    current.cost = cost
+                    current.save(update_fields=['cost'])
+            if not drops:
+                continue
+            send_message.delay_on_commit(user.phone, price_drop_message(site, drops))
+            if user.email and user.email_verified:
+                notify_user_price_drop.delay_on_commit(user.pk, site.pk, [(product.pk, str(before), str(cost)) for product, before, cost in drops])
+        told += 1
+    log.info('Told %d customers of dropped prices', told)
+    return told
+
+
+@shared_task(name='shop.tasks.notify_user_price_drop', autoretry_for=(Exception,), default_retry_delay=120, retry_backoff=True)
+def notify_user_price_drop(user_id, site_id, drops):
+    """ The mail about the products that got cheaper, [(product id, cost before, cost now)], see check_price_watches() """
+    user = ShopUser.objects.filter(pk=user_id, email_verified=True).first()
+    if user is None or not validate_email(user.email):  # deleted or changed since
+        return None
+    site = Site.objects.get(pk=site_id)
+    products = Product.objects.only('code', 'title').in_bulk([product for product, _, _ in drops])
+    drops = [{'title': products[pk].title, 'url': product_url(site, products[pk]), 'before': Decimal(before), 'cost': Decimal(cost)}
+             for pk, before, cost in drops if pk in products]
+    if not drops:
+        return None
+    context = {
+        'site': site,
+        'site_profile': SiteProfile.objects.filter(site=site).first(),
+        'drops': drops,
+    }
+    return send_mail(
+        'Снизилась цена на товар, за которым Вы следите' if len(drops) == 1 else 'Снизились цены на товары, за которыми Вы следите',
+        render_to_string('mail/shop/price_drop.txt', context),
+        config.sw_email_from,
+        [user.email],
+        html_message=render_to_string('mail/shop/price_drop.html', context),
+    )
 
 
 @shared_task(name='shop.tasks.notify_expiring_bonus', autoretry_for=(EnvironmentError, DatabaseError), retry_backoff=3, retry_jitter=False)

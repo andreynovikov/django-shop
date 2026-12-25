@@ -36,9 +36,10 @@ from .clients import StorefrontClient, add_storefront_key, api_reader, count_que
 from .fixtures import add_city, add_marketplace_sites, add_product
 
 PHONE = '+79161234567'
-# What a checkout's line costs: its item, its product's stock reset (its sets looked up, the marketplaces' receivers),
-# and the stock counted again for the response. A full save of the product, or prices and parts read line by line, cost more.
-LINE_QUERIES = 9
+# What a checkout's line costs: its item, the buyer's watch of its price ended, its product's stock reset (its sets
+# looked up, the marketplaces' receivers), and the stock counted again for the response. A full save of the product, or
+# prices and parts read line by line, cost more.
+LINE_QUERIES = 10
 # the fiscal data of a ModulPOS cash document (no registration status), and its receipt at Taxcom
 FISCAL_INFO = {'sum': 20500.0, 'fnNumber': '7380440903283577', 'fnDocNumber': 2018, 'fnDocMark': 3921617603}
 TAXCOM_URL = 'https://receipt.taxcom.ru/v01/show?fp=3921617603&s=20500.0'
