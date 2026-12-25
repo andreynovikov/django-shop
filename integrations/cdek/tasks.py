@@ -296,8 +296,8 @@ def cancel_stale(order, number='', account=None):
 
 def not_found(order_id, number, account, text):
     """
-    The end of an attachment whose number has no CDEK order: the shipment attached before stops moving the order, and
-    the order gets the alert
+    The end of an attachment whose number has no CDEK order of ours: the shipment attached before stops moving the
+    order, and the order gets the alert
     """
     with transaction.atomic():
         order = locked_order(order_id, number, account)
@@ -314,10 +314,10 @@ def attach_shipment(self, order_id):
     Attaches the CDEK order whose number staff typed into the tracking code of an order of delivery "СДЭК", through
     the account of the order's seller, unless it is attached already: the shipment attached before, of another number
     or seller, is cancelled, and the new one's statuses move the order on. A number that isn't one of CDEK's, that CDEK
-    doesn't know or that another order has raises an alert, while CDEK's other refusals, such as of the account's keys,
-    are the exchange's failure. An order without such a number, or whose seller has no account, is no longer tracked.
-    A draft (Shipment.STATE_DRAFT), or a shipment that CDEK refused, becomes the attached one, keeping where the buyer
-    chose to receive it.
+    doesn't know, that is of another contract, such as the buyer's own, or that another order has raises an alert, while
+    CDEK's other refusals, such as of the account's keys, are the exchange's failure. An order without such a number, or
+    whose seller has no account, is no longer tracked. A draft (Shipment.STATE_DRAFT), or a shipment that CDEK refused,
+    becomes the attached one, keeping where the buyer chose to receive it.
     """
     order = Order.objects.select_related('seller__cdek_account').filter(pk=order_id).first()
     if order is None:
@@ -341,11 +341,15 @@ def attach_shipment(self, order_id):
             reply = request(account, 'GET', '/v2/orders', query={'cdek_number': number})
             uuid = parse_uuid(entity_of(reply)['uuid'])
         except CdekError as error:
-            if not error.not_found:
+            # a number CDEK doesn't know, or doesn't show us, is the order's problem, not the exchange's
+            if error.not_found:
+                text = f'СДЭК: заказ {number} не найден'
+            elif error.forbidden:
+                text = f'СДЭК: заказ {number} не по нашему договору, статусы не отслеживаются'
+            else:
                 raise
-            # a number CDEK doesn't know is the order's problem, not the exchange's
-            logger.info('CDEK has no order %s of order %s: %s', number, order.pk, error)
-            return not_found(order_id, number, account, f'СДЭК: заказ {number} не найден')
+            logger.info('CDEK gives no order %s of order %s: %s', number, order.pk, error)
+            return not_found(order_id, number, account, text)
 
     with transaction.atomic():
         # Saves of the order queue an attachment each, which wait for each other here

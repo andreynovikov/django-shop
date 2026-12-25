@@ -25,6 +25,8 @@ TIMEOUT = 15  # seconds
 TOKEN_MARGIN = 60
 # CDEK's codes of an order or another entity that it doesn't know
 NOT_FOUND = {'v2_entity_not_found', 'v2_order_not_found', 'v2_entity_not_found_im_number'}
+# CDEK's code of an order that it knows, but of another contract than the account's
+FORBIDDEN = 'v2_entity_forbidden'
 
 
 class ShippingError(Exception):
@@ -40,6 +42,10 @@ class CdekError(IntegrationFailure):
     @property
     def not_found(self):
         return bool(NOT_FOUND.intersection(self.codes))
+
+    @property
+    def forbidden(self):
+        return FORBIDDEN in self.codes
 
 
 def seller_account(order):

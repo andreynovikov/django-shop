@@ -10,7 +10,8 @@ post itself is not signed. CDEK stops posting to an address that keeps failing, 
 subscriptions every few hours, and tasks.sync_open_shipments() polls the shipments on their way in case a post was
 lost. Staff who create a CDEK order in CDEK's own account and type its number into an order of delivery "СДЭК" attach
 it: tasks.attach_shipment() finds it by the number, and it is tracked from then on. A number that CDEK doesn't know,
-or that another order has, raises an alert on the order (tasks.alert_order()).
+that is of another contract, as when the buyer ships by their own, or that another order has, raises an alert on the
+order (tasks.alert_order()).
 
 The checkout (places.py, sewingworld/api/checkout.py): the buyer of a new order chooses a CDEK pickup point or the door
 from CDEK's cities and points, through the account of the order's seller, and, when the shops can tell what the order is
