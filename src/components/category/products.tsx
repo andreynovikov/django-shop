@@ -11,6 +11,7 @@ import PageSelector from '@/components/page-selector'
 import { Loading } from '@/components/loading'
 import { IconAdjustmentsHorizontal } from '@tabler/icons-react'
 import { cardClass } from '@/components/ui/card'
+import { contentClass } from '@/components/ui/content'
 import { handheldIconClass, handheldItemClass, handheldLabelClass } from '@/components/ui/handheld-toolbar'
 import Offcanvas, { OffcanvasHeader, OffcanvasBody } from '@/components/ui/offcanvas'
 import { widgetTitleClass } from '@/components/ui/widget'
@@ -176,6 +177,7 @@ interface ProductGridProps {
   pathname: string  // path of the first page, the page number is appended to it
   gridClassName: string  // grid columns of the products
   imageSizes: string  // the sizes of the product images in those columns, one of productImageSizes
+  seoArticle?: string  // HTML shown below the products
   children?: ReactNode  // shown before the products, each in a column with mb-6
 }
 
@@ -199,7 +201,7 @@ function shownProducts(list: ProductList | undefined, fallback: ProductInfo[] | 
   return { emptyNote: 'В этой категории пока нет товаров' }
 }
 
-function ProductGrid({ list, fallback, emptyNote, loading, linkQuery, categoryName, pathname, gridClassName, imageSizes, children }: ProductGridProps & ShownProducts & {
+function ProductGrid({ list, fallback, emptyNote, loading, linkQuery, categoryName, pathname, gridClassName, imageSizes, seoArticle, children }: ProductGridProps & ShownProducts & {
   loading: boolean
   linkQuery?: ParsedUrlQuery  // filters kept in the page links
 }) {
@@ -243,6 +245,12 @@ function ProductGrid({ list, fallback, emptyNote, loading, linkQuery, categoryNa
             totalPages={list.totalPages}
             currentPage={list.currentPage} />
         </>
+      )}
+
+      {(seoArticle && (products !== undefined || emptyNote !== undefined)) && (
+        <div className={`${cardClass} mt-7.5 mb-6`}>
+          <div className={`${contentClass()} px-6 py-5`} dangerouslySetInnerHTML={{ __html: seoArticle }}></div>
+        </div>
       )}
     </>
   )

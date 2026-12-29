@@ -201,9 +201,9 @@ export default async function CategoryPage({ params }: PageProps<'/catalog/[...p
             <section className={`min-w-0 ${hasSidebar ? "lg:col-span-2" : ""}`} itemScope itemType="http://schema.org/OfferCatalog">
               <meta itemProp="name" content={category.name} />
 
-              {(category.description && currentPage === 1) && (
+              {(category.article && currentPage === 1) && (
                 <div className={`${cardClass} mb-7.5`}>
-                  <div className={`${contentClass()} px-6 py-5`} dangerouslySetInnerHTML={{ __html: category.description }} itemProp="description"></div>
+                  <div className={`${contentClass()} px-6 py-5`} dangerouslySetInnerHTML={{ __html: category.article }} itemProp="description"></div>
                 </div>
               )}
 
@@ -216,7 +216,7 @@ export default async function CategoryPage({ params }: PageProps<'/catalog/[...p
                 </div>
               )}
 
-              <CategoryProducts categoryName={category.name} pathname={categoryPathname(path)} gridClassName={gridClassName} imageSizes={imageSizes}>
+              <CategoryProducts categoryName={category.name} pathname={categoryPathname(path)} gridClassName={gridClassName} imageSizes={imageSizes} seoArticle={currentPage === 1 ? category.seoarticle : undefined}>
                 {adverts.map(advert => (
                   <div className="mb-6" key={advert.id}>
                     <div className={`${cardClass} ${advertClass} h-full overflow-hidden`} dangerouslySetInnerHTML={{ __html: advert.content }} />
