@@ -1,4 +1,4 @@
-// A path on this site to send the browser to, taken from a callback URL, a search service's link or the like: the
+// A path on this site to send the browser to, taken from a callback URL or the like: the
 // path, query and fragment of value when it resolves to origin, otherwise null. Resolving it first reads it as the
 // browser would, which drops tabs and newlines and takes \ for /: '/\t/example.com' and '/\example.com' are both
 // //example.com. A path that starts with // is refused too, as router.push and a Location header take it for another
