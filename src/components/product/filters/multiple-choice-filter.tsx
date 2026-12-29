@@ -19,7 +19,7 @@ export default function MultipleChoiceFilter({ filter, filterValue, onFilterChan
   }, [lowerItemsFilter])
 
   const handleChange = (event: ChangeEvent<HTMLInputElement>) => {
-    // choices of the backend are numbers, the ones of Diginetica are strings
+    // a choice is a number, such as a manufacturer's id, or a string
     let value: string | number = +event.target.value
     if (isNaN(value))
       value = event.target.value
