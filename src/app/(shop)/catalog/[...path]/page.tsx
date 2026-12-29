@@ -116,7 +116,7 @@ export default async function CategoryPage({ params }: PageProps<'/catalog/[...p
             ))}
           </ul>
         )}
-        <CategoryProducts categoryName={category.name} pathname={categoryPathname(path)} query={query} initialProducts={products} />
+        <CategoryProducts categoryName={category.name} pathname={categoryPathname(path)} query={query} initialProducts={products} seoArticle={currentPage === 1 ? category.seoarticle : undefined} />
       </div>
     )
   })

@@ -30,6 +30,7 @@ interface CategoryProductsProps {
   pathname: string  // path of the first page, the page number is appended to it
   query: CategoryProductsQuery
   initialProducts: ProductList
+  seoArticle?: string  // HTML shown below the products
 }
 
 // Query of the page links of a filtered list
@@ -41,12 +42,13 @@ function filterQuery(filters: ProductSearchParamsType) {
   return query
 }
 
-function ProductGrid({ products, offset, categoryName, pathname, linkQuery }: {
+function ProductGrid({ products, offset, categoryName, pathname, linkQuery, seoArticle }: {
   products: ProductList | undefined
   offset: number  // position of the page's first product in the list
   categoryName: string
   pathname: string
   linkQuery?: ParsedUrlQuery  // filters kept in the page links
+  seoArticle?: string
 }) {
   return (
     <>
@@ -69,12 +71,15 @@ function ProductGrid({ products, offset, categoryName, pathname, linkQuery }: {
             currentPage={products.currentPage} />
         </div>
       )}
+      {seoArticle && products !== undefined && (
+        <div className="backend-content w-full pt-4" dangerouslySetInnerHTML={{ __html: seoArticle }} />
+      )}
     </>
   )
 }
 
 // Reads search params, so it needs a Suspense boundary to keep the rest of the page statically rendered
-function CurrentProductGrid({ categoryName, pathname, query: { filters, order, page, pageSize }, initialProducts }: CategoryProductsProps) {
+function CurrentProductGrid({ categoryName, pathname, query: { filters, order, page, pageSize }, initialProducts, seoArticle }: CategoryProductsProps) {
   const [values] = useQueryStates(productSearchParams)
 
   // the page comes from the path
@@ -100,7 +105,8 @@ function CurrentProductGrid({ categoryName, pathname, query: { filters, order, p
       offset={(page - 1) * pageSize}
       categoryName={categoryName}
       pathname={pathname}
-      linkQuery={filterQuery(queryFilters)} />
+      linkQuery={filterQuery(queryFilters)}
+      seoArticle={seoArticle} />
   )
 }
 
@@ -113,7 +119,8 @@ export default function CategoryProducts(props: CategoryProductsProps) {
         products={props.initialProducts}
         offset={(props.query.page - 1) * props.query.pageSize}
         categoryName={props.categoryName}
-        pathname={props.pathname} />
+        pathname={props.pathname}
+        seoArticle={props.seoArticle} />
     }>
       <CurrentProductGrid {...props} />
     </Suspense>
