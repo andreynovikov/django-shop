@@ -5,7 +5,7 @@ import SearchResults, { SearchResultsLoading } from '@/components/product/search
 
 // The page is static, the query is read and the products are loaded in the browser
 export const metadata: Metadata = {
-  title: 'Поиск товаров',
+  title: 'Поиск',
   robots: { index: false },
 }
 

@@ -98,6 +98,26 @@ export type ProductList = PaginatedResult<ProductInfo> & {
   // of a text search
   correction?: string  // the text as it was understood, when it had typing errors
   partial?: boolean  // no product is just what the text says, these are the closest
+  pages?: FoundPages  // on the first page only
+}
+
+// What a text search finds besides products, the best matches first
+export interface FoundPages {
+  categories: Array<{
+    id: number
+    name: string
+    path: string  // slugs, as in CategoryInfo's path.uri
+    parents: string[]  // names of the categories it is in, the outermost first
+  }>
+  stores?: FoundStores
+  entries: Array<{ id: number, title: string, url: string }>
+}
+
+// Set when the text finds stores or asks for them. Without results a link to all of them is due.
+export interface FoundStores {
+  count: number  // the results may have fewer
+  results: Array<{ id: number, name: string, city: string, address: string, address2: string, hours: string }>
+  city?: { id?: number, name: string }  // the only city of the results, or the one asked for that has no store
 }
 
 // What the search box offers for the text typed so far
@@ -107,6 +127,7 @@ export interface ProductSuggestions {
   matched?: string[]  // words of the titles that are other forms or synonyms of those typed
   queries: string[]  // popular ones that have the words typed
   products: Array<Pick<ProductInfo, 'id' | 'code' | 'title' | 'cost' | 'image'>>
+  pages?: FoundPages
 }
 
 export interface ProductInfo {

@@ -4,6 +4,7 @@
 import { Fragment, useMemo } from 'react'
 import Link from 'next/link'
 
+import type { LngLat } from '@yandex/ymaps3-types'
 import { IconClock, IconMapPin, IconPhone } from '@tabler/icons-react'
 
 import { navLinkClass } from '@/components/ui/nav'
@@ -21,7 +22,11 @@ type StoreGroup = {
   stores: StoreInfo[]
 }
 
-export function StoreList({ stores }: { stores: StoreInfo[] }) {
+export function StoreList({ stores, initialCity = null }: { stores: StoreInfo[], initialCity?: number | null }) {
+  // The list shows every store, the map opens at those of the city asked for
+  const mapFocusPoints = useMemo(() => stores.flatMap(({ city, longitude, latitude }): LngLat[] =>
+    city.id === initialCity && longitude && latitude ? [[longitude, latitude]] : []), [stores, initialCity])
+
   const storeGroups: Array<StoreGroup> = useMemo(() => {
     if (!stores)
       return []
@@ -43,7 +48,7 @@ export function StoreList({ stores }: { stores: StoreInfo[] }) {
     <>
       <div className="container">
         <div className="relative min-h-[26rem] overflow-hidden">
-          <StoreMap stores={stores} focusPoints={[]} />
+          <StoreMap stores={stores} focusPoints={mapFocusPoints} />
         </div>
       </div>
 

@@ -17,11 +17,13 @@ import { ProductCardImpression, ProductCardLink } from './ecommerce'
 // The container has 15px gutters and is 1260px wide from xl, the product grids have a 16px gap, and a sidebar takes a
 // third of the container with a 30px gap. Change an entry with the grid it describes.
 const productImageSizesBelowLg = '(min-width: 768px) calc(33.33vw - 85px), (min-width: 640px) calc(50vw - 87px), calc(100vw - 94px)'
+const productImageSizesBesideSidebar = `(min-width: 1280px) 196px, (min-width: 1024px) calc(22.22vw - 85px), ${productImageSizesBelowLg}`
 export const productImageSizes = {
   // 1, sm:2, md:3 and lg:4 columns in the container: the home page, actions, a catalog without sidebar
   wide: `(min-width: 1280px) 232px, (min-width: 1024px) calc(25vw - 84px), ${productImageSizesBelowLg}`,
   // 1, sm:2 and md:3 columns, beside a sidebar from lg: a catalog with sidebar, the search results
-  sidebar: `(min-width: 1280px) 196px, (min-width: 1024px) calc(22.22vw - 85px), ${productImageSizesBelowLg}`,
+  sidebar: productImageSizesBesideSidebar,
+  search: productImageSizesBesideSidebar,
 }
 
 interface ProductCardProps {

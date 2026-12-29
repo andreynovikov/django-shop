@@ -138,5 +138,6 @@ export const storeSearchParams = {
 
 export type StoreSearchParamsType = Partial<inferParserType<typeof storeSearchParams>>
 export const storeSearchParamsSerializer = createSerializer(storeSearchParams)
-export const storeSearchParamsCache = createSearchParamsCache(storeSearchParams)
+// The page also takes the city to open, the backend has no such parameter
+export const storeSearchParamsCache = createSearchParamsCache({ ...storeSearchParams, city: parseAsInteger })
 export const storeSearchParamsLoader = createLoader(storeSearchParams)

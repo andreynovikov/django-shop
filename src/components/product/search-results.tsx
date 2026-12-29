@@ -8,6 +8,7 @@ import { useQueryStates, parseAsString, parseAsInteger, parseAsNativeArrayOf } f
 
 import { pageContentWrapper } from '@/components/layout/page-content-wrapper'
 import ProductCard, { productImageSizes } from '@/components/product/card'
+import SearchPages, { shownPages } from '@/components/product/search-pages'
 import MultipleChoiceFilter from '@/components/product/filters/multiple-choice-filter'
 import PriceFilter from '@/components/product/filters/price-filter'
 import PageSelector, { SmallPageSelector } from '@/components/page-selector'
@@ -47,7 +48,7 @@ const searchParams = {
   page: parseAsInteger.withDefault(1),
 }
 
-const searchTitle = (text: string | null) => text ? `Поиск товаров: ${text}` : 'Поиск товаров'
+const searchTitle = (text: string | null) => text ? `Поиск: ${text}` : 'Поиск'
 
 // Shown while search params are not available, i.e. in the statically rendered page
 export function SearchResultsLoading() {
@@ -93,6 +94,7 @@ export default function SearchResults() {
   // filter, so picking one keeps the others offered.
   const facets = result?.filters
   const found = result !== undefined && result.count > 0
+  const pages = shownPages(result?.pages)
   // the range of a search that finds nothing is a placeholder, it is shown only to change a price picked
   const priceFilter = found || filters.cost !== null ? facets?.cost?.attrs : undefined
   // a single manufacturer is no choice, but the list stays while one is picked, so it can be unpicked
@@ -148,7 +150,7 @@ export default function SearchResults() {
 
           <section className="min-w-0 lg:col-span-2">
             <div className="flex items-center justify-center gap-4 pt-2 pb-6 sm:justify-between sm:pb-12">
-              <div className="flex pb-4">
+              <div className="flex min-h-10 pb-4">
                 {result.count > 0 && (
                   <span className="whitespace-nowrap text-white opacity-75">
                     {rupluralize(result.count, ['Найден', 'Найдены', 'Найдены'])}
@@ -166,15 +168,19 @@ export default function SearchResults() {
               )}
             </div>
 
+            {pages && <SearchPages pages={pages} />}
+
             <div className="grid gap-x-4 sm:grid-cols-2 md:grid-cols-3" itemScope itemType="http://schema.org/OfferCatalog">
               <meta itemProp="name" content="Результаты поиска" />
               {result.count > 0 ? (
                 result.results.map((product, index) => (
                   <div className="mb-6" key={product.id}>
-                    <ProductCard product={product} sizes={productImageSizes.sidebar} gtmList="Результаты поиска" gtmPosition={index} />
+                    <ProductCard product={product} sizes={productImageSizes.search} gtmList="Результаты поиска" gtmPosition={index} />
                     <hr className="sm:hidden" />
                   </div>
                 ))
+              ) : pages ? (
+                <div className="col-span-full text-muted">Товаров по этому запросу не нашлось.</div>
               ) : (
                 <div className="col-span-full my-6 text-xl font-light">
                   По вашему запросу ничего не найдено.

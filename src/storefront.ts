@@ -4,6 +4,8 @@ export const storefront = {
   favorites: true, // products can be marked as favorites, by anyone, and listed at /favorites/
   priceWatches: true, // signed-in users watch prices («Хочу дешевле») and list the watches at /user/watches/
   productPages: true, // products have their own pages, so carts and orders link to them
+  stores: true, // stores have their own pages, listed at /stores/
+  blog: false, // at /blog/
   reservations: true, // store assistants list and close their stores' reservations at /user/reservations/
   // the backend filters of the products this storefront lists, `baseFilters` in lib/catalog
   productFilters: {

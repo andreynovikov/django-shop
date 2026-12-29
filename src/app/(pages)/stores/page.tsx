@@ -18,7 +18,7 @@ type PageProps = {
 
 export default async function StoresPage({ searchParams }: PageProps) {
   const resolvedParams = await searchParams
-  const { marketplace, lottery } = storeSearchParamsCache.parse(resolvedParams)
+  const { marketplace, lottery, city } = storeSearchParamsCache.parse(resolvedParams)
 
   const title =
     marketplace ? "В этих магазинах можно пройти бесплатное обучение работе на швейной машине при предъявлении гарантийного талона" :
@@ -30,7 +30,7 @@ export default async function StoresPage({ searchParams }: PageProps) {
   return pageContentWrapper({
     title,
     children: (
-      <StoreList stores={stores} />
+      <StoreList key={city} stores={stores} initialCity={city} />
     )
   })
 }
