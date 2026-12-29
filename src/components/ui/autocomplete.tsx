@@ -10,6 +10,9 @@ import { menuDividerClass, menuHeaderClass, menuPopupClass } from './menu'
 
 const itemClass = 'block w-full truncate px-5 py-1.5 text-sm'
 
+// A product's price has the color of its title
+export const autocompletePriceClass = ''
+
 export function AutocompletePopup({ children }: { children: ReactNode }) {
   return (
     <Autocomplete.Portal>

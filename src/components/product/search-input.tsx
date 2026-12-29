@@ -7,11 +7,11 @@ import { useQuery, keepPreviousData } from '@tanstack/react-query'
 import { Autocomplete } from '@base-ui/react/autocomplete'
 import { IconArticle, IconMapPin, IconSearch } from '@tabler/icons-react'
 
-import { inputClass } from '@/components/ui/form'
 import NoImage from '@/components/product/no-image'
-import { categoryHref, describeStores, storeHref } from '@/components/product/search-pages'
+import { categoryHref, describeStores, shownPages, storeHref } from '@/components/product/search-pages'
 import SizedImage from '@/components/product/sized-image'
-import { AutocompletePopup, AutocompleteStatus, AutocompleteGroup, AutocompleteItem, Highlighter } from '@/components/ui/autocomplete'
+import { AutocompletePopup, AutocompleteStatus, AutocompleteGroup, AutocompleteItem, autocompletePriceClass, Highlighter } from '@/components/ui/autocomplete'
+import { SearchField } from '@/components/ui/search-field'
 
 import { searchFilters } from '@/lib/catalog'
 import { useDebounce } from '@/lib/debounce'
@@ -70,7 +70,8 @@ export default function ProductSearchInput({ mobile = false }: { mobile?: boolea
     if (!suggestions || searchText.length < MIN_LENGTH)
       return []
 
-    const { correction, queries, products, pages } = suggestions
+    const { correction, queries, products } = suggestions
+    const pages = shownPages(suggestions.pages)
     const stores = pages?.stores && describeStores(pages.stores)
     const allGroups: SuggestionGroup[] = [
       {
@@ -137,21 +138,7 @@ export default function ProductSearchInput({ mobile = false }: { mobile?: boolea
         mode="inline"
         itemToStringValue={(item) => item.label}
         onValueChange={handleValueChange}>
-        <div className="relative">
-          {mobile && <IconSearch size={16} stroke={1.5} className="absolute top-1/2 left-0 z-5 ms-4 -translate-y-1/2 text-muted" />}
-          <Autocomplete.Input
-            className={`${inputClass()} ${mobile ? 'ps-10' : 'pe-12'}`}
-            name="text"
-            placeholder="Поиск" />
-          {mobile ? (
-            // Base UI adds a hidden input, without a submit button a form with two inputs isn't submitted by Enter
-            <button className="sr-only" type="submit" tabIndex={-1} aria-hidden="true" />
-          ) : (
-            <button className="absolute top-1/2 right-0 me-4 -translate-y-1/2 p-0 text-muted" type="submit" aria-label="Найти">
-              <IconSearch size={16} stroke={1.5} className="block" />
-            </button>
-          )}
-        </div>
+        <SearchField mobile={mobile} />
         <AutocompletePopup>
           {message && <AutocompleteStatus>{message}</AutocompleteStatus>}
           <Autocomplete.List>
@@ -169,7 +156,7 @@ export default function ProductSearchInput({ mobile = false }: { mobile?: boolea
                           <Highlighter search={understoodText} matched={suggestions?.matched}>{item.product.title}</Highlighter>
                         </div>
                         {item.product.cost > 0 && (
-                          <div>
+                          <div className={autocompletePriceClass}>
                             {item.product.cost.toLocaleString('ru')}<small>&nbsp;руб</small>
                           </div>
                         )}

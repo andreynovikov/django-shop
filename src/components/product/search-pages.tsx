@@ -2,12 +2,21 @@ import Link from 'next/link'
 
 import { IconChevronRight, IconMapPin } from '@tabler/icons-react'
 
-import { cardClass } from '@/components/ui/card'
+import { navLinkClass } from '@/components/ui/nav'
 
 import type { FoundPages, FoundStores } from '@/lib/types'
+import { storefront } from '@/storefront'
 
 export const categoryHref = (path: string) => `/catalog/${path}/`
 export const storeHref = (id: number) => `/stores/${id}/`
+
+// What a search finds of the pages that this storefront has, nothing when none is left
+export function shownPages(pages?: FoundPages): FoundPages | undefined {
+  const categories = pages?.categories ?? []
+  const stores = storefront.stores ? pages?.stores : undefined
+  const entries = storefront.blog && pages ? pages.entries : []
+  return categories.length > 0 || stores || entries.length > 0 ? { categories, stores, entries } : undefined
+}
 
 // What is said of the stores found, and the link to the rest of them or to all, when not all are listed
 export function describeStores({ count, results, city }: FoundStores) {
@@ -37,7 +46,7 @@ export default function SearchPages({ pages: { categories, stores, entries } }: 
             <ul className="grid gap-3 sm:grid-cols-2">
               {stores.results.map(({ id, name, city, address, address2, hours }) => (
                 <li key={id}>
-                  <Link className={`${cardClass} h-full px-4 py-3 text-sm transition-shadow hover:shadow-md`} href={storeHref(id)}>
+                  <Link className="block h-full rounded-lg border bg-white px-4 py-3 text-sm transition-shadow hover:shadow-md" href={storeHref(id)}>
                     <span className="flex gap-3">
                       <IconMapPin size={18} stroke={1.5} className="mt-0.5 shrink-0 text-primary" />
                       <span className="min-w-0">
@@ -65,7 +74,7 @@ export default function SearchPages({ pages: { categories, stores, entries } }: 
             {categories.map(({ id, name, path, parents }) => (
               <li key={id}>
                 <Link
-                  className="block rounded-md border px-3 py-1 text-gray-700 transition-colors hover:border-primary hover:text-primary"
+                  className={`block rounded-md border px-3 py-1 hover:border-primary ${navLinkClass()}`}
                   href={categoryHref(path)}
                   title={[...parents, name].join(' / ')}>
                   {isAmbiguous(name) && parents.length > 0 && <span className="text-muted">{parents.at(-1)} / </span>}
