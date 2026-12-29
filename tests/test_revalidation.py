@@ -146,13 +146,15 @@ class CategoryTests(RevalidationTestCase):
         self.machines = Category.objects.create(name='Машины', slug='machines', parent=self.sewing)
         self.commit()
 
-    def test_description_revalidates_the_category_on_its_site(self):
-        def change():
-            self.machines.description = 'Статья'
-            self.machines.save()
-        self.assertEqual(self.commit(change), {
-            (self.main.domain, False): {f'category:{self.machines.pk}', 'category-path:sewing/machines'},
-        })
+    def test_articles_revalidate_the_category_on_its_site(self):
+        for name in ('article', 'seoarticle'):
+            def change():
+                setattr(self.machines, name, 'Статья')
+                self.machines.save()
+            with self.subTest(field=name):
+                self.assertEqual(self.commit(change), {
+                    (self.main.domain, False): {f'category:{self.machines.pk}', 'category-path:sewing/machines'},
+                })
 
     def test_new_name_revalidates_the_menu_of_every_page(self):
         def change():

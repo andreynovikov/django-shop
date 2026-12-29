@@ -31,7 +31,7 @@ class CategoryTests(PagesBase):
     def setUp(self):
         super().setUp()
         self.accessories = self.add('Аксессуары для швейных машин', self.machines.parent, 20)
-        self.feet = self.add('Лапки для Janome', self.accessories, 21, 22, description='<p class="overlock">Подходят для моделей серии <b>Skyline</b>.</p>')
+        self.feet = self.add('Лапки для Janome', self.accessories, 21, 22, article='<p class="overlock">Подходят для моделей серии <b>Skyline</b>.</p>')
         self.zippers = self.add('Молнии', self.machines.parent, 23)
         self.length = self.add('Длина 40 см', self.zippers, 24)
         cache.clear()

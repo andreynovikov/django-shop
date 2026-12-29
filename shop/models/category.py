@@ -18,7 +18,9 @@ class Category(MPTTModel):
     filters = models.CharField('фильтры', max_length=255, blank=True)
     brief = models.TextField('описание', blank=True)
     seodescr = models.TextField('описание (SEO)', blank=True)
-    description = models.TextField('статья', blank=True)
+    article = models.TextField('статья', blank=True, db_column='description')  # the column keeps the field's former name
+    # HTML like the article, shown under the last of the category's products
+    seoarticle = models.TextField('статья (SEO)', blank=True)
     svg_icon = models.TextField('SVG иконка', blank=True)
     image = models.ImageField('изображение', upload_to='categories', blank=True,
                               width_field='image_width', height_field='image_height')
