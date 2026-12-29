@@ -103,6 +103,8 @@ class CategoryBriefSerializer(NonNullModelSerializer):
 
 
 class CategorySerializer(NonNullModelSerializer):
+    # The article's former name, for the storefronts built before it changed; drop it once all of them read `article`
+    description = serializers.CharField(source='article', required=False, help_text='Deprecated, the same as `article`')
     path = serializers.SerializerMethodField()
     children = RecursiveField()
     filters = serializers.SerializerMethodField()

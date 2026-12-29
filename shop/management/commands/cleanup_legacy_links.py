@@ -27,7 +27,7 @@ from shop.revalidation import revalidate_product_pages, revalidate_products
 FIELDS = {
     'shop.Product': ['descr', 'spec', 'manuals', 'stitches', 'complect', 'dealertxt', 'shortdescr', 'state'],
     'shop.SalesAction': ['brief', 'description'],
-    'shop.Category': ['brief', 'description'],
+    'shop.Category': ['brief', 'article', 'seoarticle'],
     'shop.Advert': ['content'],
     'shop.Store': ['description'],
     'shop.News': ['content'],

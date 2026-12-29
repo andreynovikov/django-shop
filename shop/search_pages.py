@@ -76,7 +76,7 @@ def load_categories(site):
     root = site.profile.root_category
     if root is None:
         return []
-    fields = ('id', 'parent_id', 'name', 'slug', 'active', 'hidden', 'brief', 'description')
+    fields = ('id', 'parent_id', 'name', 'slug', 'active', 'hidden', 'brief', 'article')
     tree = {category['id']: category for category in root.get_descendants().order_by('lft').values(*fields)}
     products = Counter()  # those of its subcategories too, one that is in several of them counts as often
     for category, number in Product.categories.through.objects.filter(category__in=list(tree), product__enabled=True, product__sites=site) \
@@ -95,7 +95,7 @@ def load_categories(site):
                 'parent': parent,
                 'text': set(),
             }
-    texts = {pk: plain(' '.join((tree[pk]['brief'], tree[pk]['description']))) for pk in shown}
+    texts = {pk: plain(' '.join((tree[pk]['brief'], tree[pk]['article']))) for pk in shown}
     with connection.cursor() as cursor:
         # unlike a word by itself, a text is parsed as HTML: its tags are no words
         cursor.execute('SELECT id, tsvector_to_array(to_tsvector(%s, text)) FROM unnest(%s::int[], %s::text[]) AS texts(id, text)',

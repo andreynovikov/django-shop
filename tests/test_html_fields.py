@@ -13,7 +13,7 @@ from shop.models import Advert, Category, News, Product, SalesAction, Store
 
 HTML_FIELDS = {
     Product: {'spec', 'descr', 'shortdescr', 'manuals', 'stitches', 'complect', 'dealertxt'},
-    Category: {'description'},
+    Category: {'article', 'seoarticle'},
     SalesAction: {'brief', 'description'},
     Advert: {'content'},
     News: {'content'},

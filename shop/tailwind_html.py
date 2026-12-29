@@ -47,7 +47,7 @@ from bs4 import BeautifulSoup, Tag
 FIELDS = {
     'shop.Product': ['descr', 'spec', 'manuals', 'stitches', 'complect', 'dealertxt', 'shortdescr', 'state'],
     'shop.SalesAction': ['brief', 'description'],
-    'shop.Category': ['brief', 'description'],
+    'shop.Category': ['brief', 'article', 'seoarticle'],
     'shop.Advert': ['content'],
     'shop.Store': ['description'],
     'shop.News': ['content'],

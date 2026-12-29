@@ -36,7 +36,8 @@ class CategoryAdminForm(forms.ModelForm):
         widgets = {
             'brief': AutosizedTextarea(attrs={'rows': 3}),
             'seodescr': AutosizedTextarea(attrs={'rows': 3}),
-            'description': HTMLTextarea(attrs={'rows': 3}),
+            'article': HTMLTextarea(attrs={'rows': 3}),
+            'seoarticle': HTMLTextarea(attrs={'rows': 3}),
         }
 
 

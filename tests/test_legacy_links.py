@@ -101,7 +101,7 @@ class CleanupLegacyLinksTests(TestCase):
         self.product = add_product(1, sites=[site], spec='<img src="/images/a.jpg"> <a href="/products/p2.html">p2</a>',
                                    shortdescr='<p>Без ссылок</p>')
         self.category = Category.objects.create(name='Оверлоки', slug='sergers',
-                                                description='<a href="/articles/serger/">Как выбрать</a>')
+                                                article='<a href="/articles/serger/">Как выбрать</a>')
         self.page = FlatPage.objects.create(url='/personaldata/', title='Согласие', content='<a href="/oferta.html">оферта</a>')
         self.page.sites.add(site)
 
@@ -113,7 +113,7 @@ class CleanupLegacyLinksTests(TestCase):
     def values(self):
         for obj in (self.product, self.category, self.page, self.opinion):
             obj.refresh_from_db()
-        return self.product.spec, self.product.shortdescr, self.category.description, self.page.content, self.opinion.text
+        return self.product.spec, self.product.shortdescr, self.category.article, self.page.content, self.opinion.text
 
     def test_article_urls_fall_back_to_the_short_link(self):
         urls = article_urls()
@@ -124,7 +124,7 @@ class CleanupLegacyLinksTests(TestCase):
         before = self.values()
         lines = self.run_command()
         self.assertIn('shop.Product.spec: 1 values, /images/ ×1, /products/<code>.html ×1', lines)
-        self.assertIn('shop.Category.description: 1 values, /articles/<article> ×1', lines)
+        self.assertIn('shop.Category.article: 1 values, /articles/<article> ×1', lines)
         self.assertIn('flatpages.FlatPage.content: 1 values, /oferta.html ×1', lines)
         self.assertIn('forum.Opinion.text: 1 values, /shops/<id>.html ×1', lines)
         self.assertIn('1 rewritten links name files that media/ lacks (the old links were broken too); -v 2 lists them.', lines)
