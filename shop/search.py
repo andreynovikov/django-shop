@@ -232,14 +232,15 @@ def load_synonyms():
     return synonyms
 
 
-def term(stem, weights=''):
-    """
-    A lexeme of a tsquery, in the parts of the index with these weights or in any. The start of a model or part number is
-    enough: '4423' for 4423S, 'sk840' for SK840N.
-    """
+def is_beginning(stem):
+    """ Whether longer ones are found by it too: the start of a model or part number is enough, '4423' for 4423S, 'sk840' for SK840N """
     digits = sum(char.isdigit() for char in stem)
-    prefix = stem.isalnum() and (digits >= 4 or 0 < digits < len(stem) and len(stem) > 2)
-    options = ('*' if prefix else '') + weights
+    return stem.isalnum() and (digits >= 4 or 0 < digits < len(stem) and len(stem) > 2)
+
+
+def term(stem, weights=''):
+    """ A lexeme of a tsquery, in the parts of the index with these weights or in any """
+    options = ('*' if is_beginning(stem) else '') + weights
     return quote_lexeme(stem) + (f':{options}' if options else '')
 
 
@@ -384,32 +385,35 @@ class Search:
     """
     A customer's query looked up in the given products: those the storefront lists, whatever filters are picked, so that
     picking one doesn't change what the words mean. `query` is what finds the products, None when nothing does.
-    `typing` is for suggestions, when the customer may not have finished the last word.
+    `typing` is for suggestions, when the customer may not have finished the last word. `exact` is for a text that means
+    something else, a city: only products that are just what it says are found, and no word is corrected.
     """
-    def __init__(self, text, products, typing=False):
+    def __init__(self, text, products, typing=False, exact=False):
         self.products = products.order_by()
         self.typing = typing
         self.correction = None  # the query as it was understood, when some words were corrected
         self.partial = False  # no product is just what the query says, those found are the closest
         self.query = self.ranked_by = None
         self.segments = []  # what the products are found by
+        self.understood = []  # all the segments of the query, the words corrected, whether products are found by them or not
         self.thing = []  # what the query names, without brands, models and what it is for: segments
         self.general = False  # the query is one word that names many things, such as 'нитки'
         self.codes = {}  # part numbers that were typed in parts, with these
 
         words = query_words(self.join_codes(text))
-        segments = self.segments_of(words)
-        if not segments or self.find(segments):
+        self.understood = typed_segments = segments = self.segments_of(words)
+        if not segments or self.find(segments) or exact:
             return
         known = self.known(segments)
         if len(known) < len(segments) and (typed := self.other_layout(text)):
             words, segments = typed
+            self.understood = segments
             if self.find(segments):
                 return
             known = segments
         if corrected := self.correct(words, segments, known):
             words = corrected
-            segments = self.segments_of(words)
+            self.understood = segments = self.segments_of(words)
             if self.find(segments):
                 return
             known = self.known(segments)
@@ -418,6 +422,7 @@ class Search:
         self.partial = self.find_closest(segments, known)
         if not self.partial:
             self.correction = None
+            self.understood = typed_segments
 
     def segments_of(self, words):
         return segments_of(words, self.typing, self.codes)
@@ -561,7 +566,9 @@ class Search:
         mistyped, = unknown[0].words
         for right in closest_words(mistyped, confirmed=True):
             guessed = [right if word == mistyped else word for word in words]
-            if self.find(self.segments_of(guessed)):
+            guessed_segments = self.segments_of(guessed)
+            if self.find(guessed_segments):
+                self.understood = guessed_segments
                 self.correction = ' '.join(guessed)
                 return True
         return False
@@ -599,8 +606,8 @@ class Search:
         """
         titles = [WORD.findall(normalize(title)) for title in titles]
         stems = stems_of(unmix(word) for words in titles for word in words)
-        typed = tuple(word for segment in self.segments for word in segment.words)
-        meant = [set(found) for segment in self.segments for found in [*segment.alternatives, *((form,) for form in segment.forms)]]
+        typed = tuple(word for segment in self.understood for word in segment.words)
+        meant = [set(found) for segment in self.understood for found in [*segment.alternatives, *((form,) for form in segment.forms)]]
         matched = {}
         for words in titles:
             have = {word: stems[unmix(word)] for word in words}

@@ -24,7 +24,8 @@ from shop.search import normalize, split_words, stems_of
 
 log = logging.getLogger(__name__)
 
-# Hashes of a day by 'site id:query': how many times it was searched for, and what it found, '12' or '~12' for the closest
+# Hashes of a day by 'site id:query': how many times it was searched for, and what it found, '12' or '~12' for the closest,
+# '12+' with pages of the site
 COUNTS_KEY = 'sw:search:counts:{:%Y-%m-%d}'
 FOUND_KEY = 'sw:search:found:{:%Y-%m-%d}'
 KEPT_DAYS = 7  # in Redis, should the nightly task fail to run
@@ -51,8 +52,11 @@ def from_page_of(site, referer):
         return False
 
 
-def count_query(site, text, found, number):
-    """ Counts a customer's search for the text on the site: the Search that looked it up and how many products it found """
+def count_query(site, text, found, number, pages=False):
+    """
+    Counts a customer's search for the text on the site: the Search that looked it up, how many products it found and
+    whether it found any pages, see shop/search_pages.py
+    """
     query = normalize(text).strip(' .,;:!?"\'')
     if found.correction and not found.partial:
         query = found.correction  # one query, however it was mistyped
@@ -66,7 +70,7 @@ def count_query(site, text, found, number):
     try:
         pipeline = client.pipeline()
         pipeline.hincrby(counts, field, 1)
-        pipeline.hset(results, field, f"{'~' if found.partial else ''}{number}")
+        pipeline.hset(results, field, f"{'~' if found.partial else ''}{number}{'+' if pages else ''}")
         pipeline.expire(counts, KEPT_DAYS * 86400)
         pipeline.expire(results, KEPT_DAYS * 86400)
         pipeline.hlen(counts)
@@ -80,13 +84,13 @@ def count_query(site, text, found, number):
 
 # A day is added once, whatever number of times it is saved
 SAVE_DAY = """
-INSERT INTO shop_searchquerystat AS known (site_id, query, count, days, last_day, products, partial)
-SELECT site_id, query, count, 1, %(day)s, products, partial
-FROM unnest(%(sites)s::int[], %(queries)s::text[], %(counts)s::int[], %(products)s::int[], %(partial)s::bool[])
-    AS counted(site_id, query, count, products, partial)
+INSERT INTO shop_searchquerystat AS known (site_id, query, count, days, last_day, products, partial, pages)
+SELECT site_id, query, count, 1, %(day)s, products, partial, pages
+FROM unnest(%(sites)s::int[], %(queries)s::text[], %(counts)s::int[], %(products)s::int[], %(partial)s::bool[], %(pages)s::bool[])
+    AS counted(site_id, query, count, products, partial, pages)
 WHERE site_id IN (SELECT id FROM django_site)
 ON CONFLICT (site_id, query) DO UPDATE SET count = known.count + EXCLUDED.count, days = known.days + 1,
-    last_day = EXCLUDED.last_day, products = EXCLUDED.products, partial = EXCLUDED.partial
+    last_day = EXCLUDED.last_day, products = EXCLUDED.products, partial = EXCLUDED.partial, pages = EXCLUDED.pages
 WHERE known.last_day < EXCLUDED.last_day
 """
 
@@ -113,15 +117,16 @@ def save_queries():
 
 
 def save_day(day, counted, results):
-    rows = {'day': day, 'sites': [], 'queries': [], 'counts': [], 'products': [], 'partial': []}
+    rows = {'day': day, 'sites': [], 'queries': [], 'counts': [], 'products': [], 'partial': [], 'pages': []}
     for field, count in counted.items():
         site, _, query = field.decode().partition(':')
         result = results.get(field, b'0').decode()
         rows['sites'].append(int(site))
         rows['queries'].append(query)
         rows['counts'].append(int(count))
-        rows['products'].append(int(result.lstrip('~')))
+        rows['products'].append(int(result.strip('~+')))
         rows['partial'].append(result.startswith('~'))
+        rows['pages'].append(result.endswith('+'))
     with connection.cursor() as cursor:
         cursor.execute(SAVE_DAY, rows)
 

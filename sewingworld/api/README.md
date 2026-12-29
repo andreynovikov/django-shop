@@ -34,6 +34,9 @@ tests check this API's schema.
   same flags, so that it suggests only what its search page finds. The list keeps taking words as they are. To highlight
   what was found, mark the words that begin with the typed (or corrected) ones, and the whole words of `matched`: other
   forms and synonyms, 'лапка' for 'лапки'.
+- Both bring `pages`, when a text finds any: the site's `categories`, `stores` and blog `entries`, see
+  `shop/search_pages.py` on how; the list only on its first page. `stores` without `results` asks for a link to all of
+  them, and a `city` there is one that has none. A changed page is found within ten minutes, as they are looked up in the cache.
 - The list counts the searches with nothing but a text (`ProductFilterSet.only_text`, first page, no `ta`) for the staff's
   list of queries and the popular ones, see `shop/search_queries.py`. Only those made by a page of the site's own domain
   count, which the `Referer` that a storefront passes on tells: not its tests, stage or local copies. Keep it free of who searched: no user, address or

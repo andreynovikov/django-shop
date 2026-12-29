@@ -75,6 +75,7 @@ class SearchQueryStat(models.Model):
     # as the last customer saw it
     products = models.PositiveIntegerField('найдено товаров', default=0)
     partial = models.BooleanField('только похожие', default=False, help_text='Точно подходящих товаров нет, показаны самые близкие')
+    pages = models.BooleanField('найдены разделы', default=False, db_default=False, help_text='Категории, магазины или записи блога')
 
     class Meta:
         verbose_name = 'поисковый запрос'

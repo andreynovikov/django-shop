@@ -22,6 +22,7 @@ from drf_spectacular.utils import extend_schema_field
 
 from shop.models import Category, Manufacturer, Product
 from shop.search import Search
+from shop.search_pages import StoreSearch, found_pages
 
 # The flags of the price import, which the product page doesn't publish either (ProductSerializer)
 PRIVATE_FLAGS = ('forbid_price_import', 'forbid_ws_price_import', 'recalculate_price')
@@ -133,6 +134,7 @@ class ProductFilterSet(filters.FilterSet):
         fields = BOOLEAN_FIELDS
 
     found = None  # the Search, once the text is looked up
+    stores = None  # the StoreSearch of the same text
     typing = False  # see Search
 
     @property
@@ -156,8 +158,16 @@ class ProductFilterSet(filters.FilterSet):
             # The words are looked up once, facets() filters by them again, in the products that the storefront lists:
             # it picks them by the flags, such as enabled. The customer's own filters don't change what the words mean.
             flags = {flag: self.form.cleaned_data[flag] for flag in BOOLEAN_FIELDS if self.form.cleaned_data.get(flag) is not None}
-            self.found = Search(value, self.queryset.filter(**flags), self.typing)
+            self.stores = StoreSearch(self.request.site, value, self.typing)
+            meant = self.stores.certain or bool(self.stores.stores)
+            self.found = Search(self.stores.text, self.queryset.filter(**flags), self.typing, exact=meant)
+            if not self.stores.certain and self.found.query:  # 'красная' is a color before it is a street
+                self.stores.stores = []
         return self.found.apply(queryset)
+
+    def pages(self, **numbers):
+        """ What the text finds besides products, see found_pages() """
+        return found_pages(self.found, self.stores, typing=self.typing, **numbers)
 
     def filter_instock(self, queryset, name, value):
         """
