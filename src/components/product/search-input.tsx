@@ -1,14 +1,15 @@
 'use client'
 
-import { useState, useMemo } from 'react'
+import { useState, useMemo, ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import { useQuery, keepPreviousData } from '@tanstack/react-query'
 
 import { Autocomplete } from '@base-ui/react/autocomplete'
-import { IconSearch } from '@tabler/icons-react'
+import { IconArticle, IconMapPin, IconSearch } from '@tabler/icons-react'
 
 import { inputClass } from '@/components/ui/form'
 import NoImage from '@/components/product/no-image'
+import { categoryHref, describeStores, storeHref } from '@/components/product/search-pages'
 import SizedImage from '@/components/product/sized-image'
 import { AutocompletePopup, AutocompleteStatus, AutocompleteGroup, AutocompleteItem, Highlighter } from '@/components/ui/autocomplete'
 
@@ -20,14 +21,38 @@ import { ProductSuggestions } from '@/lib/types'
 const MIN_LENGTH = 3
 const TYPING_PAUSE = 200  // ms without a new letter before the suggestions are asked for
 
-type SuggestionItem =
-  | { section: 'correction' | 'queries', label: string }
-  | { section: 'products', label: string, product: ProductSuggestions['products'][number] }
+const itemIcons = { stores: IconMapPin, queries: IconSearch, entries: IconArticle }
+const searchHref = (text: string) => `/search/?${new URLSearchParams({ text })}`
+
+// `label` is what the input shows while the item is highlighted with the arrow keys
+interface SuggestionItem {
+  section: 'stores' | 'correction' | 'queries' | 'categories' | 'products' | 'entries'
+  label: string
+  href: string
+  note?: string  // a smaller second line
+  isLink?: boolean  // leads on from what was found, so nothing is highlighted in it
+  product?: ProductSuggestions['products'][number]
+}
 
 interface SuggestionGroup {
   section: SuggestionItem['section']
   label?: string
   items: SuggestionItem[]
+}
+
+// A suggestion in words, its label highlighted; what names a page may take two lines
+function SuggestionText({ item: { section, note }, children }: { item: SuggestionItem, children: ReactNode }) {
+  const Icon = section in itemIcons ? itemIcons[section as keyof typeof itemIcons] : undefined
+  const isPage = ['stores', 'categories', 'entries'].includes(section)
+  return (
+    <div className="flex gap-2">
+      {Icon && <Icon size={14} stroke={1.5} className="mt-[.2em] shrink-0 text-muted" />}
+      <div className="min-w-0">
+        <div className={isPage ? 'line-clamp-2 whitespace-normal' : 'truncate'}>{children}</div>
+        {note && <div className="truncate text-xs text-muted">{note}</div>}
+      </div>
+    </div>
+  )
 }
 
 export default function ProductSearchInput({ mobile = false }: { mobile?: boolean }) {
@@ -45,20 +70,44 @@ export default function ProductSearchInput({ mobile = false }: { mobile?: boolea
     if (!suggestions || searchText.length < MIN_LENGTH)
       return []
 
+    const { correction, queries, products, pages } = suggestions
+    const stores = pages?.stores && describeStores(pages.stores)
     const allGroups: SuggestionGroup[] = [
       {
+        section: 'stores',
+        label: stores?.title,
+        items: [
+          ...(pages?.stores?.results ?? []).map(({ id, name, city, address, address2 }) => (
+            { section: 'stores', label: `${city}, ${address}`, href: storeHref(id), note: [name, address2].filter(Boolean).join(', ') } as const
+          )),
+          ...(stores?.all ? [{ section: 'stores', isLink: true, ...stores.all } as const] : []),
+        ]
+      },
+      {
         section: 'correction',
-        items: suggestions.correction ? [{ section: 'correction', label: suggestions.correction }] : []
+        items: correction ? [{ section: 'correction', label: correction, href: searchHref(correction) }] : []
       },
       {
         section: 'queries',
         label: 'Часто ищут',
-        items: suggestions.queries.map(query => ({ section: 'queries', label: query }))
+        items: queries.map(query => ({ section: 'queries', label: query, href: searchHref(query) }))
+      },
+      {
+        section: 'categories',
+        label: 'Категории',
+        items: (pages?.categories ?? []).map(({ name, path, parents }) => (
+          { section: 'categories', label: name, href: categoryHref(path), note: parents.at(-1) }
+        ))
       },
       {
         section: 'products',
         label: suggestions.partial ? 'Похожие товары' : 'Популярные товары',
-        items: suggestions.products.map(product => ({ section: 'products', label: product.title, product }))
+        items: products.map(product => ({ section: 'products', label: product.title, href: `/products/${product.code}/`, product }))
+      },
+      {
+        section: 'entries',
+        label: 'В блоге',
+        items: (pages?.entries ?? []).map(({ title, url }) => ({ section: 'entries', label: title, href: url }))
       },
     ]
     return allGroups.filter(group => group.items.length > 0)
@@ -108,11 +157,8 @@ export default function ProductSearchInput({ mobile = false }: { mobile?: boolea
           <Autocomplete.List>
             {(group: SuggestionGroup, index: number) => (
               <AutocompleteGroup key={group.section} label={group.label} items={group.items} separated={index > 0}>
-                {(item) => item.section === 'products' ? (
-                  <AutocompleteItem
-                    key={`products:${item.product.id}`}
-                    value={item}
-                    onClick={() => router.push(`/products/${item.product.code}/`)}>
+                {(item) => item.product ? (
+                  <AutocompleteItem key={item.href} value={item} onClick={() => router.push(item.href)}>
                     <div className="flex items-center gap-2">
                       <div className="relative size-16 shrink-0">
                         {/* the title next to it describes the product */}
@@ -131,12 +177,10 @@ export default function ProductSearchInput({ mobile = false }: { mobile?: boolea
                     </div>
                   </AutocompleteItem>
                 ) : (
-                  <AutocompleteItem
-                    key={`${item.section}:${item.label}`}
-                    value={item}
-                    onClick={() => router.push(`/search/?${new URLSearchParams({ text: item.label })}`)}>
-                    {item.section === 'queries' && <IconSearch size={14} stroke={1.5} className="me-2 align-[-2px] text-muted" />}
-                    <Highlighter search={understoodText} matched={suggestions?.matched}>{item.label}</Highlighter>
+                  <AutocompleteItem key={`${item.section}:${item.href}`} value={item} onClick={() => router.push(item.href)}>
+                    <SuggestionText item={item}>
+                      {item.isLink ? item.label : <Highlighter search={understoodText} matched={suggestions?.matched}>{item.label}</Highlighter>}
+                    </SuggestionText>
                   </AutocompleteItem>
                 )}
               </AutocompleteGroup>

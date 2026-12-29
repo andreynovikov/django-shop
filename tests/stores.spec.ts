@@ -31,6 +31,21 @@ test('store list expands one city at a time', async ({ page }) => {
   await expect(moscow).toHaveAttribute('aria-expanded', 'false')
 })
 
+// the search links the stores of a city so
+test('store list opens the city that the link names', async ({ page, request }) => {
+  const response = await request.get('/api/v0/stores/')
+  const stores = await response.json() as StoreInfo[]
+  const { city } = stores.find(({ city }) => city.name === 'Казань') ?? stores[0]
+  const cards = page.locator('section h6 a[href^="/stores/"]')
+
+  await page.goto(`/stores/?city=${city.id}`)
+  await expect(cards).toHaveCount(stores.filter(store => store.city.id === city.id).length)
+  await expect(page.getByRole('button', { name: city.name, exact: true }).last()).toHaveAttribute('aria-expanded', 'true')
+
+  await page.goto('/stores/?city=987654')  // no city with stores: all of them
+  await expect(cards).toHaveCount(stores.length)
+})
+
 test('store cards link partner stores to their pages too', async ({ page, request }) => {
   const response = await request.get('/api/v0/stores/')
   expect(response.ok()).toBeTruthy()

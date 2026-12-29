@@ -4,13 +4,23 @@ import { NETWORK_ERROR } from '@/lib/errors'
 
 import { test, expect, openFilters } from './fixtures'
 
-import type { PaginatedResult, ProductInfo, ProductList, ProductSuggestions } from '@/lib/types'
+import type { FoundPages, PaginatedResult, ProductInfo, ProductList, ProductSuggestions } from '@/lib/types'
 
 import { findSewingMachines } from './api'
 import { checkContract } from './contract'
 
 // The product lists that the page asks the backend for with a text
 const searchUrl = (url: URL) => url.pathname === '/api/v0/products/' && url.searchParams.has('text')
+// What a text finds besides products
+const kazanStore = { id: 94, name: 'Швейный Мир', city: 'Казань', address: 'ул. Рихарда Зорге, д.37', address2: 'м. "Проспект Победы"', hours: 'пн-вс: 10.00-19.00' }
+const foundPages: FoundPages = {
+  categories: [
+    { id: 1, name: 'Оверлоки', path: 'overlocks', parents: [] },
+    { id: 2, name: 'Ножи оверлоков', path: 'parts/knives', parents: ['Запчасти'] },
+  ],
+  stores: { count: 2, results: [kazanStore], city: { id: 10, name: 'Казань' } },
+  entries: [{ id: 3, title: 'Как выбрать оверлок', url: '/blog/2016/07/23/kak-vybrat-overlok/' }],
+}
 const productTitles = (page: Page) => page.locator('[itemtype="http://schema.org/Offer"] h3')
 
 test('search price filter updates query', async ({ page, isMobile }) => {
@@ -91,6 +101,40 @@ for (const { name, answer, notice } of [
   })
 }
 
+test('search lists the stores, categories and blog entries it finds above the products', async ({ page, request }) => {
+  const response = await request.get('/api/v0/products/?text=janome&enabled=true&page_size=15')
+  const json = { ...await response.json() as ProductList, pages: foundPages }
+  await page.route(searchUrl, route => route.fulfill({ json }))
+  await page.goto('/search/?text=janome')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Поиск: janome')
+  const section = (name: string) => page.getByRole('heading', { name, exact: true }).locator('..')
+  const store = section('Магазины').getByRole('link', { name: 'Казань, ул. Рихарда Зорге, д.37' })
+  await expect(store).toHaveAttribute('href', '/stores/94/')
+  await expect(store).toContainText('пн-вс: 10.00-19.00')
+  await expect(section('Магазины').getByRole('link', { name: 'Все магазины в городе Казань (2)' })).toHaveAttribute('href', '/stores/?city=10')
+  await expect(section('Категории').getByRole('link')).toHaveText(['Оверлоки', 'Ножи оверлоков'])
+  await expect(section('Категории').getByRole('link').last()).toHaveAttribute('href', '/catalog/parts/knives/')
+  await expect(section('В блоге').getByRole('link', { name: 'Как выбрать оверлок' })).toHaveAttribute('href', foundPages.entries[0].url)
+  await expect(productTitles(page).first()).toBeVisible()
+})
+
+test('search that finds only stores says that there are no products', async ({ page, request }) => {
+  const response = await request.get('/api/v0/products/?text=щщщщщщ&enabled=true&page_size=15')
+  const empty = await response.json() as ProductList
+  let pages: FoundPages = { categories: [], entries: [], stores: { count: 1, results: [kazanStore] } }
+  await page.route(searchUrl, route => route.fulfill({ json: { ...empty, pages } }))
+  await page.goto('/search/?text=казань')
+  await expect(page.getByRole('link', { name: 'Казань, ул. Рихарда Зорге, д.37' })).toBeVisible()
+  await expect(page.getByRole('main').getByRole('link', { name: /^Все магазины/ })).toHaveCount(0)
+  await expect(page.getByText('Товаров по этому запросу не нашлось.')).toBeVisible()
+  await expect(page.getByText('По вашему запросу ничего не найдено.')).toHaveCount(0)
+
+  pages = { categories: [], entries: [], stores: { count: 0, results: [], city: { name: 'Суздаль' } } }
+  await page.goto('/search/?text=магазин+суздаль')
+  await expect(page.getByRole('heading', { name: 'В городе Суздаль наших магазинов нет' })).toBeVisible()
+  await expect(page.getByRole('main').getByRole('link', { name: 'Все магазины' })).toHaveAttribute('href', '/stores/')
+})
+
 test('search that finds nothing says so', async ({ page }) => {
   await page.goto('/search/?text=щщщщщщ')
   await expect(page.getByText('По вашему запросу ничего не найдено.')).toBeVisible()
@@ -121,6 +165,8 @@ test.describe('search input', () => {
         },
         jnaome: { correction: 'janome', queries: ['швейная машина janome'], products: [] },
         similar: { partial: true, queries: [], products: [{ id, code, title, image, cost: 25000 }] },
+        'в казани оверлок': { matched: ['казань'], queries: [], products: [{ id, code, title, image, cost: 25000 }], pages: foundPages },
+        'магазин': { queries: [], products: [], pages: { categories: [], entries: [], stores: { count: 0, results: [] } } },
       }
       const answer = answers[text] ?? {
         queries: ['janome 1143', 'janome juno'],
@@ -172,6 +218,25 @@ test.describe('search input', () => {
   test('the corrected text is highlighted', async ({ page }) => {
     const suggestions = await search(page, 'jnaome')
     await expect(suggestions.getByRole('option', { name: 'швейная машина janome' }).locator('mark')).toHaveText(['janome'])
+  })
+
+  test('suggests stores, categories and blog entries too', async ({ page }) => {
+    const suggestions = await search(page, 'в казани оверлок')
+    await expect(suggestions.getByRole('option')).toHaveText([
+      /^Казань, ул. Рихарда Зорге, д.37Швейный Мир, м. "Проспект Победы"$/, 'Все магазины в городе Казань (2)',
+      'Оверлоки', /^Ножи оверлоковЗапчасти$/, /руб$/, 'Как выбрать оверлок',
+    ])
+    for (const title of ['Магазины', 'Категории', 'В блоге'])
+      await expect(suggestions.getByText(title, { exact: true })).toBeVisible()
+    await expect(suggestions.locator('mark')).toHaveText(['Казань', 'Оверлок', 'оверлок', 'оверлок'])
+    await suggestions.getByRole('option', { name: 'Ножи оверлоков' }).click()
+    await expect(page).toHaveURL('/catalog/parts/knives/')
+  })
+
+  test('choosing all stores opens their page', async ({ page }) => {
+    const suggestions = await search(page, 'магазин')
+    await suggestions.getByRole('option', { name: 'Все магазины' }).click()
+    await expect(page).toHaveURL('/stores/')
   })
 
   test('products are in view below as many popular queries as there can be', async ({ page }) => {

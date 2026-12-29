@@ -53,9 +53,17 @@ type StoreGroup = {
   stores: StoreInfo[]
 }
 
-export function StoreList({ stores }: { stores: StoreInfo[] }) {
-  const [currentCity, setCurrentCity] = useState<number | null>(null)
-  const [mapFocusPoints, setMapFocusPoints] = useState<LngLat[]>([])
+const mapPoints = (stores: StoreInfo[]) => stores.reduce((points, store) => {
+  if (store.latitude && store.longitude)
+    points.push([store.longitude, store.latitude])
+  return points
+}, [] as LngLat[])
+
+export function StoreList({ stores, initialCity = null }: { stores: StoreInfo[], initialCity?: number | null }) {
+  // a city without stores would leave an empty page
+  const cityStores = stores.filter(({ city }) => city.id === initialCity)
+  const [currentCity, setCurrentCity] = useState<number | null>(cityStores.length > 0 ? initialCity : null)
+  const [mapFocusPoints, setMapFocusPoints] = useState<LngLat[]>(() => mapPoints(cityStores))
   const breakpoint = useBreakpoint()
   const cols = ['xs', 'sm'].includes(breakpoint)
     ? 2 : ['md', 'lg'].includes(breakpoint) ? 3 : 4
@@ -84,12 +92,7 @@ export function StoreList({ stores }: { stores: StoreInfo[] }) {
     if (storeGroup === undefined)
       return
 
-    const points = storeGroup.stores.reduce((points, store) => {
-      if (store.latitude && store.longitude)
-        points.push([store.longitude, store.latitude])
-      return points
-    }, [] as LngLat[])
-    setMapFocusPoints(points)
+    setMapFocusPoints(mapPoints(storeGroup.stores))
   }
 
   return (
