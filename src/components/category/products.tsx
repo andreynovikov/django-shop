@@ -14,6 +14,7 @@ import { ButtonLoading, Loading } from '@/components/loading'
 import { IconAdjustmentsHorizontal } from '@tabler/icons-react'
 import { buttonClass } from '@/components/ui/button'
 import { cardClass } from '@/components/ui/card'
+import { contentClass } from '@/components/ui/content'
 import { handheldIconClass, handheldItemClass, handheldLabelClass } from '@/components/ui/handheld-toolbar'
 import Offcanvas, { OffcanvasHeader, OffcanvasBody } from '@/components/ui/offcanvas'
 import { widgetTitleClass } from '@/components/ui/widget'
@@ -196,6 +197,7 @@ interface ProductGridProps {
   categoryName: string
   gridClassName: string  // grid columns of the products
   imageSizes: string  // the sizes of the product images in those columns, one of productImageSizes
+  seoArticle?: string  // HTML shown below the products, see SeoArticle
   children?: ReactNode  // shown before the products, each in a column with mb-6
 }
 
@@ -205,12 +207,9 @@ interface NextPageLoader {
   onLoad: () => void
 }
 
-// Robots render the page in a tall window without scrolling. The next page is loaded only after the user has
-// scrolled, so robots get the products of this page only and follow the link to the next one.
-function NextPageLink({ href, loading = false, auto = false, onLoad }: Partial<NextPageLoader> & { href: string }) {
-  const ref = useRef<HTMLAnchorElement>(null)
+// Whether the user has scrolled the page. It may be scrolled already, e.g. when the back button returns to it.
+function useScrolled() {
   const [scrolled, setScrolled] = useState(false)
-  const load = useEffectEvent(() => onLoad?.())
 
   useEffect(() => {
     if (scrolled)
@@ -220,10 +219,20 @@ function NextPageLink({ href, loading = false, auto = false, onLoad }: Partial<N
     return () => window.removeEventListener('scroll', handleScroll)
   }, [scrolled])
 
+  const isOffTop = useSyncExternalStore(subscribeNothing, () => window.scrollY > 0, () => false)
+  return scrolled || isOffTop
+}
+
+// Robots render the page in a tall window without scrolling. The next page is loaded only after the user has
+// scrolled, so robots get the products of this page only and follow the link to the next one.
+function NextPageLink({ href, loading = false, auto = false, onLoad }: Partial<NextPageLoader> & { href: string }) {
+  const ref = useRef<HTMLAnchorElement>(null)
+  const scrolled = useScrolled()
+  const load = useEffectEvent(() => onLoad?.())
+
   useEffect(() => {
     const link = ref.current
-    // the page may be scrolled already, e.g. when the back button returns to it
-    if (!auto || loading || link === null || !(scrolled || window.scrollY > 0))
+    if (!auto || loading || link === null || !scrolled)
       return
     // a new observer reports the link at once, so the next page follows a short one without scrolling
     const observer = new IntersectionObserver(([entry]) => {
@@ -249,6 +258,20 @@ function NextPageLink({ href, loading = false, auto = false, onLoad }: Partial<N
         Показать ещё
         {loading && <ButtonLoading />}
       </Link>
+    </div>
+  )
+}
+
+// Robots look for the article at the category's address and don't scroll, so they get it below the first page. Once the
+// user scrolls, the following pages are loaded in its place, and it returns below the last of them.
+function SeoArticle({ html, complete }: { html: string, complete: boolean }) {
+  const scrolled = useScrolled()
+  if (scrolled && !complete)
+    return null
+
+  return (
+    <div className={`${cardClass} mt-7.5 mb-6`}>
+      <div className={`${contentClass()} px-6 py-5`} dangerouslySetInnerHTML={{ __html: html }}></div>
     </div>
   )
 }
@@ -285,7 +308,7 @@ function shownProducts(pages: ProductList[] | undefined, fallback: ProductInfo[]
 }
 
 // Pages loaded one after another are shown as one list, followed by the link to the next page and the page links
-function ProductGrid({ pages, fallback, emptyNote, loading, linkQuery, nextPage, categoryName, gridClassName, imageSizes, children }: ProductGridProps & ShownProducts & {
+function ProductGrid({ pages, fallback, emptyNote, loading, linkQuery, nextPage, categoryName, gridClassName, imageSizes, seoArticle, children }: ProductGridProps & ShownProducts & {
   loading: boolean
   linkQuery?: ParsedUrlQuery  // filters kept in the page links
   nextPage?: NextPageLoader
@@ -296,6 +319,7 @@ function ProductGrid({ pages, fallback, emptyNote, loading, linkQuery, nextPage,
   // positions are counted from the first page of the category
   const offset = first ? (first.currentPage - 1) * first.pageSize : 0
   const products = pages ? pageProducts(pages) : fallback
+  const loaded = products !== undefined || emptyNote !== undefined
 
   return (
     <>
@@ -337,6 +361,10 @@ function ProductGrid({ pages, fallback, emptyNote, loading, linkQuery, nextPage,
             currentPage={first.currentPage}
             lastCurrentPage={last.currentPage} />
         </>
+      )}
+
+      {(seoArticle && loaded) && (
+        <SeoArticle html={seoArticle} complete={last === undefined || last.currentPage >= last.totalPages} />
       )}
     </>
   )
