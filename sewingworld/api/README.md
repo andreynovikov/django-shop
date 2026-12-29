@@ -103,6 +103,8 @@ tests check this API's schema.
   add receivers for prices. It covers product saves, imports, currencies, sets and products back in stock alike, tells
   of a drop of 1% or more, and lowers the watch's `cost` to the price it told of.
 - An order that holds the product ends the watch, on every site, whoever places it, preorders included.
+- The managers hear of a watch that a customer starts or prolongs (`StaffNotification.PRICE_WATCH`), not of drops:
+  `price_watch_saved()` in `shop/signals.py` tells them apart by the fields saved, so save only those that change.
 
 ## Serializers
 

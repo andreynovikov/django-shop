@@ -25,7 +25,8 @@ from shop.revalidation import CATEGORY_TREE_FIELDS, category_listing_tags, categ
     revalidate_product_pages, revalidate_products, revalidate_stock
 from shop.tasks.user_interaction import notify_user_order_collected, notify_user_order_delivered_shop, \
     notify_user_order_delivered, notify_user_review_products
-from shop.tasks.admin import notify_review_posted, notify_manager, notify_manager_sms, notify_manager_telegram
+from shop.tasks.admin import notify_review_posted, notify_manager, notify_manager_sms, notify_manager_telegram, \
+    notify_price_watch, notify_price_watch_telegram
 from shop.tasks.integrations import create_modulpos_order, delete_modulpos_order
 from shop.tasks.metrika import FINISHED_STATUSES, ym_upload_order, ym_upload_user
 from integrations.yookassa.tasks import notify_unpayable
@@ -147,6 +148,22 @@ def order_saved(sender, **kwargs):
 def review_posted(sender, review, request, **kwargs):
     if StaffNotification.enabled(StaffNotification.REVIEW, StaffNotification.MAIL):
         notify_review_posted.apply_async_on_commit((review.id,))  # the task reads the review
+
+
+@receiver(post_save, sender=PriceWatch, dispatch_uid='price_watch_saved_receiver')
+def price_watch_saved(sender, instance, raw, created, update_fields, **kwargs):
+    """
+    Tells the managers of a watch that a customer started or prolonged. Both set its end, unlike the hourly check of
+    prices, which saves only the cost it told the customer of. One that was over and starts anew is a new one.
+    """
+    if raw or (update_fields is not None and 'expires' not in update_fields):
+        return
+    new = created or (update_fields is not None and 'created' in update_fields)
+    channels = StaffNotification.channels(StaffNotification.PRICE_WATCH)
+    if StaffNotification.MAIL in channels:
+        notify_price_watch.delay_on_commit(instance.pk, new)
+    if StaffNotification.TELEGRAM in channels:
+        notify_price_watch_telegram.delay_on_commit(instance.pk, new)
 
 
 # Revalidation of the storefronts' pages, see shop/revalidation.py

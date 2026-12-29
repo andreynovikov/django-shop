@@ -1,6 +1,6 @@
 """
 The managers' notices and the channels chosen for them in the admin, see StaffNotification. The health notices are in
-test_health.py, Wildberries' in test_wb.py.
+test_health.py, Wildberries' in test_wb.py, those of price watches in test_price_watches.py.
 """
 from types import SimpleNamespace
 from unittest import mock

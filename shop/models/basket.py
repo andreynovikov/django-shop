@@ -282,15 +282,17 @@ class PriceWatch(models.Model):
     def start(cls, user, site, product, period):
         """
         Watches the product for the period, one of PERIODS, from now on. A watch still active keeps its cost, and its
-        end when that is later.
+        end when that is later: it isn't saved then, so that the managers hear only of changes (shop/signals.py).
         """
         now = timezone.now()
         begun = {'cost': product.site_cost(site), 'created': now, 'expires': now + cls.PERIODS[period]}
         with transaction.atomic():
             watch, created = cls.objects.select_for_update().get_or_create(user=user, site=site, product=product, defaults=begun)
             if not created:
+                if watch.expires >= begun['expires']:
+                    return watch
                 if watch.expires > now:
-                    begun = {'expires': max(watch.expires, begun['expires'])}
+                    begun = {'expires': begun['expires']}
                 for field, value in begun.items():
                     setattr(watch, field, value)
                 watch.save(update_fields=begun)

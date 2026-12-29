@@ -11,6 +11,7 @@ _TASK_QUEUES = {
         'shop.tasks.notify_manager',
         'shop.tasks.notify_manager_sms',
         'shop.tasks.notify_manager_telegram',
+        'shop.tasks.notify_price_watch_telegram',
         'shop.tasks.notify_staff',
         'shop.tasks.notify_user_order_new_sms',
         'shop.tasks.post_update_products',

@@ -26,7 +26,7 @@ from sewingworld.telegram import MAX_LENGTH, TelegramError, send_html, send_mess
 from shop import health
 from shop.models import HealthCheck, ImportRun, Order, ShopUser, Stock, Supplier
 from shop.tasks import stocks
-from shop.tasks.admin import notify_alerts, notify_manager_telegram, notify_staff
+from shop.tasks.admin import notify_alerts, notify_manager_telegram, notify_price_watch_telegram, notify_staff
 
 from .fixtures import add_product, mock_constance
 
@@ -132,9 +132,9 @@ class NotifyStaffTests(SimpleTestCase):
                          [60, 120, 240, 480, 960, 1800, 1800, 1800])
 
     def test_notices_expire_in_two_days_and_are_retried_without_a_count(self):
-        for task in (notify_staff, notify_manager_telegram):
+        for task, args in ((notify_staff, (1,)), (notify_manager_telegram, (1,)), (notify_price_watch_telegram, (1, True))):
             with self.subTest(task.name), mock.patch.object(task.app, 'send_task') as send_task:
-                task.delay(1)
+                task.delay(*args)
                 self.assertEqual(send_task.call_args.kwargs['expires'], 2 * 24 * 3600)
                 self.assertIsNone(task.max_retries)
 

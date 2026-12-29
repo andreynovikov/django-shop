@@ -3,6 +3,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.core.mail import send_mail
+from django.template.defaultfilters import floatformat
 from django.template.loader import render_to_string
 from django.utils import timezone
 
@@ -18,7 +19,7 @@ from sewingworld.telegram import TelegramError, send_html, send_message
 
 from shop import health
 from shop.checkout import completed_within
-from shop.models import Order
+from shop.models import Order, PriceWatch
 
 from .common import existing_order, get_default_site
 
@@ -37,6 +38,18 @@ def new_order_title(order):
     return 'Новый заказ'
 
 
+def site_note(site):
+    """ Names a site other than the main one after the title of a staff notice """
+    return '' if site == get_default_site() else f' ({site.domain})'
+
+
+def manager_emails(site):
+    """ The addresses of the site's managers, or of the main site's when it has none """
+    profile = getattr(site, 'profile', None)
+    emails = profile.manager_emails if profile else ''
+    return (emails or get_default_site().profile.manager_emails).split(',')
+
+
 @shared_task(name='shop.tasks.notify_manager', autoretry_for=(Exception,), default_retry_delay=60, retry_backoff=True)
 def notify_manager(order_id, checkout_delay=None):
     """
@@ -53,20 +66,11 @@ def notify_manager(order_id, checkout_delay=None):
     msg_plain = render_to_string('mail/shop/order_manager.txt', {'order': order})
     msg_html = render_to_string('mail/shop/order_manager.html', {'order': order})
 
-    default_site = get_default_site()
-    site_text = ''
-    if order.site != default_site:
-        site_text = ' (%s)' % order.site.domain
-
-    if hasattr(order.site, 'profile') and order.site.profile.manager_emails:
-        managers = order.site.profile.manager_emails
-    else:
-        managers = default_site.profile.manager_emails
     send_mail(
-        f'{new_order_title(order)} №{order_id}{site_text}',
+        f'{new_order_title(order)} №{order_id}{site_note(order.site)}',
         msg_plain,
         config.sw_email_from,
-        managers.split(','),
+        manager_emails(order.site),
         html_message=msg_html,
     )
 
@@ -159,10 +163,7 @@ def notify_manager_telegram(self, order_id):
     order = existing_order(order_id, Order.objects.select_related('site'))
     if order is None:
         return None
-    site_text = ''
-    if order.site_id != get_default_site().id:
-        site_text = f' ({order.site.domain})'
-    text = (f'{new_order_title(order)} №{order.id}{site_text}\n'
+    text = (f'{new_order_title(order)} №{order.id}{site_note(order.site)}\n'
             f'Сумма: {order.total} руб.\n'
             f'https://admin.sewing-world.ru/admin/shop/order/{order.id}/change/')
     return post_to_staff(self, text)
@@ -189,3 +190,46 @@ def notify_review_posted(review_id):
         config.sw_email_from,
         [manager_tuple[1] for manager_tuple in settings.MANAGERS]
     )
+
+
+def price_watch_notice(watch_id, new):
+    """
+    What staff notices tell of a customer's watch of a price, or None when it is gone since: the customer stopped it or
+    ordered the product
+    """
+    watch = PriceWatch.objects.select_related('product', 'site', 'user').filter(pk=watch_id).first()
+    if watch is None:
+        log.info('Price watch %s no longer exists, its notice skipped', watch_id)
+        return None
+    return {
+        'watch': watch,
+        'title': f"{'Новый' if new else 'Продлён'} запрос «Хочу дешевле»{site_note(watch.site)}",
+        'waits': f"Ждёт цены ниже {floatformat(watch.cost, '-2g')} руб. до {timezone.localtime(watch.expires):%d.%m.%Y}",
+        'url': f'https://admin.sewing-world.ru/admin/shop/pricewatch/{watch.pk}/change/',
+    }
+
+
+@shared_task(name='shop.tasks.notify_price_watch', autoretry_for=(Exception,), default_retry_delay=60, retry_backoff=True)
+def notify_price_watch(watch_id, new):
+    """
+    Mails a watch that a customer started (new) or prolonged to the managers of its site, or of the main site when it
+    has none, when StaffNotification says so (shop/signals.py)
+    """
+    notice = price_watch_notice(watch_id, new)
+    if notice is None:
+        return None
+    return send_mail(
+        f"{notice['title']}: {notice['watch'].product}",
+        render_to_string('mail/shop/price_watch.txt', notice),
+        config.sw_email_from,
+        manager_emails(notice['watch'].site),
+    )
+
+
+@shared_task(name='shop.tasks.notify_price_watch_telegram', **TELEGRAM_TASK)
+def notify_price_watch_telegram(self, watch_id, new):
+    """ Posts the same to the staff channel, without the customer: the mail and the admin name them """
+    notice = price_watch_notice(watch_id, new)
+    if notice is None:
+        return None
+    return post_to_staff(self, '\n'.join((notice['title'], str(notice['watch'].product), notice['waits'], notice['url'])))
