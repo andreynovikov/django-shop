@@ -106,6 +106,7 @@ test('search lists the stores, categories and blog entries it finds above the pr
   const json = { ...await response.json() as ProductList, pages: foundPages }
   await page.route(searchUrl, route => route.fulfill({ json }))
   await page.goto('/search/?text=janome')
+  await expect(page).toHaveTitle('Поиск - Швейный Мир')
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Поиск: janome')
   const section = (name: string) => page.getByRole('heading', { name, exact: true }).locator('..')
   const store = section('Магазины').getByRole('link', { name: 'Казань, ул. Рихарда Зорге, д.37' })
@@ -179,8 +180,8 @@ test.describe('search input', () => {
     await page.goto('/cart/')
   })
 
-  // there are separate desktop and mobile inputs
-  const searchInput = (page: Page) => page.getByPlaceholder('Поиск товаров').filter({ visible: true })
+  // there are separate desktop and mobile inputs; a filter's field is called the same, but isn't a combobox
+  const searchInput = (page: Page) => page.getByRole('combobox', { name: 'Поиск', exact: true }).filter({ visible: true })
 
   async function search(page: Page, text: string) {
     const input = searchInput(page)

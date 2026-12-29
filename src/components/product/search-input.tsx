@@ -142,7 +142,7 @@ export default function ProductSearchInput({ mobile = false }: { mobile?: boolea
           <Autocomplete.Input
             className={`${inputClass()} ${mobile ? 'ps-10' : 'pe-12'}`}
             name="text"
-            placeholder="Поиск товаров" />
+            placeholder="Поиск" />
           {mobile ? (
             // Base UI adds a hidden input, without a submit button a form with two inputs isn't submitted by Enter
             <button className="sr-only" type="submit" tabIndex={-1} aria-hidden="true" />
