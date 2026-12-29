@@ -1,0 +1,8 @@
+{% autoescape off %}{{ title }}
+
+Товар: {{ watch.product }}{% if watch.product.article %}, артикул {{ watch.product.article }}{% endif %}
+Покупатель: {{ watch.user.related_label }}
+{{ waits }}
+
+{{ url }}
+{% endautoescape %}

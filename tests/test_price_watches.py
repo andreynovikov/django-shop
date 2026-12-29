@@ -1,9 +1,10 @@
 """
 «Хочу дешевле» (PriceWatch): the API that starts, prolongs and removes the watches of prices, the hourly task that tells
-customers of drops, by SMS and mail, what ends a watch, and the staff's list of them. See settings.py on how to run.
+customers of drops, by SMS and mail, what ends a watch, the managers' notices and the staff's list of them. See
+settings.py on how to run.
 """
 import importlib
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from unittest import mock
 from urllib.parse import urlencode
@@ -24,11 +25,12 @@ from django_celery_beat.models import PeriodicTask
 from sewingworld.api.shopping import NOT_WATCHED, PHONE_NOT_VERIFIED, PRODUCT_NOT_ORDERABLE
 from sewingworld.models import SiteProfile
 from sewingworld.serializers.shopping import PRODUCT_NOT_FOUND
-from shop.models import Basket, Currency, ImportRun, Order, PriceWatch, Product, ProductPrice, ProductSet, ShopUser, Stock, Supplier
-from shop.tasks import user_interaction, workflow
+from shop.models import Basket, Currency, ImportRun, Order, PriceWatch, Product, ProductPrice, ProductSet, ShopUser, StaffNotification, \
+    Stock, Supplier
+from shop.tasks import admin as admin_tasks, user_interaction, workflow
 
 from .clients import StorefrontClient, add_storefront_key, count_queries, signed_in
-from .fixtures import add_product
+from .fixtures import add_product, mock_constance
 from .test_api_orders import Assistant
 from .test_product_admin import AdminPageTests
 
@@ -56,7 +58,8 @@ class Base(TestCase):
         product = product or self.machine
         fields.setdefault('cost', product.price)
         fields.setdefault('site', self.site)
-        return PriceWatch.objects.create(user=user or self.user, product=product, expires=timezone.now() + timedelta(days=days), **fields)
+        fields.setdefault('expires', timezone.now() + timedelta(days=days))
+        return PriceWatch.objects.create(user=user or self.user, product=product, **fields)
 
 
 class ApiTests(Base):
@@ -177,6 +180,104 @@ class ApiTests(Base):
         self.post('add', 2, period=MONTH)
         self.assertEqual([watch['product']['id'] for watch in self.watched()], [2, 3, 1])
         self.assertEqual(count_queries(lambda: self.client.get('/api/v0/pricewatches/')), few)
+
+
+class StaffNoticeTests(Base):
+    """ The managers hear of a watch that a customer starts or prolongs, by the channels of StaffNotification.PRICE_WATCH """
+    MAIL, TELEGRAM = 'shop.tasks.notify_price_watch', 'shop.tasks.notify_price_watch_telegram'
+
+    def setUp(self):
+        super().setUp()
+        mock_constance(self)
+        SiteProfile.objects.update_or_create(site=self.site, defaults={'manager_emails': 'main@shop.test,second@shop.test'})
+        main = Site.objects.get(pk=self.site.pk)  # read anew, with the profile above
+        self.enterContext(mock.patch.object(admin_tasks, 'get_default_site', return_value=main))
+        self.post = self.enterContext(mock.patch.object(admin_tasks, 'send_message'))
+
+    def queued(self, change):
+        """ The notices queued once the change is committed, [(task, whether the watch is new)] """
+        with mock.patch.object(admin_tasks.notify_price_watch, 'delay') as mailed, \
+                mock.patch.object(admin_tasks.notify_price_watch_telegram, 'delay') as posted:
+            with self.captureOnCommitCallbacks(execute=True):
+                change()
+                mailed.assert_not_called()
+                posted.assert_not_called()
+        calls = [(name, call.args) for name, sent in ((self.MAIL, mailed), (self.TELEGRAM, posted)) for call in sent.call_args_list]
+        self.assertEqual({args[0] for _, args in calls} - set(PriceWatch.objects.values_list('pk', flat=True)), set())
+        return [(name, new) for name, (_, new) in calls]
+
+    def request(self, action, **body):
+        def change():
+            response = self.client.post(f'/api/v0/pricewatches/{action}/', {'product': 1, **body}, format='json')
+            self.assertEqual(response.status_code, 204)
+        return change
+
+    def test_started_and_prolonged(self):
+        self.assertEqual(self.queued(self.request('add', period=MONTH)), [(self.MAIL, True)])
+        self.assertEqual(self.queued(self.request('prolong', period=WEEKS)), [(self.MAIL, False)])
+        self.assertEqual(self.queued(self.request('add', period=HALF_YEAR)), [(self.MAIL, False)])
+
+    def test_one_that_is_over_is_new_again(self):
+        self.watch(days=-1)
+        self.assertEqual(self.queued(self.request('add', period=WEEKS)), [(self.MAIL, True)])
+
+    def test_nothing_to_tell_of(self):
+        """ Started again without a later end, told of a drop, or stopped """
+        watch = self.watch(days=60)
+        self.assertEqual(self.queued(self.request('add', period=WEEKS)), [])
+        Product.objects.filter(pk=1).update(price=9000)
+        with mock.patch.object(user_interaction, 'send_message'):
+            self.assertEqual(self.queued(user_interaction.check_price_watches), [])
+        watch.refresh_from_db()
+        self.assertEqual(watch.cost, 9000)
+        self.assertEqual(self.queued(self.request('remove')), [])
+
+    def test_managers_choose_the_channels(self):
+        row = StaffNotification.objects.create(event=StaffNotification.PRICE_WATCH, mail=True, sms=True, telegram=True)
+        self.assertEqual(self.queued(self.request('add', period=MONTH)), [(self.MAIL, True), (self.TELEGRAM, True)])
+        row.mail = row.telegram = False
+        row.save()
+        self.assertEqual(self.queued(self.request('prolong', period=MONTH)), [])
+
+    def test_mail(self):
+        self.machine.article = 'JN-920'
+        self.machine.save()
+        watch = self.watch(expires=datetime(2027, 1, 28, 22, 30, tzinfo=UTC))
+        admin_tasks.notify_price_watch.run(watch.pk, True)
+        admin_tasks.notify_price_watch.run(watch.pk, False)
+        new, prolonged = mail.outbox
+        self.assertEqual(new.subject, 'Новый запрос «Хочу дешевле»: Janome 920')
+        self.assertEqual(prolonged.subject, 'Продлён запрос «Хочу дешевле»: Janome 920')
+        self.assertEqual(new.to, ['main@shop.test', 'second@shop.test'])
+        self.assertEqual(new.body.replace('\xa0', ' '), (
+            'Новый запрос «Хочу дешевле»\n\n'
+            'Товар: Janome 920, артикул JN-920\n'
+            f'Покупатель: Покупатель ({PHONE})\n'
+            'Ждёт цены ниже 10 000 руб. до 29.01.2027\n\n'  # the day in Moscow
+            f'https://admin.sewing-world.ru/admin/shop/pricewatch/{watch.pk}/change/\n'))
+
+    def test_post_leaves_the_customer_out(self):
+        watch = self.watch(expires=datetime(2027, 1, 28, 12, tzinfo=UTC))
+        admin_tasks.notify_price_watch_telegram.run(watch.pk, True)
+        self.assertEqual(self.post.call_args.args[0].replace('\xa0', ' '), (
+            'Новый запрос «Хочу дешевле»\nJanome 920\nЖдёт цены ниже 10 000 руб. до 28.01.2027\n'
+            f'https://admin.sewing-world.ru/admin/shop/pricewatch/{watch.pk}/change/'))
+
+    def test_another_site_is_named_and_has_managers_of_its_own(self):
+        janome = Site.objects.create(domain='janome.club', name='Janome')
+        watch = self.watch(site=janome)
+        admin_tasks.notify_price_watch.run(watch.pk, True)  # no profile: the main site's managers
+        SiteProfile.objects.create(site=janome, manager_emails='janome@shop.test')
+        admin_tasks.notify_price_watch.run(watch.pk, True)
+        self.assertEqual([message.to for message in mail.outbox], [['main@shop.test', 'second@shop.test'], ['janome@shop.test']])
+        self.assertEqual(mail.outbox[0].subject, 'Новый запрос «Хочу дешевле» (janome.club): Janome 920')
+
+    def test_one_that_is_gone_is_skipped(self):
+        for task in (admin_tasks.notify_price_watch, admin_tasks.notify_price_watch_telegram):
+            result = task.apply((999, True))
+            self.assertEqual((result.status, result.result), ('SUCCESS', None))
+        self.assertEqual(mail.outbox, [])
+        self.post.assert_not_called()
 
 
 class Check:
