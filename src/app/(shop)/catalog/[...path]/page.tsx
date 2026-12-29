@@ -51,7 +51,7 @@ export default async function CategoryPage({ params }: PageProps<'/catalog/[...p
 
   return pageContentWrapper({
     title: category.name,
-    description: category.description,
+    description: category.article,
     children: (
       <div className="container mb-12 grid gap-x-6 sm:grid-cols-2 lg:grid-cols-3">
         {products.results.map((product) => (
