@@ -108,13 +108,13 @@ class CategoryTests(Base):
     def test_articles(self):
         """ The storefronts put one above the products and the other below them """
         data = self.get('categories/machines/janome/').json()
-        for name in ('article', 'seoarticle', 'description'):  # empty values are left out
+        for name in ('article', 'seoarticle'):  # empty values are left out
             self.assertNotIn(name, data)
         Category.objects.filter(pk=self.janome.pk).update(article='<p>Статья</p>', seoarticle='<p>Статья для поиска</p>')
         data = self.get('categories/machines/janome/').json()
         self.assertEqual(data['article'], '<p>Статья</p>')
         self.assertEqual(data['seoarticle'], '<p>Статья для поиска</p>')
-        self.assertEqual(data['description'], data['article'])  # for the storefronts built before the article was renamed
+        self.assertNotIn('description', data)  # the article's former name
 
     def test_inactive_is_not_found(self):
         self.assertEqual(self.get(f'categories/{self.off.id}/').status_code, 404)
