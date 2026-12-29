@@ -354,7 +354,8 @@ react to it.</p>
   <li><b>XML product feeds</b> for marketplaces and price aggregators (<code>/xml/&lt;name&gt;.xml</code>) are rendered by
     the sworld storefront from EJS templates in <code>templates/xml/</code>. On the server those templates live in the
     site directory, so they can be edited without a new build.</li>
-  <li>Search on sewing-world.ru uses an external search service (Diginetica), not the backend.</li>
+  <li><b>Search</b> and its suggestions are the backend's own (<code>shop/search.py</code>), without an external
+    service: an index in PostgreSQL that the nightly <code>update_search_index</code> task keeps up to date.</li>
 </ul>
 
 <h2 id="flows">7. Key flows</h2>
