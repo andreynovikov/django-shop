@@ -29,7 +29,7 @@ class StaffNotification(models.Model):
         RESERVATION: ('Новый резерв в магазине', {MAIL: True, SMS: False, TELEGRAM: True}),
         MARKETPLACE: ('Товар отключён от интеграции Wildberries', {SMS: True}),
         REVIEW: ('Новый обзор товара', {MAIL: True}),
-        PRICE_WATCH: ('Новый или продлённый запрос «Хочу дешевле»', {MAIL: True, TELEGRAM: False}),
+        PRICE_WATCH: ('Запрос «Хочу дешевле»', {MAIL: True, TELEGRAM: False}),
         IMPORT: ('Импорт 1С начат или прерван', {TELEGRAM: True}),
         IMPORT_RESULT: ('Результат импорта 1С', {MAIL: True, TELEGRAM: True}),
         HEALTH: ('Сбои интеграций, очередей и системы и их устранение', {MAIL: True, TELEGRAM: True}),
