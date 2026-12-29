@@ -7,6 +7,7 @@ import { useQueryStates, parseAsString, parseAsInteger } from 'nuqs'
 
 import { pageContentWrapper } from '@/components/layout/page-content-wrapper'
 import ProductCard from '@/components/product/card'
+import SearchPages, { shownPages } from '@/components/product/search-pages'
 import PageSelector, { SmallPageSelector } from '@/components/page-selector'
 import { LoadError } from '@/components/load-error'
 import { PageLoading } from '@/components/loading'
@@ -35,7 +36,7 @@ const searchParams = {
   page: parseAsInteger.withDefault(1),
 }
 
-const searchTitle = (text: string | null) => text ? `Поиск товаров: ${text}` : 'Поиск товаров'
+const searchTitle = (text: string | null) => text ? `Поиск: ${text}` : 'Поиск'
 
 // Shown while search params are not available, i.e. in the statically rendered page
 export function SearchResultsLoading() {
@@ -59,6 +60,8 @@ export default function SearchResults() {
     queryFn: () => loadProducts(page, pageSize, filters, ordering),
     placeholderData: keepPreviousData
   })
+
+  const pages = shownPages(products?.pages)
 
   let content
   if (products !== undefined) {
@@ -85,6 +88,8 @@ export default function SearchResults() {
           </div>
         </div>
 
+        {pages && <div className="px-3"><SearchPages pages={pages} /></div>}
+
         {products.count > 0 ? (
           <div className="flex flex-wrap justify-between py-2" style={{ gap: "20px" }} itemScope itemType="http://schema.org/OfferCatalog">
             <meta itemProp="name" content="Результаты поиска" />
@@ -92,6 +97,8 @@ export default function SearchResults() {
               <ProductCard product={product} key={product.id} gtmList="Результаты поиска" gtmPosition={index} />
             ))}
           </div>
+        ) : pages ? (
+          <div className="mb-6 px-3 text-muted">Товаров по этому запросу не нашлось.</div>
         ) : (
           <div className="my-6 text-xl font-light">Ничего не найдено</div>
         )}

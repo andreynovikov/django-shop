@@ -8,6 +8,9 @@ import { Autocomplete } from '@base-ui/react/autocomplete'
 
 const itemClass = 'block w-full truncate px-4 py-1'
 
+// A product's price, its title has the color of links
+export const autocompletePriceClass = 'text-body'
+
 export function AutocompletePopup({ children }: { children: ReactNode }) {
   return (
     <Autocomplete.Portal>
