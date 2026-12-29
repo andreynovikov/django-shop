@@ -15,7 +15,8 @@ from shop.search_queries import count_query, from_page_of, suggest_queries
 
 from sewingworld.filters import ProductFilterSet, ProductSuggestionFilterSet
 from sewingworld.serializers.catalog import CategoryTreeSerializer, CategorySerializer, ProductSerializer, \
-    ProductListSerializer, ProductKindSerializer, ProductImagesSerializer, ProductSuggestionSerializer, SuggestionsSerializer
+    ProductListSerializer, ProductKindSerializer, ProductImagesSerializer, ProductSuggestionSerializer, SuggestionsSerializer, \
+    FoundPagesSerializer
 from sewingworld.serializers.content import StoreListSerializer
 from sewingworld.serializers.integrations import IntegrationProductSerializer
 
@@ -86,6 +87,9 @@ class ProductOrderingFilter(filters.OrderingFilter):
 
 SUGGESTED_QUERIES = 5
 SUGGESTED_PRODUCTS = 6
+# Pages of the site that a text finds besides products, for the search box and for the list, see shop/search_pages.py
+SUGGESTED_PAGES = {'categories': 3, 'places': 3, 'entries': 2}
+LISTED_PAGES = {'categories': 6, 'places': 12, 'entries': 3}
 
 
 class ProductViewSet(viewsets.ReadOnlyModelViewSet):
@@ -168,18 +172,25 @@ class ProductViewSet(viewsets.ReadOnlyModelViewSet):
                 response.data['correction'] = found.correction  # the query as it was understood
             if found is not None and found.partial:
                 response.data['partial'] = True  # no product is just what the text says, these are the closest
-            if self.is_new_search():
-                count_query(request.site, request.query_params['text'], found, response.data['count'])
+            if found is not None and self.is_first_page():
+                pages = self.filterset.pages(**LISTED_PAGES)
+                if pages:
+                    response.data['pages'] = FoundPagesSerializer(pages).data
+                if self.is_new_search():
+                    count_query(request.site, request.query_params['text'], found, response.data['count'], pages is not None)
         return response
+
+    def is_first_page(self):
+        return self.request.query_params.get('page', '1') == '1' and not self.request.query_params.get('for_xml')
 
     def is_new_search(self):
         """ Whether a customer has just searched: the other pages, filters and orders of what was found are the same search """
-        params = self.request.query_params
-        return self.filterset.only_text and params.get('page', '1') == '1' and not params.get('ordering') and not params.get('for_xml') \
+        return self.filterset.only_text and self.is_first_page() and not self.request.query_params.get('ordering') \
             and from_page_of(self.request.site, self.request.META.get('HTTP_REFERER', ''))
 
     @extend_schema(filters=True, responses=SuggestionsSerializer, description=(
-        'What the search box offers while the customer types: popular queries and the products that the text finds, the best first'))
+        'What the search box offers while the customer types: popular queries, the products that the text finds, the best first, '
+        'and the pages of the site that it finds'))
     @action(detail=False, filterset_class=ProductSuggestionFilterSet, filter_backends=[FilterBackend], pagination_class=None)
     def suggestions(self, request):
         products = self.filter_queryset(self.get_queryset())
@@ -195,7 +206,13 @@ class ProductViewSet(viewsets.ReadOnlyModelViewSet):
             suggestions['correction'] = found.correction
         if found.partial:
             suggestions['partial'] = True
-        if matched := found.matched_words([product['title'] for product in suggestions['products']]):
+        titles = [product['title'] for product in suggestions['products']]
+        matched = []
+        if pages := self.filterset.pages(**SUGGESTED_PAGES):
+            suggestions['pages'] = FoundPagesSerializer(pages).data
+            titles += [page['name'] for page in (*pages['categories'], *pages['entries'])]
+            matched = self.filterset.stores.matched_words()
+        if matched := list(dict.fromkeys([*found.matched_words(titles), *matched])):
             suggestions['matched'] = matched
         return Response(suggestions)
 

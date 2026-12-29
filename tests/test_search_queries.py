@@ -18,7 +18,7 @@ from django.utils import timezone
 
 from sewingworld.models import SiteProfile
 from shop.admin.search import CatalogSiteFilter
-from shop.models import SearchQueryStat, SearchSynonym
+from shop.models import Category, SearchQueryStat, SearchSynonym
 from shop.search_queries import COUNTS_KEY, count_query, save_queries, suggest_queries
 from shop.tasks.workflow import update_search_index
 
@@ -177,6 +177,17 @@ class SaveTests(Counted):
             save_queries()
         self.assertEqual(self.saved()[0][:4], ('оверлок', 4, 3, self.today))
 
+    def test_pages_found(self):
+        """ With products and without: 'оверлоки' is a category too, 'каталоги' is only that """
+        category = Category.objects.create(name='Каталоги', slug='catalogs', parent=self.machines.parent)
+        add_product(10, title='Журнал', enabled=True, sites=[self.site], categories=[category])
+        cache.clear()
+        self.search(1, 'оверлоки', 'каталоги', 'бернина', 'шпульки')
+        with self.on(0):
+            save_queries()
+        self.assertEqual(set(SearchQueryStat.objects.values_list('query', 'products', 'pages')),
+                         {('оверлоки', 1, True), ('каталоги', 0, True), ('бернина', 0, False), ('шпульки', 1, False)})
+
     def test_day_is_added_once(self):
         self.search(1, 'оверлок')
         with self.on(0), mock.patch.object(self.redis, 'delete'):  # as when the task dies before it
@@ -274,7 +285,8 @@ class SuggestionsTests(Base):
         self.assertEqual([product['title'] for product in answer['products']], ['Family ML645D'])
         self.assertLessEqual(set(answer['products'][0]), {'id', 'code', 'title', 'image', 'cost'})
         self.assertLessEqual({'id', 'code', 'title', 'cost'}, set(answer['products'][0]))
-        self.assertEqual(set(answer), {'queries', 'products'})
+        self.assertEqual(set(answer), {'queries', 'products', 'pages'})
+        self.assertEqual(set(self.suggestions('шпульк')), {'queries', 'products'})  # the rest only when there is any
 
     def test_unfinished_word(self):
         self.assertEqual(self.found('швейная маши')[0], 1)
@@ -375,6 +387,7 @@ class QueryAdminTests(AdminPageTests):
         self.site = Site.objects.get_current()
         add_storefront_key()
         add_query(self.site, 'бернина & co', products=0)
+        add_query(self.site, 'казань', products=0, pages=True)
         add_query(self.site, 'атласный шнур', partial=True)
         add_query(self.site, 'оверлок')
 
@@ -386,9 +399,10 @@ class QueryAdminTests(AdminPageTests):
         self.assertContains(page, f"{reverse('admin:shop_searchsynonym_add')}?{urlencode({'words': 'бернина & co'})}")
         self.assertContains(page, f"https://{self.site.domain}/search/?{urlencode({'text': 'оверлок'})}")
         self.assertContains(page, '3, только похожие')
+        self.assertContains(page, 'только разделы</td>')
 
     def test_filter(self):
-        for found, query in (('nothing', 'бернина & co'), ('closest', 'атласный шнур'), ('exact', 'оверлок')):
+        for found, query in (('nothing', 'бернина & co'), ('pages', 'казань'), ('closest', 'атласный шнур'), ('exact', 'оверлок')):
             self.assertEqual([stat.query for stat in self.page(found=found).context_data['cl'].result_list], [query])
 
     def test_sites_with_a_catalog(self):

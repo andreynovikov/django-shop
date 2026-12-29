@@ -20,7 +20,8 @@ class FoundFilter(admin.SimpleListFilter):
     parameter_name = 'found'
 
     RESULTS = {
-        'nothing': ('ничего', {'products': 0}),
+        'nothing': ('ничего', {'products': 0, 'pages': False}),
+        'pages': ('только разделы, магазины или блог', {'products': 0, 'pages': True}),
         'closest': ('только похожие товары', {'products__gt': 0, 'partial': True}),
         'exact': ('то, что искали', {'products__gt': 0, 'partial': False}),
     }
@@ -45,7 +46,8 @@ class CatalogSiteFilter(admin.RelatedFieldListFilter):
 class SearchQueryStatAdmin(admin.ModelAdmin):
     """
     What customers search for, see shop/search_queries.py: a query that finds nothing is something the shop lacks, or
-    calls otherwise, which a synonym mends. What it finds is as of its last search, saved the night after.
+    calls otherwise, which a synonym mends. One that finds a category, a store or a blog entry has its answer. What it
+    finds is as of its last search, saved the night after.
     """
     list_display = ['query', 'count', 'days', 'last_day', 'found', 'site', 'actions_with_query']
     list_display_links = None
@@ -63,6 +65,8 @@ class SearchQueryStatAdmin(admin.ModelAdmin):
     @admin.display(description='найдено', ordering='products')
     def found(self, obj):
         if not obj.products:
+            if obj.pages:
+                return 'только разделы'
             return format_html('<span style="color: var(--error-fg)">{}</span>', 'ничего')
         return f'{obj.products}, только похожие' if obj.partial else obj.products
 

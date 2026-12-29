@@ -306,6 +306,48 @@ class ProductSuggestionSerializer(ProductListSerializer):
         fields = ('id', 'code', 'title', 'image', 'cost')
 
 
+class FoundCategorySerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    name = serializers.CharField()
+    path = serializers.CharField(help_text='The slugs from under the root category down to this one: parent/child')
+    parents = serializers.ListField(child=serializers.CharField(), help_text='Names of the categories it is in, the outermost first')
+
+
+class FoundCitySerializer(serializers.Serializer):
+    id = serializers.IntegerField(required=False)
+    name = serializers.CharField()
+
+
+class FoundStoreSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    name = serializers.CharField()
+    city = serializers.CharField()
+    address = serializers.CharField(source='street')
+    address2 = serializers.CharField(source='landmark', allow_blank=True)
+    hours = serializers.CharField(allow_blank=True)
+
+
+class FoundStoresSerializer(serializers.Serializer):
+    count = serializers.IntegerField(help_text='How many stores the text finds, the results may have fewer')
+    results = FoundStoreSerializer(many=True)
+    city = FoundCitySerializer(required=False, help_text=(
+        'The city that all the stores found are in, or with no results and no ID the one asked for that has no store'))
+
+
+class FoundEntrySerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    title = serializers.CharField(source='name')
+    url = serializers.CharField()
+
+
+class FoundPagesSerializer(serializers.Serializer):
+    """ What a search finds besides products, see found_pages() in shop/search_pages.py """
+    categories = FoundCategorySerializer(many=True)
+    stores = FoundStoresSerializer(required=False, help_text=(
+        'Set when the text finds stores or asks for them; without results a link to all of them is due'))
+    entries = FoundEntrySerializer(many=True)
+
+
 class SuggestionsSerializer(serializers.Serializer):
     # For the API schema of the suggestions, see ProductViewSet.suggestions()
     correction = serializers.CharField(required=False, help_text='The text as it was understood, when it has typing errors')
@@ -314,6 +356,7 @@ class SuggestionsSerializer(serializers.Serializer):
         'Words of the titles, in lower case, that the text means and does not begin itself, to be highlighted: its other forms and synonyms'))
     queries = serializers.ListField(child=serializers.CharField(), help_text='Popular queries that have the words typed')
     products = ProductSuggestionSerializer(many=True)
+    pages = FoundPagesSerializer(required=False, help_text='Categories, stores and blog entries that the text finds, set when there are any')
 
 
 class ProductSerializer(NonNullModelSerializer):
