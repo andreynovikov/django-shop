@@ -70,7 +70,8 @@ export interface Category {
   seotitle?: string
   slug: string
   seodescr?: string
-  description?: string
+  article?: string
+  seoarticle?: string
   svg_icon?: string
   image?: string
   product_order?: string
